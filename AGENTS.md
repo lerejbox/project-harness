@@ -4,7 +4,7 @@
 
 - Read [Current state](docs/CURRENT_STATE.md), the relevant GitHub issue and applicable [Decisions](docs/DECISIONS.md) before planning a change. Inspect actual callers and dependencies; records and code can disagree. Ask only when unresolved requirements or conflicting facts materially affect the work.
 - Keep the repository and linked issue sufficient for independent implementation and review. Do not depend on a chat link or create a second context packet. State assumptions and distinguish local checks, installation and user acceptance.
-- Use the project's selected working branch. This template is maintained on `main`; adopting projects choose their own branch and release rules. A branch or commit does not prove deployment. Never switch branches, discard or stash another session's work; isolate simultaneous edits in separate worktrees when needed.
+- Use the project's selected working branch. This template is maintained on `main`; adopting projects choose their own branch and release rules. A branch or commit does not prove deployment. Do not switch a shared checkout or stash/discard another session's work to make checks pass; isolate simultaneous edits in separate worktrees when needed.
 
 ## Keep one home for each fact
 

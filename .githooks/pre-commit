@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+python_bin=$(git config --get harness.checkPython || printf '%s' python)
+checked_tree=$(git write-tree)
+exec "$python_bin" "$(git rev-parse --show-toplevel)/scripts/ai_review.py" run --tree "$checked_tree"

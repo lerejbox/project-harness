@@ -8,11 +8,13 @@ Create an independent repository from this GitHub template. Adapt AGENTS, Decisi
 
 Maintain this template on `main`. Adopting projects select their own working branch and release policy. Use an issue for each agreed feature, bug or maintenance scope, with a conventional type-prefixed title and acceptance evidence. An optional `issue/<number>-<scope>` branch gives the reviewer its issue context. Use ordinary merges and immutable commit links for cross-branch handoffs; a branch change does not deploy code.
 
-Template updates are optional reviewed changes. Compare the chosen upstream commit, preserve local rules/configuration and validate the resulting project. Do not blindly replace a project's whole instructions or record files. Private review logs and CLI credentials are not template payloads.
+Record the adopted template's immutable commit URL and the adopted components in the project's Current state, including when using GitHub's template button. Template copies have independent history. For an update, compare against that recorded source, preserve local rules/configuration, validate the result and replace the source reference with the newly adopted commit.
+
+The shared template owns the reusable scripts, hook defaults and core scaffold. Each project owns its application, test commands, accepted requirements, adapted instructions, records and environment/delivery settings. Template updates are optional reviewed changes; do not blindly replace a project's whole instructions or records. Private review logs and CLI credentials are not template payloads.
 
 ## Checks
 
-Use Python 3.12+, Git and the runtimes required by the project's own source checks. The review/monitor scripts use the Python standard library.
+Use Python 3.12+, Git and Node.js 22 for the supplied syntax checks/test fixtures. Add the runtimes required by the project's own source checks. The review/monitor scripts use the Python standard library.
 
 ```text
 python scripts/check.py --suite source
@@ -71,7 +73,7 @@ The committed reviewer role must exist before it can review a change. A new repo
 
 ## Review monitoring
 
-Local programmatic monitoring stores JSON events beneath the Git-resolved `ai-review/monitor` directory, normally `.git/ai-review/monitor`. Linked worktrees may resolve a different metadata path. No service, database, WebApp or model call is needed to inspect logs:
+Local programmatic monitoring covers `ai_review.py` operations and the pre-commit hook that invokes them. Merge-time checks, commit-message validation, pre-push tests and CI do not emit events. Gate outcomes describe review operations, not whether a commit or push ultimately succeeded. JSON events live beneath the Git-resolved `ai-review/monitor` directory, normally `.git/ai-review/monitor`. Linked worktrees may resolve a different metadata path. No service, database, WebApp or model call is needed to inspect logs:
 
 ```text
 python scripts/review_monitor.py summary
@@ -82,6 +84,46 @@ python scripts/review_monitor.py show EVENT_ID
 Use `--folder PATH` for another compatible monitor directory. Run command help for selection/output options. Summaries distinguish unique model review outcomes from repeated cached gate attempts and agent resolutions; preparation/status operations are not AI approvals. Timings identify what was measured instead of treating cached access as new model latency. Invalid/unreadable records are reported rather than silently counted as clean results.
 
 Details preserve the available report explanations, triggers, consequences, recommendations, controlled diagnostics and agent dispositions. They are not hidden chain-of-thought. Logs may contain private repository context, so they stay outside tracked source and are not automatically uploaded or copied into template repositories. A monitor-write problem must be visible separately from the review verdict. Historical activity before monitoring has no invented timestamps or inferred outcomes.
+
+Events are written when a workflow operation exits. A forcibly killed process or power loss can leave no event; this is not a live process monitor. A `complete` collection means the recorded files were readable, not that every historical operation was captured. Total elapsed time covers the observed operation; provider time covers its CLI invocation phase and is not a measurement of pure inference time.
+
+### Record events from another reviewer
+
+The monitor is independent of the bundled review runner. Another program can emit the same JSON contract without calling a model through this harness:
+
+```text
+python scripts/review_monitor.py record --input .local/review-event.json --folder .local/review-history
+python scripts/review_monitor.py summary --folder .local/review-history
+```
+
+Use `--input -` to read JSON from standard input. A minimal completed model event is:
+
+```json
+{
+  "outcome": "approved",
+  "command": "run",
+  "phase": "review",
+  "review_id": "unique-review-attempt-id",
+  "provider_invoked": true,
+  "cached": false,
+  "provider": "selected-provider",
+  "model": "selected-model",
+  "started_at": "2026-11-04T00:00:00Z",
+  "elapsed_seconds": 14.2,
+  "provider_seconds": 12.1,
+  "review": {
+    "status": "complete",
+    "summary": "No actionable findings.",
+    "findings": [],
+    "maintenance": [],
+    "gaps": []
+  }
+}
+```
+
+Supported outcomes are `approved`, `rejected`, `incomplete`, `agent_resolved`, `mechanical_rejected`, `off`, `skipped` and `prepared`. A new external review attempt uses its own stable `review_id`; reuse that ID for cached decisions and its agent resolution, with `provider_invoked: false`. Set `cached: true` only when reusing a result. Unknown durations stay absent or null. Preparation is not approval. Model verdicts come from the exposed review report when present; the gate outcome can still be `incomplete` if its inputs changed after that report.
+
+Optional details include issue/head/tree references, effort, controlled reason/failure category, report/diagnostic paths, exposed findings and agent dispositions. The program generates an event ID, defaults the recording timestamp to UTC now and excludes unrecognized fields; this does not redact private text placed in accepted fields. Emit only deliberately selected metadata and explanations, never raw prompts, credentials, CLI output or hidden reasoning. The monitor records the emitter's claims; it cannot independently verify whether an external review or correction was valid.
 
 Review the logs later for finding validity, false alarms, useful corrections and latency. Approval/rejection counts alone cannot establish whether the workflow is effective.
 
