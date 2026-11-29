@@ -19,7 +19,7 @@ labels: feature
 - [ ] <!-- One outcome that can be checked, in one line. -->
   <details><summary>Details</summary>
 
-  <!-- While planning: what must be true when this is done, not which files to change. Once done: the commit link and what was checked. -->
+  <!-- While planning: what must be true when this is done, not which files to change. -->
   </details>
 
 ## Open questions

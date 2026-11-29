@@ -13,7 +13,7 @@ disable-model-invocation: true
 ## 1. Scope
 
 - **Since the last run.** Find the newest issue whose body ends with "Found by the maintenance pass." and look at what changed since its date. With none, this is the first run: cover the whole repo.
-- **Weight toward hot spots.** Walk back the commit history (`git log --oneline`) and let the files and areas that keep changing pull your attention first. If the user named an area, take that instead.
+- **Weight toward hot spots.** List the files changed most in that range (`git log --since=<date> --name-only --format= | sort | uniq -c | sort -rn | head -20`) and look there first. If the user named an area, take that instead.
 
 ## 2. Look for findings
 
@@ -46,7 +46,7 @@ Two places that should agree and don't. Read the docs in the order they are acte
 - **Several problems in one issue**: split it.
 - **Plan buried in comments**: fold the current plan into the body.
 - **Thin or off template** (no to-dos, no Not included): fill in what you can find out.
-- **Stale** (untouched for a long time): ask the user whether it is still wanted.
+- **Stale** (untouched for 90 days): ask the user whether it is still wanted.
 - **Labels nothing in the repo describes**: report them.
 
 ### Leftovers
@@ -70,13 +70,13 @@ A wrong answer, a long path or a guess is a finding, usually a missing or vague 
 
 ## 3. Act on each finding
 
-Take findings in order of cost: what **misleads** (confident, wrong information that will be acted on), then what is **missing**, then what is **heavy**. Act on at most 5 per run; list the rest in the summary.
+Take findings in order of cost: what **misleads** (confident, wrong information that will be acted on), then what is **missing**, then what is **heavy**. File every finding; settle at most 5 per run, worst first.
 
 - **It needs the user** when it is a one-way door, it changes what users see, removed code might have users outside the repo, or a doc and the code disagree with no clear right side. File the issue with the question.
-- **Otherwise it is yours.** File the issue. When settling is on, build it: one finding at a time, each in a fresh sub-agent that calls the Skill tool with "implement" on its own branch and pull request. For an architecture candidate, follow [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) first. Before the next candidate, check that it still holds against the code just merged.
+- **Otherwise it is yours.** File the issue. When settling is on, build it: one finding at a time, each in a fresh sub-agent that calls the Skill tool with "implement" on its own branch and pull request. For an architecture candidate, follow [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) first. A candidate whose files overlap an open pull request from this pass waits for the next run.
 
 End every issue body with "Found by the maintenance pass."
 
 ## 4. Summary
 
-Tell the user in plain words what was filed, what was settled, what waits on them, and any issue assigned to them that has had no answer for a long time. If nothing was worth doing, say so: an empty pass is a valid result.
+Tell the user in plain words what was filed, what was settled, what waits on them, and any issue assigned to them that has had no answer for 7 days. If nothing was worth doing, say so: an empty pass is a valid result.

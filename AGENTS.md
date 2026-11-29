@@ -4,7 +4,8 @@
 
 ## Commands
 
-{Only what can't be found by looking, such as a non-standard build, test or run command. Delete this section if there is none.}
+- **Check:** `bash scripts/check` runs every check; CI runs it on each pull request.
+{Add only what can't be found by looking, such as a non-standard build or run command.}
 
 ## Workflow
 
@@ -14,4 +15,4 @@
 ## Navigation
 
 - **Domain docs** (`GLOSSARY.md`, `docs/adr/`): before exploring the codebase, or writing `GLOSSARY.md` or an ADR, read `docs/agents/domain.md`.
-- **Issue tracker** (GitHub issues): before creating, reading or closing an issue, read `docs/agents/issue-tracker.md`.
+- **Issue tracker** (GitHub issues): before creating, reading, editing or closing an issue, read `docs/agents/issue-tracker.md`.

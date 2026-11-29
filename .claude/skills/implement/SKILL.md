@@ -14,7 +14,7 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 **An issue with sub-issues:** you are the coordinator. You talk to the user; sub-agents build. A sub-issue is ready once every sub-issue that blocks it is merged into the issue's branch.
 
 1. For each ready sub-issue, start an implementer sub-agent with a fresh context window, in the background, in its own worktree on its own branch. Point it at the issue and sub-issue instead of retelling them. Each implementer:
-   - confirms its worktree is based on the tip of the issue's branch, and resets onto it if not;
+   - confirms its worktree is based on the tip of the issue's branch, and if not, moves onto it with `git reset --keep <issue-branch>`;
    - builds the sub-issue test-first as `.claude/skills/implement/TDD.md` describes;
    - merges the tip of the issue's branch into its own branch before reporting done.
 2. Two ready sub-issues that change the same files run one after the other, not side by side.
@@ -23,5 +23,6 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 
 ## Finish
 
-1. Call the Skill tool with "code-review", using the default branch as the fixed point. Fix what it finds: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent.
-2. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes. Leave merging to the user.
+1. Call the Skill tool with "code-review", using the default branch as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. Name any finding you rejected, with the reason, in the pull request.
+2. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
+3. Wait for the Check run (`gh pr checks --watch`); if it fails, fix it and push. Leave merging to the user.

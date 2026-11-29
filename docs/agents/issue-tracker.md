@@ -22,7 +22,7 @@ Choosing between a to-do, a sub-issue and a related issue is your call. A small 
 
 ## Commits and closing
 
-- Every commit on an issue's branch ends with its issue number, such as `(#12)`.
+- Every commit on an issue's branch ends with the number of the issue or sub-issue it serves, such as `(#12)`.
 - The pull request names every issue and sub-issue it closes (`Closes #12`), so GitHub closes them on merge. An issue with no pull request, such as research, is closed by hand once its to-dos are ticked.
 
 ## Traps

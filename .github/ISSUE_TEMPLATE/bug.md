@@ -28,7 +28,7 @@ labels: bug
 - [ ] <!-- The fix, as one outcome that can be checked. -->
   <details><summary>Details</summary>
 
-  <!-- While planning: the test that shows the bug, not which files to change. Once done: the commit link and what was checked. -->
+  <!-- While planning: the test that shows the bug, not which files to change. -->
   </details>
 
 ## Open questions

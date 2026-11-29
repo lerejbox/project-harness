@@ -25,4 +25,5 @@ When the shape of that interface is itself in question (how deep the module is, 
 - **Change the code, not the test.** Once a test is red, make it pass by changing the code. Change the test only if it misread the issue.
 - **A bug's red reproduces the bug.** The test runs against the existing code and fails on the wrong behavior, not on a function that doesn't exist yet.
 - **One slice at a time.** One seam, one test, one minimal implementation per cycle.
-- **Refactoring is not part of the loop.** It belongs to the review stage (see the `code-review` skill), not the red → green implementation cycle.
+- **Green ticks the to-do.** Once a to-do's tests pass, tick it and fill its Details as `docs/agents/issue-tracker.md` describes.
+- **Refactoring waits for review.** It happens when fixing `code-review`'s findings, not inside the red → green cycle.

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Instant checks on what is being committed. The full check runs in CI on every pull request.
+# Turn on once per clone: git config core.hooksPath .githooks
+set -u
+fail=0
+
+# Secrets in the staged changes.
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --redact --staged --verbose || fail=1
+else
+  echo "pre-commit: gitleaks is not installed, so staged changes were not scanned for secrets. Install it: https://github.com/gitleaks/gitleaks#installing" >&2
+  fail=1
+fi
+
+# Conflict markers and whitespace errors.
+git diff --cached --check || fail=1
+
+# Formatter: onboarding adds the project's formatter here, fixing staged files and re-staging them.
+
+if [ "$fail" -ne 0 ]; then
+  echo "pre-commit: fix the problems above, then commit again." >&2
+  exit 1
+fi

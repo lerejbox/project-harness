@@ -8,7 +8,7 @@ Good code is code whose next change is cheap and safe. Each section guards one p
 
 - New code that repeats something the repo already has is a finding. Search for an existing function, type or constant before accepting a new one.
 - The change is the least code that does what the issue asks with the tests passing: fewer branches, options, helpers, files and dependencies, not denser lines. A shorter route to the same result is a finding.
-- A change leaves nothing unused behind: no code it made unreachable, no old version kept for compatibility nobody asked for.
+- A change leaves nothing unused behind: no code it made unreachable. An old path or fallback it keeps is a finding unless the pull request says who depends on it.
 
 ## One way of doing each thing
 
@@ -20,11 +20,11 @@ Good code is code whose next change is cheap and safe. Each section guards one p
 
 ## Failures are visible
 
-- An error is raised or reported where it happens. A swallowed error, a default value that hides a failure, or a fallback for a case that cannot happen is a finding. A fallback or compatibility path the change keeps is a finding unless the pull request says who depends on it.
+- An error is raised or reported where it happens. A swallowed error, a default value that hides a failure, or a fallback for a case that cannot happen is a finding.
 - A fix removes the cause. A special case added to hide a symptom is a finding.
 
 ## Tests tell the truth
 
 - A test calls the code the way its callers do and asserts on what a caller can observe. A test of a private function, internal state or a mocked internal collaborator is a finding.
 - An expected value comes from somewhere other than the code under test: a known-good literal, a worked example or the issue.
-- A test's check that the diff loosened or removed is a finding, unless the issue asked for that behaviour to change.
+- A test's check that the change loosened or removed, including one loosened after the commit that added it, is a finding, unless the issue asked for that behaviour to change.

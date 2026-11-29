@@ -5,7 +5,7 @@ Use this template for writing the PR body:
 ```markdown
 ## Summary
 
-For #<issue>. <diagram, diff-sketch, or tree>
+Closes #<issue>. <one "closes #<n>" per sub-issue> <diagram, diff-sketch, or tree>
 
 ## Evidence
 
@@ -31,7 +31,7 @@ Skip all preambles and keep prose brief. Use the user's domain language from `GL
 
 ### Summary
 
-Name the issue the change implements, then pick the smallest view that makes the key point clear:
+Start with the closing line, then pick the smallest view that makes the key point clear:
 
 - **Pseudocode** for logic or an algorithm.
 - **Call tree** for runtime control flow.

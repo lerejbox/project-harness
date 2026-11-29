@@ -1,7 +1,5 @@
 # Domain Docs
 
-How skills should consume this repo's domain documentation when exploring the codebase.
-
 ## Before exploring, read these
 
 - **`GLOSSARY.md`** at the repo root, or
