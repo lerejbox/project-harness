@@ -1,0 +1,82 @@
+---
+name: maintain
+description: "Look over the whole codebase for decay that per-change review cannot see, settle what you can, and bring the user only what needs them."
+disable-model-invocation: true
+---
+
+# Maintain
+
+`code-review` checks each change. This pass looks at the whole codebase for what builds up between changes: shallow modules, docs that no longer match the code, untidy issues, leftovers nobody removed, and gaps a new reader would fall into. It runs by hand or on a schedule.
+
+**Report-only by default.** File each finding as an issue and stop. Settle findings yourself only when the user has said to (for example, the scheduled prompt says "settle").
+
+## 1. Scope
+
+- **Since the last run.** Find the newest issue whose body ends with "Found by the maintenance pass." and look at what changed since its date. With none, this is the first run: cover the whole repo.
+- **Weight toward hot spots.** Walk back the commit history (`git log --oneline`) and let the files and areas that keep changing pull your attention first. If the user named an area, take that instead.
+
+## 2. Look for findings
+
+Run each area in a sub-agent with a fresh context window, so one area's reading does not crowd out the next.
+
+### Architecture
+
+Read `docs/agents/codebase-design.md` for the vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and use those terms exactly. Walk the hot spots and note friction:
+
+- Understanding one concept means bouncing between many small modules.
+- A module's interface is nearly as complex as its implementation (**shallow**).
+- Pure functions were extracted for testability, but the bugs hide in how they are called (no **locality**).
+- Modules leak across their seams.
+- Code is untested, or hard to test through its current interface.
+
+Apply the **deletion test** to anything that looks shallow: would deleting it concentrate complexity, or just move it? Label each candidate `Strong`, `Worth exploring` or `Speculative`; file only the first two. A candidate that contradicts an ADR is filed only when the friction is real enough to reopen the ADR, and says so. See [DEEPENING.md](DEEPENING.md) for how each kind of dependency is tested across the new seam.
+
+A deepening changes structure, not behaviour: its issue's to-dos name what callers and users must still see, and its body carries a Mermaid before/after diagram.
+
+### Drift
+
+Two places that should agree and don't. Read the docs in the order they are acted on: `AGENTS.md`, the README, workflow docs, ADRs. Pull out the checkable claims (a command, a path, a name, "X does Y") and check each one that would cause a wrong action if false: look in the config, find the file, read the code. Then decide which side is wrong. If the code changed on purpose (its commit or issue says so), the doc is stale. If a doc records a decision the code ignores, it may be a bug. Claims about the outside world are listed as unverified, not wrong.
+
+### Issue hygiene
+
+- **Open but finished** (every to-do ticked, or the work merged): close it, linking the evidence.
+- **Closed but unfinished** (closed as done with unticked to-dos): reopen it.
+- **Duplicates**: close the newer one, linking the other.
+- **Parent open with every sub-issue closed**: close it.
+- **Several problems in one issue**: split it.
+- **Plan buried in comments**: fold the current plan into the body.
+- **Thin or off template** (no to-dos, no Not included): fill in what you can find out.
+- **Stale** (untouched for a long time): ask the user whether it is still wanted.
+- **Labels nothing in the repo describes**: report them.
+
+### Leftovers
+
+Legacy and compatibility paths, fallbacks, one-off scripts already run, debug output, commented-out code: in code no recent change touched. Before removing anything:
+
+1. Search every kind of reference: calls and imports, the name as a string (routes, registries, config), CI, scripts, docs.
+2. Read why it was added (`git log -S <name>`, and the commit and issue that added it). Remove it only when that reason is gone.
+3. If something outside the repo might still use it (stored data, an installed copy, another service) and step 2 did not rule that out, ask the user.
+4. Put each removal in its own commit.
+
+### Cold-start test
+
+Give a sub-agent with a fresh context window only the repo and these questions, and ask for each answer, the files it opened and where it hesitated:
+
+- How do I build or fix something here, and what checks will run?
+- Where would I change *(the behaviour from a recently merged pull request)*? Score the answer against the files that pull request changed.
+- What is being worked on now, and what is blocked?
+
+A wrong answer, a long path or a guess is a finding, usually a missing or vague pointer.
+
+## 3. Act on each finding
+
+Take findings in order of cost: what **misleads** (confident, wrong information that will be acted on), then what is **missing**, then what is **heavy**. Act on at most 5 per run; list the rest in the summary.
+
+- **It needs the user** when it is a one-way door, it changes what users see, removed code might have users outside the repo, or a doc and the code disagree with no clear right side. File the issue with the question.
+- **Otherwise it is yours.** File the issue. When settling is on, build it: one finding at a time, each in a fresh sub-agent that calls the Skill tool with "implement" on its own branch and pull request. For an architecture candidate, follow [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) first. Before the next candidate, check that it still holds against the code just merged.
+
+End every issue body with "Found by the maintenance pass."
+
+## 4. Summary
+
+Tell the user in plain words what was filed, what was settled, what waits on them, and any issue assigned to them that has had no answer for a long time. If nothing was worth doing, say so: an empty pass is a valid result.
