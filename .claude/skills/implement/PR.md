@@ -59,9 +59,6 @@ A pull request that changes harness files (`.github/harness-paths`) uses a list 
 ### Evidence
 
 Concrete evidence that the change works, as a before and after. A screenshot is strongest when the change is visual and the environment can take one. Otherwise show execution: test results or console output, with the exact test that failed and now passes as pseudocode.
-
-State what was not checked.
-
 ### Merge Danger
 
 To call the door, imagine the change merged and deployed, then reverted and the previous version deployed again. If everything is back as it was, the door is two-way. If something stays changed, it is one-way: name what stays changed and who it affects, in plain words. Things that typically stay changed: data deleted or rewritten, a message or file people already received, and a change made by hand outside the repo. A leftover the previous version ignores, such as an unused new column, does not count. If `docs/agents/one-way-doors.md` exists, it lists this project's own.

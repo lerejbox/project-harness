@@ -15,7 +15,7 @@ fi
 # Conflict markers and whitespace errors.
 git diff --cached --check || fail=1
 
-# Formatter: onboarding adds the project's formatter here, fixing staged files and re-staging them.
+# Formatter: add the project's formatter here, fixing staged files and re-staging them.
 
 if [ "$fail" -ne 0 ]; then
   echo "pre-commit: fix the problems above, then commit again." >&2

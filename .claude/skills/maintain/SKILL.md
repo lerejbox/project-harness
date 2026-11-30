@@ -8,11 +8,11 @@ disable-model-invocation: true
 
 `code-review` checks each change. This pass looks at the whole codebase for what builds up between changes: shallow modules, docs that no longer match the code, untidy issues, leftovers nobody removed, and gaps a new reader would fall into. It runs by hand or on a schedule.
 
-**Report-only by default.** File each finding as an issue and stop. Settle findings yourself only when the user has said to (for example, the scheduled prompt says "settle").
+**Report-only by default.** File each finding as an issue and stop. Close, reopen, split or remove anything only when the user has said to settle (for example, the scheduled prompt says "settle").
 
 ## 1. Scope
 
-- **Since the last run.** Find the newest issue whose body ends with "Found by the maintenance pass." and look at what changed since its date. With none, this is the first run: cover the whole repo.
+- **Since the last run.** Find the newest issue whose body ends with "Found by the maintenance pass." and look at what changed since its date. With none, this is the first run: cover the whole repo, taking the last 90 days for hot spots.
 - **Weight toward hot spots.** List the files changed most in that range (`git log --since=<date> --name-only --format= | sort | uniq -c | sort -rn | head -20`) and look there first. If the user named an area, take that instead.
 
 ## 2. Look for findings
@@ -24,18 +24,18 @@ Run each area in a sub-agent with a fresh context window, so one area's reading 
 Read `docs/agents/codebase-design.md` for the vocabulary (**module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**) and use those terms exactly. Walk the hot spots and note friction:
 
 - Understanding one concept means bouncing between many small modules.
-- A module's interface is nearly as complex as its implementation (**shallow**).
+- A module's interface is nearly as complex as its implementation.
 - Pure functions were extracted for testability, but the bugs hide in how they are called (no **locality**).
 - Modules leak across their seams.
 - Code is untested, or hard to test through its current interface.
 
-Apply the **deletion test** to anything that looks shallow: would deleting it concentrate complexity, or just move it? Label each candidate `Strong`, `Worth exploring` or `Speculative`; file only the first two. A candidate that contradicts an ADR is filed only when the friction is real enough to reopen the ADR, and says so. See [DEEPENING.md](DEEPENING.md) for how each kind of dependency is tested across the new seam.
+Apply the **deletion test** to anything that looks shallow. Label each candidate `Strong`, `Worth exploring` or `Speculative`; file only the first two. A candidate that contradicts an ADR is filed only when the friction is real enough to reopen the ADR, and says so. See [DEEPENING.md](DEEPENING.md) for how each kind of dependency is tested across the new seam.
 
 A deepening changes structure, not behaviour: its issue's to-dos name what callers and users must still see, and its body carries a Mermaid before/after diagram.
 
 ### Drift
 
-Two places that should agree and don't. Read the docs in the order they are acted on: `AGENTS.md`, the README, workflow docs, ADRs. Pull out the checkable claims (a command, a path, a name, "X does Y") and check each one that would cause a wrong action if false: look in the config, find the file, read the code. Then decide which side is wrong. If the code changed on purpose (its commit or issue says so), the doc is stale. If a doc records a decision the code ignores, it may be a bug. Claims about the outside world are listed as unverified, not wrong.
+Two places that should agree and don't. Read the docs in the order they are acted on: `AGENTS.md`, the README, `docs/agents/`, ADRs. Pull out the checkable claims (a command, a path, a name, "X does Y") and check each one that would cause a wrong action if false: look in the config, find the file, read the code. Then decide which side is wrong. If the code changed on purpose (its commit or issue says so), the doc is stale. If a doc records a decision the code ignores, it may be a bug. Claims about the outside world are listed as unverified, not wrong.
 
 ### Harness text
 
@@ -50,7 +50,7 @@ Call the Skill tool with "writing-for-agents", then apply its Precision and Prun
 - **Several problems in one issue**: split it.
 - **Plan buried in comments**: fold the current plan into the body.
 - **Thin or off template** (no to-dos, no Not included): fill in what you can find out.
-- **Stale** (untouched for 90 days): ask the user whether it is still wanted.
+- **Stale** (untouched for 90 days): list it in the summary for the user to decide.
 - **Labels nothing in the repo describes**: report them.
 
 ### Leftovers
@@ -70,13 +70,13 @@ Give a sub-agent with a fresh context window only the repo and these questions, 
 - Where would I change *(the behaviour from a recently merged pull request)*? Score the answer against the files that pull request changed.
 - What is being worked on now, and what is blocked?
 
-A wrong answer, a long path or a guess is a finding, usually a missing or vague pointer.
+A wrong answer, a path through more files than the answer needed, or a guess is a finding, usually a missing or vague pointer.
 
 ## 3. Act on each finding
 
-Take findings in order of cost: what **misleads** (confident, wrong information that will be acted on), then what is **missing**, then what is **heavy**. File every finding; settle at most 5 per run, worst first.
+Take findings in order of cost: what **misleads** (confident, wrong information that will be acted on), then what is **missing**, then what is **heavy**. File every finding except Speculative architecture candidates; settle at most 5 per run, worst first.
 
-- **It needs the user** when it is a one-way door, it changes what users see, removed code might have users outside the repo, or a doc and the code disagree with no clear right side. File the issue with the question.
+- **It needs the user** when it is a one-way door, it changes what users see, removed code might have users outside the repo, or a doc and the code disagree with no clear right side. File the issue with the question, as `docs/agents/issue-tracker.md` describes for a decision.
 - **Otherwise it is yours.** File the issue. When settling is on, build it: one finding at a time, each in a fresh sub-agent that calls the Skill tool with "implement" on its own branch and pull request. For an architecture candidate, follow [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) first. A candidate whose files overlap an open pull request from this pass waits for the next run.
 
 End every issue body with "Found by the maintenance pass."

@@ -4,7 +4,7 @@
 
 ## Commands
 
-- **Check:** `bash scripts/check` runs every check; CI runs it on each pull request.
+- **Check:** `bash scripts/check` is the full check; CI runs it on each pull request.
 {Add only what can't be found by looking, such as a non-standard build or run command.}
 
 ## Workflow

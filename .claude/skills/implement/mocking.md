@@ -3,15 +3,10 @@
 Mock at **system boundaries** only:
 
 - External APIs (payment, email, etc.)
-- Databases (sometimes - prefer test DB)
+- Databases and the file system, when no local test instance is available
 - Time/randomness
-- File system (sometimes)
 
-Don't mock:
-
-- Your own classes/modules
-- Internal collaborators
-- Anything you control
+Everything else runs for real, as "Tests tell the truth" in `CODING_STANDARDS.md` requires.
 
 ## Designing for Mockability
 

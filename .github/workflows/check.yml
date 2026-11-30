@@ -15,7 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Onboarding adds the project's setup here (language runtime, dependencies).
+      # Add the project's setup here (language runtime, dependencies).
 
       - name: Install lychee (scripts/check runs it)
         run: |

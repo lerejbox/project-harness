@@ -1,6 +1,6 @@
 ---
 name: code-review
-description: "Review changes since a fixed point on two axes: Standards (does the code follow this repo's coding standards?) and Issue (does it do what its issue asked?). Use when reviewing a branch, a pull request or work in progress, or asked to \"review since X\"."
+description: "Review changes since a fixed point against this repo's standards and the issue they serve. Use when reviewing a branch, a pull request or work in progress, or asked to \"review since X\"."
 ---
 
 Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
@@ -14,13 +14,13 @@ Both axes run as **parallel sub-agents** so they don't pollute each other's cont
 
 ### 1. Pin the fixed point
 
-Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, use the default branch and say so.
+Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, run `git fetch origin`, use `origin/<default branch>`, and say so.
 
 Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`, and the test history via `git log -p --cc <fixed-point>..HEAD -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
 That diff covers committed work only. If `git status --short` shows uncommitted changes, tell the user they are excluded from this review.
 
-Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
+Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. If either check fails, tell the user and stop.
 
 ### 2. Identify the issue
 
@@ -28,7 +28,7 @@ Look for the originating issue, in this order:
 
 1. An issue the caller passed as an argument.
 2. Issue references in the commit messages (`(#123)`, `Closes #45`), read as `docs/agents/issue-tracker.md` describes. When they name an issue and its sub-issues, the issue is the parent.
-3. If nothing is found, ask the user which issue it is. If they say there isn't one, the **Issue** sub-agent will skip and report "no issue available".
+3. If nothing is found, ask the user which issue it is. If they say there isn't one, continue without an issue.
 
 ### 3. Identify the standards sources
 
@@ -61,8 +61,8 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 **Standards sub-agent prompt** should include:
 
 - The full diff command, commit list and test-history command.
-- The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
-- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
+- The list of standards-source files you found in step 3, **plus the smell baseline from step 3, with its two rules,** pasted in full (the sub-agent has no other access to it).
+- The brief: "Report, per file/hunk where relevant, (a) every documented-standard violation, citing file and rule; (b) any baseline smell, named, with the hunk quoted. Mark each hard or judgement. Under 400 words."
 - When the diff changes the text in a harness file: "Search the other harness files for each instruction the diff adds; one already stated elsewhere is a finding under single source of truth."
 
 **Issue sub-agent prompt** should include:
@@ -75,6 +75,6 @@ If there is no issue, skip the Issue sub-agent and note this in the final report
 
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Issue` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings. A change can pass one axis and fail the other: code that follows every standard but implements the wrong thing, or code that does exactly what the issue asked but breaks the project's conventions. Reporting them separately stops one axis from masking the other.
+Present the two reports under `## Standards` and `## Issue` headings, verbatim or lightly cleaned. Keep each axis's findings in its own order. A change can pass one axis and fail the other: code that follows every standard but implements the wrong thing, or code that does exactly what the issue asked but breaks the project's conventions. Reporting them separately stops one axis from masking the other.
 
-End with a one-line summary: total findings per axis, and the worst finding _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
+End with a one-line summary: total findings per axis, and the worst finding _within each axis_ (if any).

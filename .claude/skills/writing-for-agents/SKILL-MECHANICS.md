@@ -15,7 +15,7 @@ Shared reference that two user-invoked skills both need can live in neither: wit
 
 ## Splitting by invocation
 
-Split off a model-invoked skill when you have a distinct leading word that should trigger it on its own (a trigger word you actually use in your prompts), or another skill must reach it. You pay context load for the new always-loaded description, so that independent reach has to be worth it.
+Split off a model-invoked skill when a distinct leading word you actually use in prompts should trigger it on its own. You pay context load for the new always-loaded description, so that independent reach has to be worth it.
 
 ## Router skills
 
