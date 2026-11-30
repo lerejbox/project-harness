@@ -1,7 +1,6 @@
 name: Harness
 
-# Keeps harness changes apart from other work, so the user sees every change to the files
-# that steer and check agents. The list is .github/harness-paths.
+# Enforces "Harness issue" in docs/agents/issue-tracker.md.
 # pull_request_target runs the base branch's copy of this workflow, the list and the script,
 # so a pull request cannot change the check that judges it. It never checks out the pull request's code.
 

@@ -8,23 +8,23 @@ This repo's work lives in GitHub issues, through the `gh` CLI (2.94 or later). `
 - **To-do:** a checkpoint inside an issue, ticked when its outcome is checked.
 - **Sub-issue:** a piece of the issue that a sub-agent can build on its own. It merges into the issue's branch, with no pull request of its own.
 - **Related issue:** a different problem that turned up. It gets its own session and pull request.
-- **Harness issue:** a change to the files that steer and check agents, listed in `.github/harness-paths`. It is a related issue even when the work at hand turned it up: its pull request changes nothing else, and only the user merges it. CI fails a pull request that changes harness files together with other files.
+- **Harness issue:** a change to a harness file, one listed in `.github/harness-paths`. It is a related issue even when the work at hand turned it up. Its pull request changes only harness files (the Harness check fails one that doesn't).
 
-Choosing between a to-do, a sub-issue and a related issue is your call. A small problem needs no sub-issues. Do not start a related issue in the current session unless the user says so.
+Choosing between a to-do, a sub-issue and a related issue is your call. A small problem needs no sub-issues. A related issue gets its own session unless the user says to work it here.
 
 ## Writing an issue
 
 - **Before creating an issue**, search open issues for the same problem. If one exists, work on it instead.
 - Use the matching template in `.github/ISSUE_TEMPLATE/` and its label.
-- When an issue needs the user's decision, ask them in the session, put the question under Open questions and assign the issue to them. Once they answer, write the decision into the body and unassign them.
+- When a question needing the user's decision is still open at the end of the session, put it under Open questions and assign the issue to them. Once they answer, write the decision into the body and unassign them.
 - The body is the current plan. When a decision changes the plan, edit the body instead of adding a comment. No status or date lines.
-- While planning, a to-do's Details say what must be true when it is done, not which files to change. Once it is done, they hold the commit link and what was checked.
+- Once a to-do is done, its Details hold the commit link and what was checked.
 - Create a sub-issue with `--parent`, or attach one with `--add-sub-issue`. Record what blocks an issue with `--blocked-by`, or `--add-blocked-by` on edit.
 
 ## Commits and closing
 
 - Every commit on an issue's branch ends with the number of the issue or sub-issue it serves, such as `(#12)`.
-- The pull request names every issue and sub-issue it closes (`Closes #12`), so GitHub closes them on merge. An issue with no pull request, such as research, is closed by hand once its to-dos are ticked.
+- The pull request names every issue and sub-issue it closes (`Closes #12`), so GitHub closes them on merge. A pull request into another branch closes nothing; GitHub closes its issues when the chain reaches the default branch. An issue with no pull request, such as research, is closed by hand once its to-dos are ticked.
 
 ## Traps
 

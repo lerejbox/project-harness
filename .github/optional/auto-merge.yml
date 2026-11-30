@@ -1,6 +1,6 @@
 # Optional: merges two-way-door pull requests once Check passes. Off by default: the user merges.
 #
-# To turn it on (onboarding does this when the user chooses it):
+# To turn it on:
 #   1. Move this file to .github/workflows/auto-merge.yml.
 #   2. Create the labels: gh label create two-way-door; gh label create one-way-door
 #   3. Add to docs/agents/issue-tracker.md: "Label each pull request two-way-door or one-way-door,

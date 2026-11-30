@@ -39,6 +39,7 @@ got=$(printf 'src/app.py\nAGENTS.md\ntests/test_app.py\n' | bash ./harness-files
 [ "$got" = "src/app.py tests/test_app.py " ] || { echo "FAIL: --other gave: $got" >&2; fail=1; }
 
 expect harness '.claude/settings.local.json'
+expect harness '.claude/.gitignore'
 # Agents' worktrees live under .claude/ and hold ordinary work.
 expect other '.claude/worktrees/12-some-branch/src/app.py'
 

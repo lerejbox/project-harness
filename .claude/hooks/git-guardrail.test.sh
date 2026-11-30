@@ -40,5 +40,21 @@ expect blocked 'gh api repos/o/r/merges -f base=main -f head=12-some-branch'
 # Reading whether a pull request is merged changes nothing.
 expect allowed 'gh api repos/o/r/pulls/12/merge'
 
+# On the default branch, a push that names no other branch goes to the default branch.
+hook="$PWD/git-guardrail.sh"
+repo=$(mktemp -d)
+git -C "$repo" init -q -b main
+on_main() {
+  local want=$1 cmd=$2 got
+  printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" | (cd "$repo" && bash "$hook") >/dev/null 2>&1
+  [ $? -eq 2 ] && got=blocked || got=allowed
+  [ "$got" = "$want" ] || { echo "FAIL: on main, expected $want, got $got: $cmd" >&2; fail=1; }
+}
+on_main blocked 'git push'
+on_main blocked 'git push origin HEAD'
+on_main blocked 'git push origin @'
+on_main allowed 'git push origin 12-some-branch'
+rm -rf "$repo"
+
 [ "$fail" -eq 0 ] && echo "git-guardrail tests: passed."
 exit "$fail"

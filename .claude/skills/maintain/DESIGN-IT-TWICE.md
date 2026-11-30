@@ -12,7 +12,7 @@ Before spawning sub-agents, write the problem space for the candidate into its i
 
 - The constraints any new interface would need to satisfy
 - The dependencies it would rely on, and which category they fall into (see [DEEPENING.md](DEEPENING.md))
-- A rough illustrative code sketch to ground the constraints, not a proposal, just a way to make the constraints concrete
+- A rough code sketch that makes the constraints concrete (not a proposal)
 
 ### 2. Spawn sub-agents
 
@@ -23,7 +23,7 @@ Give each sub-agent the issue and a technical brief (file paths, coupling detail
 - Agent 1: "Minimize the interface: aim for 1–3 entry points max. Maximise leverage per entry point."
 - Agent 2: "Maximise flexibility: support many use cases and extension."
 - Agent 3: "Optimise for the most common caller: make the default case trivial."
-- Agent 4 (if applicable): "Design around ports & adapters for cross-seam dependencies."
+- Agent 4, when a dependency is in [DEEPENING.md](DEEPENING.md) category 3 or 4: "Design around ports & adapters for cross-seam dependencies."
 
 Include both [codebase-design.md](../../../docs/agents/codebase-design.md) vocabulary and GLOSSARY.md vocabulary in the brief so each sub-agent names things consistently with the architecture language and the project's domain language.
 

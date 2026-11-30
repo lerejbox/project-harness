@@ -48,7 +48,8 @@ while IFS= read -r seg; do
       printf '%s' "$args" | grep -Eq "(^|[[:space:]:]|refs/heads/)$default([[:space:]]|$)" \
         && block "push to the default branch ($default)"
       words=$(printf '%s' "$args" | tr ' ' '\n' | grep -v -E '^(-|$)' | wc -l)
-      [ "$current" = "$default" ] && [ "$words" -lt 2 ] \
+      # With no branch named, or HEAD or @ named, the push goes to the current branch.
+      [ "$current" = "$default" ] && { [ "$words" -lt 2 ] || printf '%s' "$args" | grep -Eq '(^|[[:space:]])(HEAD|@)([[:space:]]|$)'; } \
         && block "push while on the default branch ($default)"
       ;;
   esac

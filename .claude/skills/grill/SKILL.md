@@ -1,6 +1,6 @@
 ---
 name: grill
-description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
+description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants a plan stress-tested, or says "grill".
 ---
 
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.
@@ -36,4 +36,4 @@ Sharpen the project's language as you go:
 
 Write each term and decision down the moment it settles: terms and ADRs as `docs/agents/domain.md` describes, and each decision into the issue's body.
 
-The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Do not act on it until the user confirms you have reached a shared understanding.
+The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Then ask the user to confirm the shared understanding before acting on it.

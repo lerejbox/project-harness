@@ -57,7 +57,7 @@ for test_file in .claude/hooks/*.test.sh .github/*.test.sh; do
 done
 
 # --- Project checks ---------------------------------------------------------
-# Onboarding adds the project's own checks here: formatter (check only), linter,
+# Add the project's own checks here: formatter (check only), linter,
 # type checker, module boundaries, dead code, security scan, and the full test suite.
 
 if [ "$fail" -ne 0 ]; then

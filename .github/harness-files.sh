@@ -11,7 +11,7 @@ want=1
 if [ $# -gt 0 ]; then
   # GitHub lists at most 3000 of a pull request's files, so a larger one cannot be judged.
   total=$(gh api "repos/$REPO/pulls/$1" --jq .changed_files) || exit 1
-  [ "$total" -lt 3000 ] || { echo "harness-files: pull request $1 changes $total files; GitHub lists only 3000, so split it." >&2; exit 1; }
+  [ "$total" -le 3000 ] || { echo "harness-files: pull request $1 changes $total files; GitHub lists only 3000, so split it." >&2; exit 1; }
   gh api "repos/$REPO/pulls/$1/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' || exit 1
 else
   cat
