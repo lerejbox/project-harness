@@ -34,5 +34,13 @@ expect other 'docs/agents-guide.md'
 got=$(printf 'src/app.py\nAGENTS.md\ntests/test_app.py\n.github/workflows/check.yml\n' | bash ./harness-files.sh | tr '\n' ' ')
 [ "$got" = "AGENTS.md .github/workflows/check.yml " ] || { echo "FAIL: mixed list gave: $got" >&2; fail=1; }
 
+# --other yields the rest, so a caller can tell a mixed pull request from a harness-only one.
+got=$(printf 'src/app.py
+AGENTS.md
+tests/test_app.py
+' | bash ./harness-files.sh --other | tr '
+' ' ')
+[ "$got" = "src/app.py tests/test_app.py " ] || { echo "FAIL: --other gave: $got" >&2; fail=1; }
+
 [ "$fail" -eq 0 ] && echo "harness-files tests: passed."
 exit "$fail"
