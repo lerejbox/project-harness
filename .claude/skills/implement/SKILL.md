@@ -9,6 +9,8 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 
 ## Build
 
+Whoever builds, you or an implementer, calls the Skill tool with "writing-for-agents" before writing the text in a harness file (`.github/harness-paths`).
+
 **An issue with no sub-issues:** build it yourself, test-first as [TDD.md](TDD.md) describes. Run the affected tests as you go; CI runs the full check on the pull request.
 
 **An issue with sub-issues:** you are the coordinator. You talk to the user; sub-agents build. A sub-issue is ready once every sub-issue that blocks it is merged into the issue's branch.

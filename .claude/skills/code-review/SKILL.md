@@ -32,7 +32,7 @@ Look for the originating issue, in this order:
 
 ### 3. Identify the standards sources
 
-Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list.
+Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list. When the diff changes the text in a harness file (`.github/harness-paths`), `.claude/skills/writing-for-agents/SKILL.md` is on the list for that text, and a new instruction is checked against the rest of the harness, not only the diff.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 

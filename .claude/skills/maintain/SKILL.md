@@ -37,6 +37,10 @@ A deepening changes structure, not behaviour: its issue's to-dos name what calle
 
 Two places that should agree and don't. Read the docs in the order they are acted on: `AGENTS.md`, the README, workflow docs, ADRs. Pull out the checkable claims (a command, a path, a name, "X does Y") and check each one that would cause a wrong action if false: look in the config, find the file, read the code. Then decide which side is wrong. If the code changed on purpose (its commit or issue says so), the doc is stale. If a doc records a decision the code ignores, it may be a bug. Claims about the outside world are listed as unverified, not wrong.
 
+### Harness text
+
+Call the Skill tool with "writing-for-agents", then read every harness file (`.github/harness-paths`), not only the hot spots. Find the same instruction in two files, a defined term used two ways or swapped for a synonym, an instruction that changes nothing, and a condition an agent cannot check. Each finding is a harness issue, as `docs/agents/issue-tracker.md` describes.
+
 ### Issue hygiene
 
 - **Open but finished** (every to-do ticked, or the work merged): close it, linking the evidence.
