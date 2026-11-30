@@ -1,8 +1,4 @@
-/.local/
-__pycache__/
-*.pyc
 .env*
 !.env.example
 *.pem
 *.key
-/node_modules/
