@@ -31,7 +31,7 @@ Skip all preambles and keep prose brief. Use the user's domain language from `GL
 
 ### Summary
 
-Start with the closing line `docs/agents/issue-tracker.md` asks for, then pick the smallest view that makes the key point clear:
+Start with the closing line `docs/agents/issue-tracker.md` asks for. When the pull request targets another pull request's branch instead of the default branch, put `Merge after #<that pull request>` before it. Then pick the smallest view that makes the key point clear:
 
 - **Pseudocode** for logic or an algorithm.
 - **Call tree** for runtime control flow.

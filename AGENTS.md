@@ -9,6 +9,7 @@
 
 ## Workflow
 
+- **Before changing any file:** work in your own worktree, so parallel sessions cannot overwrite each other. If `git rev-parse --path-format=absolute --git-dir --git-common-dir` prints the same path twice, you are in the shared main checkout: create one with `git worktree add -b <branch> .claude/worktrees/<branch> origin/HEAD` and work there.
 - **A problem or change:** once the user describes one, find or create its issue.
 - **Building or fixing:** when the user asks you to, call the Skill tool with "implement".
 

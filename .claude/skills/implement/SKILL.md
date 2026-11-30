@@ -23,6 +23,7 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 
 ## Finish
 
-1. Call the Skill tool with "code-review", using the default branch as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. Name any finding you rejected, with the reason, in the pull request.
-2. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
-3. Wait for the Check run (`gh pr checks --watch`); if it fails, fix it and push. Leave merging to the user.
+1. Merge the latest default branch into the issue's branch, keeping what both sides need, and rerun the affected tests. Name any conflict you resolved in the pull request.
+2. Call the Skill tool with "code-review", using the default branch as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. Name any finding you rejected, with the reason, in the pull request.
+3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
+4. Wait for the Check run (`gh pr checks --watch`); if it fails, fix it and push. Leave merging to the user.

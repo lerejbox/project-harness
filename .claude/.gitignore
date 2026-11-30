@@ -1,0 +1,2 @@
+# One worktree per session lives here (AGENTS.md); each holds its own checkout.
+/worktrees/
