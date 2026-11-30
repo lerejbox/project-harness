@@ -50,7 +50,7 @@ while IFS= read -r seg; do
   printf '%s' "$seg" | grep -Eq -- '--no-verify' && block "skipping hooks (--no-verify)"
   printf '%s' "$seg" | grep -Eq '[[:space:]]commit([[:space:]].*)?[[:space:]]-[a-zA-Z]*n([a-zA-Z]*)([[:space:]]|$)' && block "skipping hooks (commit -n)"
   if printf '%s' "$seg" | grep -Eq 'core\.hooksPath'; then
-    printf '%s' "$seg" | grep -Eq 'config[[:space:]]+core\.hooksPath[[:space:]]+\.githooks([[:space:]]|$)' \
+    printf '%s' "$seg" | grep -Eq 'config[[:space:]]+(--get[[:space:]]+core\.hooksPath|core\.hooksPath[[:space:]]+\.githooks)([[:space:]]|$)' \
       || block "changing core.hooksPath"
   fi
 done <<EOF
