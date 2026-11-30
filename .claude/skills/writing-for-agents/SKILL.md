@@ -46,17 +46,17 @@ Push too little down and the top bloats; push too much and you hide material the
 
 Every step ends on a **completion criterion**, the condition that tells the agent the work is done. Two properties make it a lever:
 
-- **Clarity**: the condition is checkable, as Precision describes. A vague bound ("understanding reached") invites **premature completion**: ending the step before it is genuinely done, attention slipping to _being done_. The visible steps still ahead (the **post-completion steps**) supply the pull; the criterion's clarity is the resistance. Defend in order: **sharpen the bound first** (local and cheap); only if it is irreducibly fuzzy _and_ you observe the rush, split the sequence, as When to split describes.
+- **Clarity**: the criterion is measurable, as Precision describes. A vague criterion ("understanding reached") invites **premature completion**: ending the step before it is genuinely done, attention slipping to _being done_. The visible steps still ahead (the **post-completion steps**) supply the pull; the criterion's clarity is the resistance. Defend in order: **sharpen the criterion first** (local and cheap); only if it is irreducibly fuzzy _and_ you observe the rush, split the sequence, as When to split describes.
 - **Demand**: how much it requires. "Every modified model accounted for" forces thorough work where "produce a change list" does not. Demand drives **legwork** (the digging the agent does within the work, latent in the wording rather than written as its own step), and it is not step-bound: "every rule applied" binds a body of flat reference just as "every step done" binds a sequence, which is how an all-reference document still carries an exhaustiveness bar.
 
-The strongest criteria are both checkable and exhaustive.
+The strongest criteria are both measurable and exhaustive.
 
 ## When to split
 
 Splitting spends one of the two loads, so split only when the cut earns it:
 
 - **By branch:** move what only some cases need into a file behind a pointer, as Information hierarchy describes.
-- **By sequence:** when the steps still ahead tempt the agent to rush the current one, and sharpening its completion criterion did not stop it. It works only across a real context boundary (a hand-off or a sub-agent); an inline call keeps the later steps in view. Merging sequences does the reverse, exposing each step to the ones after it.
+- **By sequence:** when the post-completion steps tempt the agent to rush the current one, and sharpening its completion criterion did not stop it. It works only across a real context boundary (a hand-off or a sub-agent); an inline call keeps the later steps in view. Merging sequences does the reverse, exposing each step to the ones after it.
 - **By invocation**, for skills: see [`SKILL-MECHANICS.md`](SKILL-MECHANICS.md).
 
 ## Leading words
@@ -74,7 +74,7 @@ You win twice: fewer tokens, and a sharper hook for the agent to hang its thinki
 
 ## Precision
 
-Write instructions as code is written: with one reading. Pruning cuts what changes nothing; Precision adds what a fresh reader would otherwise guess.
+Write instructions as code is written: with one reading.
 
 - **One reading per sentence.** Each sentence can be read only one way by an agent with no other context.
 - **Defined terms stay fixed.** A word the harness gives a specific meaning keeps that meaning everywhere and is never swapped for a synonym. Ordinary words may serve several meanings where context makes each clear.
@@ -84,7 +84,7 @@ Write instructions as code is written: with one reading. Pruning cuts what chang
 
 ## Pruning
 
-- Keep each instruction in a **single source of truth**: one home in the whole harness, so changing the behaviour is a one-place edit. Anywhere else that needs it points to that home instead of restating it. **Duplication** (the same meaning in more than one place) costs maintenance and tokens, and inflates a meaning's prominence on the ladder past its real rank. (The accidental inverse of a leading word, which repeats a token on purpose, never the meaning.)
+- Keep each instruction in a **single source of truth**: one home in the whole harness, so changing the behaviour is a one-place edit. Anywhere else that needs it points to that home instead of restating it. **Duplication** (the same instruction in more than one place) costs maintenance and tokens, and inflates a meaning's prominence on the ladder past its real rank. (The accidental inverse of a leading word, which repeats a token on purpose, never the meaning.)
 - The **environment** is a source of truth too (`package.json` scripts, config files, the directory layout, `--help` output), and a document that restates it is a **cache**: a copy of a lookup, earning its load only when the lookup is expensive. Cache what the agent cannot find by looking: the unwritten convention, the reason behind a choice, the gotcha no config confesses. Leave the one-file, one-command lookups to the environment, where they cannot go stale.
 - Check every line for **relevance**: does it still bear on what the document does? A line loses relevance by never bearing on the task (mere exposition, or a branch that should be disclosed) or by going stale as the behaviour or world it describes changes. Shorter documents are easier to keep relevant. Without a pruning discipline the default fate is **sediment**: stale layers that settle because adding feels safe and removing feels risky, until you must core down through them to find what is still live.
 - Hunt **no-ops** sentence by sentence: an instruction the model already obeys by default pays load to say nothing. The test (does it change behaviour versus the default?) is model-relative, not reader-relative: two people disagreeing about a no-op disagree about the default, and settle it by running the document, not by debate. When a sentence fails, delete the whole sentence rather than trim words from it. The test also grades leading words: a word too weak to beat the default (_be thorough_ when the agent is already thorough-ish) is a no-op, and the fix is a stronger word (_relentless_), not a different technique.

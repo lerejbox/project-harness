@@ -39,7 +39,7 @@ Two places that should agree and don't. Read the docs in the order they are acte
 
 ### Harness text
 
-Call the Skill tool with "writing-for-agents", then read every harness file (`.github/harness-paths`), not only the hot spots. Find the same instruction in two files, a defined term used two ways or swapped for a synonym, an instruction that changes nothing, and a condition an agent cannot check. Each finding is a harness issue, as `docs/agents/issue-tracker.md` describes.
+Call the Skill tool with "writing-for-agents", then apply its Precision and Pruning rules across every harness file (`.github/harness-paths`), not only the hot spots. Each finding is a harness issue, as `docs/agents/issue-tracker.md` describes.
 
 ### Issue hygiene
 

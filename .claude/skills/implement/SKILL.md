@@ -9,7 +9,7 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 
 ## Build
 
-Whoever builds, you or an implementer, calls the Skill tool with "writing-for-agents" before writing the text in a harness file (`.github/harness-paths`).
+Before writing the text in a harness file (`.github/harness-paths`), call the Skill tool with "writing-for-agents". Tell each implementer sub-agent you start to do the same.
 
 **An issue with no sub-issues:** build it yourself, test-first as [TDD.md](TDD.md) describes. Run the affected tests as you go; CI runs the full check on the pull request.
 
@@ -26,6 +26,6 @@ Whoever builds, you or an implementer, calls the Skill tool with "writing-for-ag
 ## Finish
 
 1. Run `git fetch origin` and merge `origin/<default branch>` into the issue's branch, keeping what both sides need, and rerun the affected tests.
-2. Call the Skill tool with "code-review", using `origin/<default branch>` as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. Name any finding you rejected, with the reason, and any conflict you resolved, in the pull request.
+2. Call the Skill tool with "code-review", using `origin/<default branch>` as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent.
 3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
 4. Wait for the Check run (`gh pr checks --watch`); if it fails, fix it and push. Leave merging to the user.

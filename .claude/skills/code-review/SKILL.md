@@ -32,7 +32,7 @@ Look for the originating issue, in this order:
 
 ### 3. Identify the standards sources
 
-Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list. When the diff changes the text in a harness file (`.github/harness-paths`), `.claude/skills/writing-for-agents/SKILL.md` is on the list for that text, and a new instruction is checked against the rest of the harness, not only the diff.
+Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list. When the diff changes the text in a harness file (`.github/harness-paths`), `.claude/skills/writing-for-agents/SKILL.md` is on the list for that text, with `SKILL-MECHANICS.md` beside it when a skill changed.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 
@@ -63,6 +63,7 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 - The full diff command, commit list and test-history command.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the sub-agent has no other access to it).
 - The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
+- When the diff changes the text in a harness file: "Search the other harness files for each instruction the diff adds; one already stated elsewhere is a finding under single source of truth."
 
 **Issue sub-agent prompt** should include:
 

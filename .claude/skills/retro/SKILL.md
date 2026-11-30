@@ -12,10 +12,10 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 2. Read the primary sources for the session the user specifies. This may mean searching through session logs on this machine. If the user doesn't specify a session, default to the current one.
 
-3. Diagnose each mistake or wasted stretch in the session: what the agent did, what it should have done, and why, citing the moment. Name its main cause, and note any other:
+3. Diagnose each mistake, and each stretch of tool calls that produced nothing the final result used, in the session: what the agent did, what it should have done, and why, citing the moment. Name its main cause, and note any other:
 
-- **Context**: what it needed was missing, hard to find or out of its reach. Fixed through Navigation, Information access or Skills.
-- **Wording**: an instruction was ambiguous, wrong or contradicted another. Quote it and the reading the agent took. Fixed in that instruction.
+- **Context**: what it needed was missing, hard to find or out of its reach. Fixed through Navigation, Information access, Tool economy or Skills.
+- **Wording**: an instruction was ambiguous, wrong or contradicted another. Quote it and the reading the agent took. Fixed in that instruction, through Skills, Coding standards, AGENTS.md or No-ops.
 - **Reasoning**: it had what it needed, clearly worded, and still got it wrong. Caught afterwards by Automated checks or Coding standards.
 
 When the session does not show why, such as reasoning never written down or context lost to compaction, say you cannot tell. Then give your best inference, labelled as one, with the evidence for it, and ask the user whether they know more. A cannot-tell is a valid diagnosis; a cause stated without evidence is not.
@@ -31,9 +31,9 @@ When the session does not show why, such as reasoning never written down or cont
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 - **Skills**: did a skill fail to trigger when it should have, or steer the agent wrong? Fix its description or its body. _Use when_ the agent improvised where a skill existed, or followed a skill into a mistake.
 
-5. Present each diagnosis to the user, worst first, followed by its candidates, or by why no change is worth it. Label a candidate that rests on an inference as such, and file it only when the user approves it on its own, not as part of accepting the rest. Mark each candidate as **generic** when its fix belongs in what this project took from the harness template (its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup; otherwise **project**.
+5. Present each diagnosis to the user, worst first, followed by its candidates, or by why no change is worth it. Label a candidate that rests on an inference as such, and file it only when the user approves it on its own, not as part of accepting the rest. Mark each candidate as **generic** when its fix belongs in what this project took from the **template** (`lerejbox/project-harness`: its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup; otherwise **project**.
 
-6. File every candidate the user accepts here as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session. Then, unless this repo is the template itself, ask the user about each accepted generic one: "Post this as an issue on the official harness, `lerejbox/project-harness`, to help improve it?" On a yes, post it there with the problem, the fix and the local issue's link, leaving out this project's names, code and data.
+6. File each accepted candidate as an issue in this repo, as `docs/agents/issue-tracker.md` describes: a harness issue when its fix changes a harness file. Then, unless `git remote get-url origin` names the template, ask the user about each accepted generic one: "Post this as an issue on the official harness, `lerejbox/project-harness`, to help improve it?" On a yes, post it there with the problem, the fix and the local issue's link, leaving out this project's names, code and data.
 
 ## Reference
 
