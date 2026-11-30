@@ -25,7 +25,7 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 4. Present these candidates to the user, in order of severity. For each, cite the moment in the session it comes from; drop any candidate you cannot trace to one. Mark each as **generic** when its fix belongs in what this project took from the harness template (its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup; otherwise **project**.
 
-5. File every candidate the user accepts here as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session. Then list the accepted generic ones with their issue links, so the user can file them in the harness template's repo too; skip this when this repo is the template.
+5. File every candidate the user accepts here as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session. Then, unless this repo is the template itself, ask the user about each accepted generic one: "Post this as an issue on the official harness, `lerejbox/project-harness`?" On a yes, post it there with the problem, the fix and the local issue's link, leaving out this project's names, code and data.
 
 ## Reference
 
