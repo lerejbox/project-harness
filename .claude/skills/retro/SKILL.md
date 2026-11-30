@@ -12,7 +12,15 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 2. Read the primary sources for the session the user specifies. This may mean searching through session logs on this machine. If the user doesn't specify a session, default to the current one.
 
-3. Look for candidates for improvement in these categories.
+3. Diagnose each mistake before suggesting anything: what the agent did, what it should have done, and why, citing the moment. Name the cause:
+
+- **Context**: what it needed was missing, hard to find or out of its reach.
+- **Wording**: an instruction was ambiguous, wrong or contradicted another. Quote it and the reading the agent took.
+- **Reasoning**: it had what it needed, clearly worded, and still got it wrong. Rewording will not prevent this; a check or a review rule can catch it.
+
+Show the user the diagnosis first.
+
+4. Look for candidates for improvement in these categories. Each diagnosed mistake leads to at least one, or the diagnosis says why no change is worth it.
 
 - **Navigation**: how easy was it for the agent to find the right files? Are there hidden dependencies between files? Would a **navigation pointer** make it easier? _Use when_ the session took a long time to find a piece of information.
 - **Automated checks**: are there automated checks that could catch errors the agent made? Linting, typing, tests, filesystem linters? Read `scripts/check` and `.github/workflows/` first, so a check that already exists but sits unwired or silently broken is the finding, not a reinvention. A repo with no **guardrail** (no pre-commit hook and no CI job running its lint/typecheck/test command) is itself a finding: an un-linted repo is a standing missed opportunity, not a neutral default. _Use when_ the agent made a mistake an automated check could have caught, or the repo has no guardrail at all.
@@ -23,9 +31,9 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 - **Skills**: did a skill fail to trigger when it should have, or steer the agent wrong? Fix its description or its body. _Use when_ the agent improvised where a skill existed, or followed a skill into a mistake.
 
-4. Present these candidates to the user, in order of severity. For each, cite the moment in the session it comes from; drop any candidate you cannot trace to one. Mark each as **generic** when its fix belongs in what this project took from the harness template (its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup; otherwise **project**.
+5. Present these candidates to the user, in order of severity. For each, cite the moment in the session it comes from; drop any candidate you cannot trace to one. Mark each as **generic** when its fix belongs in what this project took from the harness template (its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup; otherwise **project**.
 
-5. File every candidate the user accepts here as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session. Then, unless this repo is the template itself, ask the user about each accepted generic one: "Post this as an issue on the official harness, `lerejbox/project-harness`, to help improve it?" On a yes, post it there with the problem, the fix and the local issue's link, leaving out this project's names, code and data.
+6. File every candidate the user accepts here as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session. Then, unless this repo is the template itself, ask the user about each accepted generic one: "Post this as an issue on the official harness, `lerejbox/project-harness`, to help improve it?" On a yes, post it there with the problem, the fix and the local issue's link, leaving out this project's names, code and data.
 
 ## Reference
 
