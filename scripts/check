@@ -42,6 +42,13 @@ if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; 
   problem "the commit hooks are off in this clone. Turn them on: git config core.hooksPath .githooks"
 fi
 
+# --- Repo checks: the user is asked before an agent edits a harness file ------
+
+while IFS= read -r path; do
+  case "$path" in ''|'#'*) continue ;; */) rule="Edit(**/$path**)" ;; *) rule="Edit(**/$path)" ;; esac
+  grep -qF "\"$rule\"" .claude/settings.json || problem ".claude/settings.json has no ask rule for $path. Add \"$rule\" to permissions.ask, so every path in .github/harness-paths prompts the user."
+done < .github/harness-paths
+
 # --- Repo checks: the harness's own tests -------------------------------------
 
 for test in .claude/hooks/*.test.sh .github/*.test.sh; do
