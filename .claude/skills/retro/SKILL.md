@@ -18,6 +18,8 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **Wording**: an instruction was ambiguous, wrong or contradicted another. Quote it and the reading the agent took. Fixed in that instruction.
 - **Reasoning**: it had what it needed, clearly worded, and still got it wrong. Caught afterwards by Automated checks or Coding standards.
 
+When the session does not show why, such as reasoning never written down or context lost to compaction, say you cannot tell. Then give your best inference, labelled as one, with the evidence for it, and ask the user whether they know more. A cannot-tell is a valid diagnosis; a cause stated without evidence is not.
+
 4. Look for candidates for each diagnosis in these categories. Drop a candidate no diagnosis leads to.
 
 - **Navigation**: how easy was it for the agent to find the right files? Are there hidden dependencies between files? Would a **navigation pointer** make it easier? _Use when_ the session took a long time to find a piece of information.
