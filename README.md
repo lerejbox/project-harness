@@ -1,11 +1,21 @@
-# Project harness
+# project-harness
 
-A reusable GitHub template for personal projects developed with coding agents. It provides a small set of maintained project records, mechanical Git hooks, one-pass AI review through Codex or Claude CLI accounts, and programmatic local review logs. It contains no application runtime or deployment bindings.
+A GitHub template for building software with AI coding agents you can trust. It surrounds a repo with instructions, skills and checks that steer an agent toward small, tested, reviewed changes, and it keeps the agent from loosening those rules itself.
 
-Create a repository with **Use this template**, then adapt its instructions, decisions, source checks and Current state to that project's actual needs. The template is maintained independently: copied snapshots do not update automatically. Take later improvements only through an explicit reviewed change that preserves project-specific rules and configuration.
+## What's inside
 
-Start with [Workflow](docs/WORKFLOW.md) for hook setup, model selection, review resolution, local log commands and checks. [AGENTS.md](AGENTS.md) is the agent entrypoint; [Current state](docs/CURRENT_STATE.md) describes this template's current preparation boundary. Projects with a user-operated remote installation can adopt the optional [on-prem profile](profiles/on-prem.md).
+- **Workflow skills** in `.claude/skills/`:
+  - `implement` builds an issue test-first and opens a pull request.
+  - `code-review` checks a change against the coding standards and against its issue.
+  - `grill` stress-tests a plan with you before any code is written.
+  - `retro` diagnoses why an agent made a mistake and files fixes to the harness.
+  - `maintain` looks across the codebase for decay that per-change review misses.
+  - `writing-for-agents` is the standard for every instruction an agent reads.
+- **Checks:** `scripts/check`, run by CI on every pull request; a pre-commit hook; and a guardrail that blocks force pushes, skipped hooks and agents merging pull requests.
+- **A harness the agent can't quietly change:** the files that steer agents are listed in `.github/harness-paths`. You are asked before an agent edits one, and a change to them goes in a pull request of its own, which waits for you to merge.
 
-The monitor writes local JSON records and computes counts and timings without an LLM or WebApp. Logs stay in Git metadata and are not committed, pushed or included when creating a repository from this template. Review findings contain the model's exposed explanations and recommendations; they are not its hidden internal reasoning. AI approval, cached decisions, incomplete runs and coding-agent resolutions remain distinguishable.
+`AGENTS.md` is the entry point. The template is built for Claude Code first; other tools that read `AGENTS.md` follow the same instructions. Keep instructions in `AGENTS.md` rather than adding a `CLAUDE.md`.
 
-Initial review/hook code was extracted from [AI Tender Eval at `b52a192`](https://github.com/lerejbox/ai-tender-eval/tree/b52a192b1e239ef11f79f90a0ca54566e51a68f9). That commit is provenance for the tooling, not a dependency on that application's documents, data, environment configuration or releases.
+## Status
+
+Usable, with onboarding still to come: setting a new project up from this template (its checks, commands and labels) is not written yet.

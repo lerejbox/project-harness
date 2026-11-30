@@ -1,21 +1,26 @@
-name: Harness checks
-on: [push, pull_request]
+name: Check
+
+on:
+  pull_request:
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
-  source:
-    name: Source checks (${{ matrix.os }}, fake providers)
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+  check:
+    # The optional auto-merge workflow looks for a passed job with this exact name.
+    name: Check
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-      - run: python scripts/check.py --suite source
+      - uses: actions/checkout@v7
+
+      # Add the project's setup here (language runtime, dependencies).
+
+      - name: Install lychee (scripts/check runs it)
+        run: |
+          curl -sSfL https://github.com/lycheeverse/lychee/releases/download/lychee-v0.24.2/lychee-x86_64-unknown-linux-gnu.tar.gz | tar -xz -C "$RUNNER_TEMP"
+          sudo install "$(find "$RUNNER_TEMP" -name lychee -type f | head -1)" /usr/local/bin/lychee
+
+      - name: Full check
+        run: bash scripts/check

@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "ask": [
+      "Edit(**/.claude/.gitignore)",
+      "Edit(**/.claude/agents/**)",
+      "Edit(**/.claude/commands/**)",
+      "Edit(**/.claude/hooks/**)",
+      "Edit(**/.claude/rules/**)",
+      "Edit(**/.claude/settings.json)",
+      "Edit(**/.claude/settings.local.json)",
+      "Edit(**/.claude/skills/**)",
+      "Edit(**/.githooks/**)",
+      "Edit(**/.github/**)",
+      "Edit(**/AGENTS.md)",
+      "Edit(**/CLAUDE.md)",
+      "Edit(**/CODING_STANDARDS.md)",
+      "Edit(**/docs/agents/**)",
+      "Edit(**/scripts/check)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/git-guardrail.sh\""
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,50 @@
+name: Harness
+
+# Enforces "Harness issue" in docs/agents/issue-tracker.md.
+# pull_request_target runs the base branch's copy of this workflow, the list and the script,
+# so a pull request cannot change the check that judges it. It never checks out the pull request's code.
+
+on:
+  pull_request_target:
+    # edited covers a pull request retargeted to another base branch.
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  harness:
+    name: Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+
+      - name: Harness files change only in their own pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -u
+          harness=$(bash .github/harness-files.sh "$PR") || { echo "FAIL: could not read the pull request's files." >&2; exit 1; }
+          other=$(bash .github/harness-files.sh --other "$PR") || { echo "FAIL: could not read the pull request's files." >&2; exit 1; }
+          if [ -z "$harness" ]; then
+            gh api -X DELETE "repos/$REPO/issues/$PR/labels/harness" >/dev/null 2>&1 || true
+            echo "No harness files changed."
+            exit 0
+          fi
+          gh api "repos/$REPO/issues/$PR/labels" -f 'labels[]=harness' >/dev/null
+          if [ -n "$other" ]; then
+            echo "FAIL: this pull request changes these harness files:" >&2
+            echo "$harness" | sed 's/^/  /' >&2
+            echo "together with these other files:" >&2
+            echo "$other" | sed 's/^/  /' >&2
+            echo "Move the harness changes into their own issue and pull request, so the user sees them on their own." >&2
+            exit 1
+          fi
+          echo "Only harness files changed, so this pull request waits for the user to merge it:"
+          echo "$harness" | sed 's/^/  /'

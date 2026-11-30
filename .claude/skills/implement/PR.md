@@ -1,0 +1,66 @@
+# Pull request body
+
+Use this template for writing the PR body:
+
+```markdown
+## Summary
+
+<closing line> <diagram, diff-sketch, or tree>
+
+## Evidence
+
+- **Before:** <screenshot/output/failing test run>
+  **After:** <screenshot/output/passing test run>
+- **Not checked:** <what, and where it needs checking>
+- **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
+- **Decided along the way:** <optional: each review finding rejected and each merge conflict resolved, with why>
+
+## Merge Danger
+
+**Door:** <one-way or two-way>
+
+<optional: description>
+
+**Blast Radius:** <one-word description>
+
+<optional: potential ramifications of merge>
+```
+
+## Sections
+
+Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
+
+### Summary
+
+Start with the closing line `docs/agents/issue-tracker.md` asks for. When the pull request targets another pull request's branch instead of the default branch, put `Merge after #<that pull request>` before it. Then pick the smallest view that makes the key point clear:
+
+- **Pseudocode** for logic or an algorithm.
+- **Call tree** for runtime control flow.
+- **Component tree** for UI structure, including the state and module boundaries that matter.
+- **Shallow file tree** for file responsibility or a broad refactor.
+- **Mermaid** for component interaction or data flow.
+- **Diff** of any of the above, when the point is what changes and the surrounding shape already exists:
+
+```diff
+ submitForm
+   createSession
+     persistPrompt
++    expandSkillMention
+     launchAgent
+-  navigateToSession
++  navigateToSession
++    subscribeToEvents
+```
+
+Place each visual next to the short text it supports. Keep only the calls, files, props, states and boundaries the reviewer needs. Use one, sometimes several, rarely all.
+
+A pull request that changes harness files (`.github/harness-paths`) uses a list in place of a visual: each rule or check it changes, what it said or did before, what it says or does now, and why.
+
+### Evidence
+
+Concrete evidence that the change works, as a before and after. A screenshot is strongest when the change is visual and the environment can take one. Otherwise show execution: test results or console output, with the exact test that failed and now passes as pseudocode.
+### Merge Danger
+
+To call the door, imagine the change merged and deployed, then reverted and the previous version deployed again. If everything is back as it was, the door is two-way. If something stays changed, it is one-way: name what stays changed and who it affects, in plain words. Things that typically stay changed: data deleted or rewritten, a message or file people already received, and a change made by hand outside the repo. A leftover the previous version ignores, such as an unused new column, does not count. If `docs/agents/one-way-doors.md` exists, it lists this project's own.
+
+The blast radius is what could break if the change is wrong. Name the area in one word, then the possible consequences.

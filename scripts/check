@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The one full check. CI runs it on every pull request: bash scripts/check
+# Each failure says what is wrong and how to fix it.
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+fail=0
+
+problem() { echo "FAIL: $*" >&2; fail=1; }
+
+# --- Repo checks: size ceilings for text agents load -----------------------
+
+# AGENTS.md is loaded into every session (Anthropic's guidance: under 200 lines).
+if [ -f AGENTS.md ]; then
+  lines=$(wc -l < AGENTS.md)
+  [ "$lines" -le 200 ] || problem "AGENTS.md has $lines lines (limit 200). Keep only first steps and pointers; move detail into the doc it points to."
+fi
+
+for skill in .claude/skills/*/SKILL.md; do
+  [ -f "$skill" ] || continue
+  # A SKILL.md body over 500 lines (Anthropic's guidance) should push reference into files beside it.
+  lines=$(wc -l < "$skill")
+  [ "$lines" -le 500 ] || problem "$skill has $lines lines (limit 500). Move reference material into a file beside it and point to it."
+  # A skill description is capped at 1,024 characters by the platform.
+  desc=$(sed -n '2,/^---$/{s/^description:[[:space:]]*//p;}' "$skill" | sed 's/^"//; s/"$//')
+  chars=${#desc}
+  [ "$chars" -le 1024 ] || problem "$skill description has $chars characters (limit 1024). Keep what the skill is and when to use it; cut the rest."
+done
+
+# --- Repo checks: links in Markdown ----------------------------------------
+
+if command -v lychee >/dev/null 2>&1; then
+  lychee --offline --include-fragments --hidden --no-progress './**/*.md' || problem "broken links above. Fix the path or heading they point to."
+elif [ -n "${CI:-}" ]; then
+  problem "lychee is not installed in CI. Check the install step in .github/workflows/check.yml."
+else
+  echo "note: lychee is not installed here, so links were not checked. CI checks them." >&2
+fi
+
+# --- Repo checks: commit hooks are on ---------------------------------------
+
+if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; then
+  problem "the commit hooks are off in this clone. Turn them on: git config core.hooksPath .githooks"
+fi
+
+# --- Repo checks: the user is asked before an agent edits a harness file ------
+
+while IFS= read -r path; do
+  case "$path" in ''|'#'*) continue ;; */) rule="Edit(**/$path**)" ;; *) rule="Edit(**/$path)" ;; esac
+  grep -qF "\"$rule\"" .claude/settings.json || problem ".claude/settings.json has no ask rule for $path. Add \"$rule\" to permissions.ask, so every path in .github/harness-paths prompts the user."
+done < .github/harness-paths
+
+# --- Repo checks: the harness's own tests -------------------------------------
+
+for test_file in .claude/hooks/*.test.sh .github/*.test.sh; do
+  [ -f "$test_file" ] || continue
+  bash "$test_file" || problem "$test_file failed. The cases above say what the script should have done."
+done
+
+# --- Project checks ---------------------------------------------------------
+# Add the project's own checks here: formatter (check only), linter,
+# type checker, module boundaries, dead code, security scan, and the full test suite.
+
+if [ "$fail" -ne 0 ]; then
+  echo "scripts/check: failed." >&2
+  exit 1
+fi
+echo "scripts/check: all checks passed."

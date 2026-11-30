@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-python_bin=$(git config --get harness.checkPython || printf '%s' python)
-exec "$python_bin" "$(git rev-parse --show-toplevel)/scripts/git_checks.py" commit-msg "$1"

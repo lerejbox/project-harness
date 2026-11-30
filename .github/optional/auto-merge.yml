@@ -1,0 +1,80 @@
+# Optional: merges two-way-door pull requests once Check passes. Off by default: the user merges.
+#
+# To turn it on:
+#   1. Move this file to .github/workflows/auto-merge.yml.
+#   2. Create the labels: gh label create two-way-door; gh label create one-way-door
+#   3. Add to docs/agents/issue-tracker.md: "Label each pull request two-way-door or one-way-door,
+#      from its door call."
+# On a public or paid repo, prefer native branch protection with `gh pr merge --auto` instead.
+#
+# Merges a pull request only when all of these hold:
+#   - it targets the default branch;
+#   - it is labelled two-way-door and not one-way-door;
+#   - it changes no harness file (.github/harness-paths): those wait for the user, like a one-way door;
+#   - the job named "Check" passed on its latest commit;
+#   - its branch already contains the latest base branch.
+# A merge made with the workflow token starts no further workflows.
+# pull_request_target runs the base branch's copy of this workflow, so a pull request cannot change it.
+
+name: Auto-merge
+
+on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+  pull_request_target:
+    types: [labeled, synchronize]
+  schedule:
+    # Daily safety net; the events above cover the normal path.
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: auto-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      # Always the default branch's list and script: another base branch could carry an edited copy.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: .github
+
+      - name: Merge ready two-way-door pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -u
+          gh pr list --repo "$REPO" --state open --label two-way-door \
+            --json number,headRefOid,baseRefName,labels \
+            --jq '.[] | select([.labels[].name] | index("one-way-door") | not) | "\(.number) \(.headRefOid) \(.baseRefName)"' |
+          while read -r number sha base; do
+            if [ "$base" != "$DEFAULT_BRANCH" ]; then
+              echo "#$number: targets $base, not $DEFAULT_BRANCH, so it waits for the user"; continue
+            fi
+            if ! harness=$(bash .github/harness-files.sh "$number") || [ -n "$harness" ]; then
+              echo "#$number: changes harness files, or its files could not be read, so it waits for the user"; continue
+            fi
+            # GitHub can report a finished check as in_progress, so go by its conclusion alone.
+            conclusion=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Check" \
+              --jq '[.check_runs[] | select(.conclusion != null)] | sort_by(.completed_at) | last | .conclusion // ""')
+            if [ "$conclusion" != "success" ]; then
+              echo "#$number: Check has not passed on the latest commit ($conclusion)"; continue
+            fi
+            behind=$(gh api "repos/$REPO/compare/$base...$sha" --jq '.behind_by')
+            if [ "$behind" != "0" ]; then
+              echo "#$number: branch is $behind commits behind $base"; continue
+            fi
+            if gh pr merge "$number" --repo "$REPO" --squash --delete-branch --match-head-commit "$sha"; then
+              gh pr comment "$number" --repo "$REPO" --body "Merged automatically: two-way door, Check passed on $sha."
+            fi
+          done
