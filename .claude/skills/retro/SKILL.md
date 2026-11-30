@@ -23,9 +23,9 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 - **Skills**: did a skill fail to trigger when it should have, or steer the agent wrong? Fix its description or its body. _Use when_ the agent improvised where a skill existed, or followed a skill into a mistake.
 
-4. Present these candidates to the user, in order of severity. For each, cite the moment in the session it comes from; drop any candidate you cannot trace to one. Mark each as **project** (only this project's code, domain or setup would benefit) or **generic** (any project using this harness would, such as a flaw in a skill, a check or an issue template).
+4. Present these candidates to the user, in order of severity. For each, cite the moment in the session it comes from; drop any candidate you cannot trace to one. Mark each as **generic** when its fix belongs in what this project took from the harness template (its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup; otherwise **project**.
 
-5. File each candidate the user accepts as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session. Then list the accepted generic ones, so the user can file them in the harness template's repo as well.
+5. File every candidate the user accepts here as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session. Then list the accepted generic ones with their issue links, so the user can file them in the harness template's repo too; skip this when this repo is the template.
 
 ## Reference
 
