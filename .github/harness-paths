@@ -1,0 +1,19 @@
+# The harness: the files that steer and check agents. One path per line.
+# A line ending in / covers everything under that folder; any other line is one file.
+# A pull request that changes any of these must change nothing else, and waits for the user.
+# Onboarding adds the project's own check configuration (linter, formatter, test settings).
+# Each line needs its ask rule in .claude/settings.json; scripts/check names a missing one.
+.claude/agents/
+.claude/commands/
+.claude/hooks/
+.claude/rules/
+.claude/settings.json
+.claude/settings.local.json
+.claude/skills/
+.githooks/
+.github/
+AGENTS.md
+CLAUDE.md
+CODING_STANDARDS.md
+docs/agents/
+scripts/check
