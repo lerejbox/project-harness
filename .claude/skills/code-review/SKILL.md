@@ -16,7 +16,7 @@ Both axes run as **parallel sub-agents** so they don't pollute each other's cont
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, use the default branch and say so.
 
-Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`, and the test history via `git log -p <fixed-point>..HEAD -- <the test files in the diff>`, which shows a test changed after the commit that added it.
+Capture the diff command once: `git diff <fixed-point>...HEAD` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..HEAD --oneline`, and the test history via `git log -p --cc <fixed-point>..HEAD -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
 That diff covers committed work only. If `git status --short` shows uncommitted changes, tell the user they are excluded from this review.
 

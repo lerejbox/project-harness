@@ -13,6 +13,7 @@ Use this template for writing the PR body:
   **After:** <screenshot/output/passing test run>
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
+- **Decided along the way:** <optional: each review finding rejected and each merge conflict resolved, with why>
 
 ## Merge Danger
 
