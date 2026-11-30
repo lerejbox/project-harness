@@ -8,6 +8,7 @@
 # On a public or paid repo, prefer native branch protection with `gh pr merge --auto` instead.
 #
 # Merges a pull request only when all of these hold:
+#   - it targets the default branch;
 #   - it is labelled two-way-door and not one-way-door;
 #   - it changes no harness file (.github/harness-paths): those wait for the user, like a one-way door;
 #   - the job named "Check" passed on its latest commit;
@@ -40,20 +41,26 @@ jobs:
   merge:
     runs-on: ubuntu-latest
     steps:
+      # Always the default branch's list and script: another base branch could carry an edited copy.
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: .github
 
       - name: Merge ready two-way-door pull requests
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -u
           gh pr list --repo "$REPO" --state open --label two-way-door \
             --json number,headRefOid,baseRefName,labels \
             --jq '.[] | select([.labels[].name] | index("one-way-door") | not) | "\(.number) \(.headRefOid) \(.baseRefName)"' |
           while read -r number sha base; do
+            if [ "$base" != "$DEFAULT_BRANCH" ]; then
+              echo "#$number: targets $base, not $DEFAULT_BRANCH, so it waits for the user"; continue
+            fi
             if ! harness=$(bash .github/harness-files.sh "$number") || [ -n "$harness" ]; then
               echo "#$number: changes harness files, or its files could not be read, so it waits for the user"; continue
             fi

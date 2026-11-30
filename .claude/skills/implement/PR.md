@@ -51,9 +51,9 @@ Start with the closing line `docs/agents/issue-tracker.md` asks for, then pick t
 +    subscribeToEvents
 ```
 
-A pull request that changes harness files (`.github/harness-paths`) lists each rule or check it changes instead: what it said or did before, what it says or does now, and why.
-
 Place each visual next to the short text it supports. Keep only the calls, files, props, states and boundaries the reviewer needs. Use one, sometimes several, rarely all.
+
+A pull request that changes harness files (`.github/harness-paths`) uses a list in place of a visual: each rule or check it changes, what it said or did before, what it says or does now, and why.
 
 ### Evidence
 

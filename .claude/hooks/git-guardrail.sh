@@ -21,8 +21,15 @@ block() {
 commands=$(printf '%s' "$bare" | tr ';&|' '\n\n\n')
 
 # An agent opens pull requests; only the user merges them.
-printf '%s' "$commands" | grep -Eq '(^|[[:space:]])gh[[:space:]]+(pr[[:space:]]+merge([[:space:]]|$)|api[[:space:]].*pulls/[0-9]+/merge)' \
+printf '%s' "$commands" | grep -Eq '(^|[[:space:]])gh[[:space:]]+([^[:space:]]+[[:space:]]+)*pr[[:space:]]+([^[:space:]]+[[:space:]]+)*merge([[:space:]]|$)' \
   && block "merging a pull request"
+# The same through the API. The URL or query is often quoted, so match the whole command.
+if printf '%s' "$cmd" | grep -Eq '(^|[[:space:]])gh[[:space:]].*api[[:space:]]'; then
+  printf '%s' "$cmd" | grep -Eq 'pulls/[0-9]+/merge([^a-zA-Z0-9_/-]|$)' && printf '%s' "$cmd" | grep -Eqi '(-X|--method)[[:space:]=]*PUT' \
+    && block "merging a pull request"
+  printf '%s' "$cmd" | grep -Eq 'mergePullRequest|/merges([^a-zA-Z0-9_/-]|$)' \
+    && block "merging a pull request"
+fi
 
 segments=$(printf '%s' "$commands" | grep -E '(^|[[:space:]])git([[:space:]]|$)' || true)
 [ -z "$segments" ] && exit 0

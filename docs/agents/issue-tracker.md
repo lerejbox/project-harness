@@ -8,7 +8,7 @@ This repo's work lives in GitHub issues, through the `gh` CLI (2.94 or later). `
 - **To-do:** a checkpoint inside an issue, ticked when its outcome is checked.
 - **Sub-issue:** a piece of the issue that a sub-agent can build on its own. It merges into the issue's branch, with no pull request of its own.
 - **Related issue:** a different problem that turned up. It gets its own session and pull request.
-- **Harness issue:** a change to the files that steer and check agents, listed in `.github/harness-paths`. It is a related issue even when the work at hand turned it up: its pull request changes nothing else, and only the user merges it. CI fails a pull request that mixes the two.
+- **Harness issue:** a change to the files that steer and check agents, listed in `.github/harness-paths`. It is a related issue even when the work at hand turned it up: its pull request changes nothing else, and only the user merges it. CI fails a pull request that changes harness files together with other files.
 
 Choosing between a to-do, a sub-issue and a related issue is your call. A small problem needs no sub-issues. Do not start a related issue in the current session unless the user says so.
 
