@@ -35,12 +35,12 @@ got=$(printf 'src/app.py\nAGENTS.md\ntests/test_app.py\n.github/workflows/check.
 [ "$got" = "AGENTS.md .github/workflows/check.yml " ] || { echo "FAIL: mixed list gave: $got" >&2; fail=1; }
 
 # --other yields the rest, so a caller can tell a mixed pull request from a harness-only one.
-got=$(printf 'src/app.py
-AGENTS.md
-tests/test_app.py
-' | bash ./harness-files.sh --other | tr '
-' ' ')
+got=$(printf 'src/app.py\nAGENTS.md\ntests/test_app.py\n' | bash ./harness-files.sh --other | tr '\n' ' ')
 [ "$got" = "src/app.py tests/test_app.py " ] || { echo "FAIL: --other gave: $got" >&2; fail=1; }
+
+expect harness '.claude/settings.local.json'
+# Agents' worktrees live under .claude/ and hold ordinary work.
+expect other '.claude/worktrees/12-some-branch/src/app.py'
 
 [ "$fail" -eq 0 ] && echo "harness-files tests: passed."
 exit "$fail"

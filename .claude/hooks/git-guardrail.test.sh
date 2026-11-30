@@ -31,6 +31,14 @@ expect blocked 'gh pr merge --auto'
 expect blocked 'cd repo && gh pr merge 12'
 expect blocked 'gh api -X PUT repos/o/r/pulls/12/merge'
 expect allowed 'gh pr comment 12 --body "ready to gh pr merge"'
+expect blocked 'gh -R o/r pr merge 12'
+expect blocked 'gh pr -R o/r merge 12'
+expect blocked 'gh api -X PUT "repos/o/r/pulls/12/merge"'
+expect blocked "gh api --method PUT 'repos/o/r/pulls/12/merge'"
+expect blocked 'gh api graphql -f query="mutation { mergePullRequest(input: {}) { clientMutationId } }"'
+expect blocked 'gh api repos/o/r/merges -f base=main -f head=12-some-branch'
+# Reading whether a pull request is merged changes nothing.
+expect allowed 'gh api repos/o/r/pulls/12/merge'
 
 [ "$fail" -eq 0 ] && echo "git-guardrail tests: passed."
 exit "$fail"
