@@ -42,6 +42,13 @@ if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; 
   problem "the commit hooks are off in this clone. Turn them on: git config core.hooksPath .githooks"
 fi
 
+# --- Repo checks: the harness's own tests -------------------------------------
+
+for test in .claude/hooks/*.test.sh .github/*.test.sh; do
+  [ -f "$test" ] || continue
+  bash "$test" || problem "$test failed. The cases above say what the script should have done."
+done
+
 # --- Project checks ---------------------------------------------------------
 # Onboarding adds the project's own checks here: formatter (check only), linter,
 # type checker, module boundaries, dead code, security scan, and the full test suite.

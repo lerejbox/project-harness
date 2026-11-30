@@ -9,9 +9,11 @@
 #
 # Merges a pull request only when all of these hold:
 #   - it is labelled two-way-door and not one-way-door;
+#   - it changes no harness file (.github/harness-paths): those wait for the user, like a one-way door;
 #   - the job named "Check" passed on its latest commit;
 #   - its branch already contains the latest base branch.
 # A merge made with the workflow token starts no further workflows.
+# pull_request_target runs the base branch's copy of this workflow, so a pull request cannot change it.
 
 name: Auto-merge
 
@@ -19,7 +21,7 @@ on:
   workflow_run:
     workflows: [Check]
     types: [completed]
-  pull_request:
+  pull_request_target:
     types: [labeled, synchronize]
   schedule:
     # Daily safety net; the events above cover the normal path.
@@ -38,6 +40,10 @@ jobs:
   merge:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+
       - name: Merge ready two-way-door pull requests
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,6 +54,9 @@ jobs:
             --json number,headRefOid,baseRefName,labels \
             --jq '.[] | select([.labels[].name] | index("one-way-door") | not) | "\(.number) \(.headRefOid) \(.baseRefName)"' |
           while read -r number sha base; do
+            if ! harness=$(bash .github/harness-files.sh "$number") || [ -n "$harness" ]; then
+              echo "#$number: changes harness files, or its files could not be read, so it waits for the user"; continue
+            fi
             # GitHub can report a finished check as in_progress, so go by its conclusion alone.
             conclusion=$(gh api "repos/$REPO/commits/$sha/check-runs?check_name=Check" \
               --jq '[.check_runs[] | select(.conclusion != null)] | sort_by(.completed_at) | last | .conclusion // ""')

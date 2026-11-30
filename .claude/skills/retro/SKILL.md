@@ -25,6 +25,8 @@ The user has asked for a **retrospective**. You are suggesting improvements to t
 
 4. Present these candidates to the user, in order of severity. For each, cite the moment in the session it comes from; drop any candidate you cannot trace to one.
 
+5. File each candidate the user accepts as a harness issue, as `docs/agents/issue-tracker.md` describes. Change no harness file in this session.
+
 ## Reference
 
 ### Implementation vs Review
