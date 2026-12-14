@@ -6,10 +6,15 @@ set -u
 # setup --verify runs scripts/check, which runs this file: stop there instead of recursing.
 [ -n "${HARNESS_SETUP_TESTING:-}" ] && exit 0
 export HARNESS_SETUP_TESTING=1
+here=$(cd "$(dirname "$0")/.." && pwd)
+# These tests set up projects from this checkout, so they need the template, not a project set up from it.
+if [ -f "$here/.github/harness-version" ]; then
+  echo "setup.test.sh: skipped; it tests the project-harness template, and this is a project set up from it."
+  exit 0
+fi
 # A git hook exports these; inherited, they point the test repos' git commands at this repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
 
-here=$(cd "$(dirname "$0")/.." && pwd)
 setup="$here/scripts/setup"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -176,7 +181,7 @@ has_tool_set "$work/pyproj" python "pyproject.toml ruff.toml pyrightconfig.json"
 
 out=$(new_project tsproj --language typescript) || fail "setup --language typescript exited non-zero: $out"
 has_tool_set "$work/tsproj" typescript "package.json eslint.config.js tsconfig.json .prettierrc.json" \
-  "npx --no eslint ." "npm ci" "prettier --write" "node_modules/"
+  "npx --no -- eslint ." "npm ci" "prettier --write" "node_modules/"
 
 if [ "$failures" -ne 0 ]; then
   echo "setup.test.sh: $failures failed." >&2

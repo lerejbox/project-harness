@@ -110,6 +110,14 @@ check_prerequisites() { # extra required commands, each as "command|install hint
   [ -z "$missing" ] || die "install these, then run setup again:$missing"
 }
 
+check_language_prerequisites() {
+  case "$language" in
+    python) check_prerequisites "uv|uv, which installs the Python tools: https://docs.astral.sh/uv/getting-started/installation/" ;;
+    typescript) check_prerequisites "npm|Node.js with npm: https://nodejs.org/" ;;
+    *) check_prerequisites ;;
+  esac
+}
+
 # --- The template --------------------------------------------------------------------
 
 template_dir=""
@@ -134,8 +142,10 @@ template_files() { git -C "$template_dir" ls-files | grep -vx "README.md"; }
 # Replaces a file with stdin, so a failed edit never leaves it half-written.
 replace_file() { local tmp; tmp=$(mktemp) && cat > "$tmp" && mv "$tmp" "$1"; }
 
-current_name() { sed -n '1s/^# //p' AGENTS.md | grep -vx "{Project name}"; }
-current_description() { sed -n 3p AGENTS.md | grep -vx "{One sentence: what this project is.}"; }
+# While fresh (a new project not yet created), there is no project to read current answers from.
+fresh=false
+current_name() { ! $fresh && sed -n '1s/^# //p' AGENTS.md | grep -vx "{Project name}"; }
+current_description() { ! $fresh && sed -n 3p AGENTS.md | grep -vx "{One sentence: what this project is.}"; }
 
 write_agents_md() {
   NAME=$name DESCRIPTION=$description awk '
@@ -194,7 +204,7 @@ set_one_way_doors() {
 }
 
 current_one_way_doors() {
-  [ -f docs/agents/one-way-doors.md ] || { say none; return; }
+  ! $fresh && [ -f docs/agents/one-way-doors.md ] || { say none; return; }
   sed -n 's/^- //p' docs/agents/one-way-doors.md | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }'
 }
 
@@ -236,15 +246,244 @@ EOF
   fi
 }
 
+# --- Language tool sets ----------------------------------------------------------------
+
+# The commands scripts/check runs. Setup proves each one fails on a planted violation.
+py_format='uv run --frozen ruff format --check .'
+py_lint='uv run --frozen ruff check .'
+py_types='uv run --frozen basedpyright'
+py_tests='uv run --frozen pytest -q || [ $? -eq 5 ]' # 5: no tests collected yet
+ts_format='npx --no -- prettier --check "**/*.{js,jsx,mjs,cjs,ts,tsx}"'
+ts_lint='npx --no -- eslint .'
+ts_types='! git ls-files --cached --others --exclude-standard -- "*.ts" "*.tsx" | grep -q . || npx --no -- tsc' # tsc fails when there is no .ts file
+ts_tests='npx --no -- vitest run --passWithNoTests'
+
+check_marker="# type checker, module boundaries, dead code, security scan, and the full test suite."
+ci_marker="      # Add the project's setup here (language runtime, dependencies)."
+hook_marker="# Formatter: add the project's formatter here, fixing staged files and re-staging them."
+
+current_language() { $fresh || sed -n 's/^# setup: \([a-z]*\).*/\1/p' scripts/check | head -1; }
+
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//'; }
+
+# Adds stdin's lines after the marker line, which must be in the file.
+insert_after() { # file, marker
+  local tmp
+  tmp=$(mktemp)
+  LINES=$(cat) MARKER=$2 awk '{ print } !done && $0 == ENVIRON["MARKER"] { print ENVIRON["LINES"]; done = 1 } END { exit !done }' "$1" > "$tmp" ||
+    die "$1 no longer has the line setup adds the $language tools after: $2"
+  mv "$tmp" "$1"
+}
+
+append_missing_lines() { # file, line...
+  local file=$1 line
+  shift
+  touch "$file"
+  for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
+}
+
+# Lists a file as a harness file, with the ask rule scripts/check requires.
+protect() {
+  local file=$1 tmp
+  append_missing_lines .github/harness-paths "$file"
+  grep -qF "\"Edit(**/$file)\"" .claude/settings.json && return 0
+  tmp=$(mktemp)
+  RULE="Edit(**/$file)" awk '
+    { lines[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) if (lines[i] ~ /"ask"[ \t]*:[ \t]*\[/) { start = i; break }
+      if (!start) exit 1
+      for (i = start + 1; i <= NR; i++) if (lines[i] ~ /^[ \t]*\]/) { close_at = i; break }
+      if (!close_at) exit 1
+      for (i = 1; i <= NR; i++) {
+        line = lines[i]
+        if (i == close_at - 1 && i > start && line !~ /,[ \t]*$/) line = line ","
+        print line
+        if (i == close_at - 1) print "      \"" ENVIRON["RULE"] "\""
+      }
+    }' .claude/settings.json > "$tmp" || die ".claude/settings.json has no permissions.ask list to add Edit(**/$file) to."
+  mv "$tmp" .claude/settings.json
+}
+
+# Runs a check clean, then with a planted violation, which it must catch.
+prove() { # label, command, file, content
+  bash -c "$2" >/dev/null 2>&1 || die "$1 fails before any violation is planted. Run it to see why: $2"
+  mkdir -p "$(dirname "$3")"
+  printf '%s\n' "$4" > "$3"
+  if bash -c "$2" >/dev/null 2>&1; then
+    rm -f "$3"
+    die "$1 did not catch a planted violation in $3. Its settings are wrong."
+  fi
+  rm -f "$3"
+  say "  $1 catches a planted violation."
+}
+
+wire_python() {
+  [ -f pyproject.toml ] || cat > pyproject.toml <<EOF
+[project]
+name = "$(slug "$name")"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+EOF
+  cat > ruff.toml <<'EOF'
+# Formatter and linter settings. The lint rules enforce CODING_STANDARDS.md mechanically:
+# likely bugs, swallowed errors, unused and commented-out code, and complexity. Never style.
+[lint]
+select = [
+  "F",     # undefined names, unused imports and variables
+  "E4", "E7", "E9", # pycodestyle errors that are likely bugs
+  "B",     # likely bugs (flake8-bugbear)
+  "BLE",   # catching every exception
+  "S110", "S112", # swallowed exceptions: try-except-pass, try-except-continue
+  "ARG",   # unused arguments
+  "ERA",   # commented-out code
+  "C90",   # complexity
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915", # too many returns, branches, arguments, statements
+]
+
+[lint.mccabe]
+max-complexity = 10
+EOF
+  cat > pyrightconfig.json <<'EOF'
+{
+  "typeCheckingMode": "standard",
+  "exclude": [".venv", "**/__pycache__", "**/node_modules"]
+}
+EOF
+  insert_after scripts/check "$check_marker" <<EOF
+
+# setup: python (ruff, basedpyright, pytest; settings in ruff.toml and pyrightconfig.json)
+{ $py_format; } || problem "the files above are not formatted. Run: uv run ruff format ."
+{ $py_lint; } || problem "lint errors above. Fix the code; ruff.toml holds the rules."
+{ $py_types; } || problem "type errors above."
+{ $py_tests; } || problem "tests failed above."
+EOF
+  insert_after .github/workflows/check.yml "$ci_marker" <<'EOF'
+      - name: Install uv and the project's dependencies
+        run: |
+          pipx install uv
+          uv sync --locked
+EOF
+  insert_after .githooks/pre-commit "$hook_marker" <<'EOF'
+# setup: python
+staged=()
+while IFS= read -r file; do staged+=("$file"); done < <(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+if [ "${#staged[@]}" -gt 0 ]; then
+  { uv run --frozen ruff format --quiet -- "${staged[@]}" && git add -- "${staged[@]}"; } || fail=1
+fi
+EOF
+  append_missing_lines .gitignore ".venv/" "__pycache__/"
+  protect ruff.toml
+  protect pyrightconfig.json
+  [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
+  say "Installing ruff, basedpyright and pytest with uv..."
+  uv add --quiet --dev basedpyright pytest ruff || die "uv could not install the Python tools."
+  prove "Formatter (ruff format)" "$py_format" setup_canary.py "x  =  1"
+  prove "Linter (ruff)" "$py_lint" setup_canary.py "import os"
+  prove "Type checker (basedpyright)" "$py_types" setup_canary.py 'x: int = "a"'
+  prove "Tests (pytest)" "$py_tests" tests/test_setup_canary.py $'def test_canary():\n    assert 1 == 2'
+  rmdir tests 2>/dev/null
+  return 0
+}
+
+wire_typescript() {
+  [ -f package.json ] || cat > package.json <<EOF
+{
+  "name": "$(slug "$name")",
+  "private": true,
+  "type": "module"
+}
+EOF
+  cat > eslint.config.js <<'EOF'
+// Linter settings. The rules enforce CODING_STANDARDS.md mechanically:
+// likely bugs, swallowed errors, unused code, complexity and file size. Never style.
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+
+export default [
+  { ignores: ["dist/", "coverage/"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    rules: {
+      complexity: ["error", 10],
+      "max-lines": ["error", 500],
+      "no-empty": ["error", { allowEmptyCatch: false }],
+    },
+  },
+];
+EOF
+  cat > tsconfig.json <<'EOF'
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "exclude": ["node_modules", "dist"]
+}
+EOF
+  printf '{}\n' > .prettierrc.json
+  insert_after scripts/check "$check_marker" <<EOF
+
+# setup: typescript (prettier, eslint, tsc, vitest; settings in .prettierrc.json, eslint.config.js and tsconfig.json)
+{ $ts_format; } || problem "the files above are not formatted. Run: npx prettier --write <file>"
+{ $ts_lint; } || problem "lint errors above. Fix the code; eslint.config.js holds the rules."
+{ $ts_types; } || problem "type errors above."
+{ $ts_tests; } || problem "tests failed above."
+EOF
+  insert_after .github/workflows/check.yml "$ci_marker" <<'EOF'
+      - name: Install the project's dependencies
+        run: npm ci
+EOF
+  insert_after .githooks/pre-commit "$hook_marker" <<'EOF'
+# setup: typescript
+staged=()
+while IFS= read -r file; do staged+=("$file"); done < <(git diff --cached --name-only --diff-filter=ACMR -- '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx')
+if [ "${#staged[@]}" -gt 0 ]; then
+  { npx --no -- prettier --write --log-level warn -- "${staged[@]}" && git add -- "${staged[@]}"; } || fail=1
+fi
+EOF
+  append_missing_lines .gitignore "node_modules/"
+  protect .prettierrc.json
+  protect eslint.config.js
+  protect tsconfig.json
+  [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
+  say "Installing prettier, eslint, typescript and vitest with npm..."
+  npm install --silent --save-dev @eslint/js eslint prettier typescript typescript-eslint vitest ||
+    die "npm could not install the TypeScript tools."
+  prove "Formatter (prettier)" "$ts_format" setup-canary.js "const  x=1"
+  prove "Linter (eslint)" "$ts_lint" setup-canary.js "const unused = 1;"
+  prove "Type checker (tsc)" "$ts_types" setup-canary.ts $'const n: number = "a";\nexport { n };'
+  prove "Tests (vitest)" "$ts_tests" setup-canary.test.js $'import { expect, test } from "vitest";\ntest("canary", () => expect(1).toBe(2));'
+}
+
+set_language() {
+  local wired
+  wired=$(current_language)
+  [ "$language" = other ] || [ -n "$wired" ] && return 0
+  "wire_$language"
+}
+
 # --- Steps -------------------------------------------------------------------------------
 
 # Asks every choice, defaulting to what the project has now.
 ask_choices() {
-  ask name "Project name" "$(current_name || basename "$(pwd)")"
+  local wired
+  ask name "Project name" "$(current_name || { $fresh && say "${repo##*/}"; } || basename "$(pwd)")"
   ask description "One sentence: what is this project?" "$(current_description || true)"
+  wired=$(current_language)
+  if [ -n "$wired" ]; then
+    [ -z "$language" ] || [ "$language" = "$wired" ] || say "Language: already set up for $wired; change its tools by hand."
+    language=$wired
+  fi
   choose language "Language (installs a formatter, linter, type checker and test runner):" other python typescript other
   choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
-    "$([ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
+    "$(! $fresh && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
   choose required_checks "Require Check and Harness to pass before merging? (Blocks direct pushes to the default branch too.)" yes yes no
 }
@@ -252,6 +491,7 @@ ask_choices() {
 apply_choices() {
   write_agents_md
   git config core.hooksPath .githooks
+  set_language
   for label in $labels; do gh label create "$label" --force >/dev/null || die "could not create the $label label."; done
   set_auto_merge
   set_one_way_doors
@@ -299,7 +539,10 @@ start_new_project() {
   ask repo "GitHub repo name for the new project" ""
   [ -n "$repo" ] || die "a repo name is needed. Give it as a flag: --new <repo>"
   choose visibility "Repo visibility:" private private public
-  check_prerequisites
+  fresh=true
+  ask_choices
+  fresh=false
+  check_language_prerequisites
   fetch_template "$template_ref"
   gh repo create "$repo" --template "$template_repo" "--$visibility" --clone || die "could not create $repo."
   cd "${repo##*/}" || die "gh did not clone $repo into ./${repo##*/}."
@@ -312,7 +555,6 @@ start_new_project() {
   done
   [ -f .github/harness-paths ] || die "the new repo is still empty. Wait a minute, then run bash scripts/setup inside it."
   git -C "$template_dir" rev-parse HEAD > .github/harness-version
-  ask_choices
   apply_choices
   git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
   git push -q origin HEAD || die "could not push the setup to $repo."
@@ -322,8 +564,8 @@ start_new_project() {
 }
 
 reconfigure() {
-  check_prerequisites
   ask_choices
+  check_language_prerequisites
   apply_choices
   set_required_checks
   verify
