@@ -43,5 +43,31 @@ expect harness '.claude/.gitignore'
 # Agents' worktrees live under .claude/ and hold ordinary work.
 expect other '.claude/worktrees/12-some-branch/src/app.py'
 
+# Read from a pull request: a path it adds to harness-paths counts as harness for it, and a path it
+# removes still counts until the removal merges. gh is stubbed: pull request 7 adds foo.sh to the
+# list, removes scripts/check from it, and changes foo.sh, scripts/check, the list and src/app.py.
+stub=$(mktemp -d)
+cat > "$stub/gh" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *"pulls/7 --jq .changed_files"*) echo 4 ;;
+  *"pulls/7/files"*"harness-paths"*) printf '@@ -1,3 +1,3 @@\n # A comment line.\n+foo.sh\n-scripts/check\n+# An added comment.\n' ;;
+  *"pulls/7/files"*) printf 'foo.sh\n.github/harness-paths\nscripts/check\nsrc/app.py\n' ;;
+  # Pull request 8 adds foo.sh and lists it, and changes nothing else.
+  *"pulls/8 --jq .changed_files"*) echo 2 ;;
+  *"pulls/8/files"*"harness-paths"*) printf '@@ -1 +1,2 @@\n # A comment line.\n+foo.sh\n' ;;
+  *"pulls/8/files"*) printf 'foo.sh\n.github/harness-paths\n' ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$stub/gh"
+got=$(PATH="$stub:$PATH" REPO=owner/repo bash ./harness-files.sh 7 | tr '\n' ' ')
+[ "$got" = "foo.sh .github/harness-paths scripts/check " ] || { echo "FAIL: pull request adding foo.sh to the list gave harness files: $got" >&2; fail=1; }
+got=$(PATH="$stub:$PATH" REPO=owner/repo bash ./harness-files.sh --other 7 | tr '\n' ' ')
+[ "$got" = "src/app.py " ] || { echo "FAIL: pull request adding foo.sh to the list gave other files: $got" >&2; fail=1; }
+got=$(PATH="$stub:$PATH" REPO=owner/repo bash ./harness-files.sh --other 8)
+[ -z "$got" ] || { echo "FAIL: pull request adding and listing only foo.sh is not harness-only; other files: $got" >&2; fail=1; }
+rm -rf "$stub"
+
 [ "$fail" -eq 0 ] && echo "harness-files tests: passed."
 exit "$fail"
