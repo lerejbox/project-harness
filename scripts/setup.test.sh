@@ -183,6 +183,85 @@ out=$(new_project tsproj --language typescript) || fail "setup --language typesc
 has_tool_set "$work/tsproj" typescript "package.json eslint.config.js tsconfig.json .prettierrc.json" \
   "npx --no -- eslint ." "npm ci" "prettier --write" "node_modules/"
 
+# --- Existing projects ------------------------------------------------------------------
+
+# A project with its own README, .gitignore, Claude settings, npm scripts, Python tools and a CRLF file.
+existing_project() {
+  local repo="$work/$1"
+  git init -q --bare "$work/remotes/$1.git"
+  git init -q "$repo"
+  printf '# %s\n' "$1" > "$repo/README.md"
+  printf 'node_modules/\n.env*\n' > "$repo/.gitignore"
+  mkdir -p "$repo/.claude"
+  printf '{\n  "permissions": {\n    "allow": ["Bash(npm test)"]\n  }\n}\n' > "$repo/.claude/settings.json"
+  printf '{\n  "name": "%s",\n  "scripts": { "lint": "eslint .", "test": "vitest run" }\n}\n' "$1" > "$repo/package.json"
+  printf '{}\n' > "$repo/package-lock.json"
+  printf '[lint]\nselect = ["F"]\n' > "$repo/ruff.toml"
+  printf 'version = 1\n\n[[package]]\nname = "pytest"\n' > "$repo/uv.lock"
+  printf 'line one\r\nline two\r\n' > "$repo/notes.txt"
+  git -C "$repo" add -A && git -C "$repo" commit -qm "Existing work"
+  git -C "$repo" remote add origin "$work/remotes/$1.git"
+  git -C "$repo" push -q -u origin main
+  git -C "$repo" remote set-head origin main
+}
+
+adopt() { # name, then any extra flags
+  local name=$1
+  shift
+  (cd "$work/$name" && bash "$setup" --existing --name "Proj" --description "An existing project." \
+    --auto-merge no --one-way-doors none --required-checks yes --push yes --yes "$@" 2>&1 </dev/null)
+}
+
+if ! command -v jq >/dev/null 2>&1; then
+  echo "setup.test.sh: existing-project cases skipped; they need jq (CI has it)." >&2
+else
+  existing_project proj
+  repo="$work/proj"
+  : > "$GH_LOG"
+  out=$(adopt proj) || fail "setup --existing exited non-zero: $out"
+  [ "$(git -C "$repo" branch --show-current)" = adopt-harness ] || fail "setup --existing did not work on an adopt-harness branch"
+  [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
+  [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
+  jq -e '.permissions.allow | index("Bash(npm test)")' "$repo/.claude/settings.json" >/dev/null 2>&1 \
+    || fail "existing: the project's own allow rule was lost from .claude/settings.json"
+  jq -e '.permissions.ask | index("Edit(**/scripts/check)")' "$repo/.claude/settings.json" >/dev/null 2>&1 \
+    || fail "existing: .claude/settings.json did not gain the harness's ask rules"
+  grep -q "git-guardrail.sh" "$repo/.claude/settings.json" || fail "existing: .claude/settings.json did not gain the git guardrail hook"
+  [ "$(grep -cx "node_modules/" "$repo/.gitignore")" -eq 1 ] && grep -qx '\*.pem' "$repo/.gitignore" \
+    || fail "existing: .gitignore is not the project's lines plus the harness's: $(cat "$repo/.gitignore")"
+  grep -qF "npm run --silent lint" "$repo/scripts/check" && grep -qF "npm run --silent test" "$repo/scripts/check" \
+    || fail "existing: scripts/check does not run the project's npm lint and test scripts"
+  grep -qF "uv run --frozen ruff check ." "$repo/scripts/check" && grep -qF "uv run --frozen pytest" "$repo/scripts/check" \
+    || fail "existing: scripts/check does not run the project's ruff and pytest"
+  grep -qF "npm ci" "$repo/.github/workflows/check.yml" && grep -qF "uv sync --locked" "$repo/.github/workflows/check.yml" \
+    || fail "existing: check.yml does not install the project's dependencies"
+  grep -qxF "ruff.toml" "$repo/.github/harness-paths" || fail "existing: the project's ruff.toml is not a harness file"
+  subjects=$(git -C "$repo" log --format=%s origin/main..HEAD)
+  for subject in "Add project-harness" "Normalize line endings to LF" "Configure project-harness"; do
+    echo "$subjects" | grep -qx "$subject" || fail "existing: no \"$subject\" commit; commits: $subjects"
+  done
+  git -C "$repo" show HEAD:notes.txt | grep -q $'\r' && fail "existing: notes.txt still has CRLF line endings"
+  [ -n "$(git -C "$repo" ls-remote origin adopt-harness)" ] || fail "existing: setup did not push the adopt-harness branch"
+  grep -q "^pr create" "$GH_LOG" || fail "existing: setup did not open the pull request"
+  grep -q "^api -X POST" "$GH_LOG" && fail "existing: setup added the ruleset before the Harness workflow is on the default branch"
+  echo "$out" | grep -q "after the pull request merges" || fail "existing: setup did not say when to add the required checks"
+
+  # A file of the project's own at a harness path stops setup before it changes anything.
+  existing_project clash
+  printf '# Our own agent notes\n' > "$work/clash/AGENTS.md"
+  git -C "$work/clash" add -A && git -C "$work/clash" commit -qm "Own AGENTS.md"
+  out=$(adopt clash) && fail "setup --existing went ahead over the project's own AGENTS.md"
+  echo "$out" | grep -q "AGENTS.md" || fail "existing: setup did not name the clashing AGENTS.md: $out"
+  [ "$(git -C "$work/clash" branch --show-current)" = main ] && [ -z "$(git -C "$work/clash" status --porcelain)" ] \
+    || fail "existing: setup changed the project before stopping on a clash"
+
+  # Uncommitted work stops setup: its commits would sweep it in.
+  existing_project dirty
+  printf 'draft\n' > "$work/dirty/draft.txt"
+  out=$(adopt dirty) && fail "setup --existing went ahead with uncommitted changes"
+  echo "$out" | grep -qi "commit" || fail "existing: setup did not say to commit first: $out"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "setup.test.sh: $failures failed." >&2
   exit 1
