@@ -144,8 +144,8 @@ replace_file() { local tmp; tmp=$(mktemp) && cat > "$tmp" && mv "$tmp" "$1"; }
 
 # While fresh (a new project not yet created), there is no project to read current answers from.
 fresh=false
-current_name() { ! $fresh && sed -n '1s/^# //p' AGENTS.md | grep -vx "{Project name}"; }
-current_description() { ! $fresh && sed -n 3p AGENTS.md | grep -vx "{One sentence: what this project is.}"; }
+current_name() { ! $fresh && [ -f AGENTS.md ] && sed -n '1s/^# //p' AGENTS.md | grep -vx "{Project name}"; }
+current_description() { ! $fresh && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vx "{One sentence: what this project is.}"; }
 
 write_agents_md() {
   NAME=$name DESCRIPTION=$description awk '
@@ -262,7 +262,7 @@ check_marker="# type checker, module boundaries, dead code, security scan, and t
 ci_marker="      # Add the project's setup here (language runtime, dependencies)."
 hook_marker="# Formatter: add the project's formatter here, fixing staged files and re-staging them."
 
-current_language() { $fresh || sed -n 's/^# setup: \([a-z]*\).*/\1/p' scripts/check | head -1; }
+current_language() { ! $fresh && [ -f scripts/check ] && sed -n 's/^# setup: \([a-z]*\).*/\1/p' scripts/check | head -1; }
 
 slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//'; }
 
@@ -469,6 +469,156 @@ set_language() {
   "wire_$language"
 }
 
+# --- Existing projects ------------------------------------------------------------------
+
+# Template files a project often has its own copy of; setup merges these instead of stopping.
+mergeable=".claude/settings.json .gitignore .gitattributes"
+
+# Objects merge key by key, arrays keep the project's items and add the template's, and the
+# project's value wins for anything else.
+merge_settings() { # project file, template file
+  local tmp
+  tmp=$(mktemp)
+  jq -s --indent 2 '
+    def merge($a; $b):
+      if ($a | type) == "object" and ($b | type) == "object" then
+        reduce (($a | keys_unsorted) + ($b | keys_unsorted) | unique)[] as $k ({}; .[$k] = merge($a[$k]; $b[$k]))
+      elif ($a | type) == "array" and ($b | type) == "array" then $a + ($b - $a)
+      elif $a == null then $b
+      else $a end;
+    merge(.[0]; .[1])' "$1" "$2" > "$tmp" || die "$1 is not valid JSON, so setup cannot merge the harness's settings into it."
+  mv "$tmp" "$1"
+}
+
+copy_template() {
+  local file lines
+  for file in $(template_files); do
+    if [ -e "$file" ]; then
+      case "$file" in
+        .claude/settings.json) merge_settings "$file" "$template_dir/$file" ;;
+        .gitignore | .gitattributes)
+          lines=$(cat "$template_dir/$file")
+          while IFS= read -r line; do append_missing_lines "$file" "$line"; done <<EOF
+$lines
+EOF
+          ;;
+      esac
+      continue
+    fi
+    mkdir -p "$(dirname "$file")"
+    cp "$template_dir/$file" "$file"
+    git add -- "$file"
+    case "$(git -C "$template_dir" ls-files -s -- "$file")" in 100755*) git add --chmod=+x -- "$file" ;; esac
+  done
+}
+
+# Stops before any change if a project file at a harness path differs and cannot be merged.
+check_clashes() {
+  local file clashes=""
+  for file in $(template_files); do
+    [ -e "$file" ] || continue
+    cmp -s "$file" "$template_dir/$file" && continue
+    case " $mergeable " in *" $file "*) continue ;; esac
+    clashes="$clashes
+  - $file"
+  done
+  if [ -f .claude/settings.json ] && ! jq empty .claude/settings.json 2>/dev/null; then
+    clashes="$clashes
+  - .claude/settings.json is not valid JSON, so the harness's settings cannot be merged into it"
+  fi
+  [ -z "$clashes" ] || die "these files are already here and differ from the harness's:$clashes
+Move each one aside, run setup again, then merge your content into the harness's version
+(the optional agent prompt in the README can do that)."
+}
+
+# Wires the tools the project already has into scripts/check and CI.
+wire_existing() {
+  local checks="" ci="" found="" script tool config
+  if [ -f package.json ]; then
+    for script in format:check lint typecheck test; do
+      [ -n "$(jq -r --arg s "$script" '.scripts[$s] // empty' package.json)" ] || continue
+      checks="$checks
+{ npm run --silent $script; } || problem \"npm run $script failed above.\""
+      found="$found npm-run-$script"
+    done
+    [ -f package-lock.json ] && ci="$ci
+      - name: Install the project's npm dependencies
+        run: npm ci"
+  fi
+  if [ -f uv.lock ]; then
+    if [ -f ruff.toml ] || [ -f .ruff.toml ] || grep -q '^\[tool\.ruff' pyproject.toml 2>/dev/null; then
+      checks="$checks
+{ $py_lint; } || problem \"lint errors above. Fix the code; the ruff settings hold the rules.\""
+      found="$found ruff"
+    fi
+    for tool in basedpyright pyright mypy; do
+      grep -qx "name = \"$tool\"" uv.lock || continue
+      case "$tool" in mypy) checks="$checks
+{ uv run --frozen mypy .; } || problem \"type errors above.\"" ;; *) checks="$checks
+{ uv run --frozen $tool; } || problem \"type errors above.\"" ;; esac
+      found="$found $tool"
+      break
+    done
+    if grep -qx 'name = "pytest"' uv.lock; then
+      checks="$checks
+{ $py_tests; } || problem \"tests failed above.\""
+      found="$found pytest"
+    fi
+    ci="$ci
+      - name: Install uv and the project's Python dependencies
+        run: |
+          pipx install uv
+          uv sync --locked"
+  fi
+  if [ -z "$checks" ]; then
+    say "Tools: none recognised, so scripts/check has no project checks yet. Add your formatter, linter, type checker and tests under \"Project checks\" in scripts/check."
+    return 0
+  fi
+  printf '\n# setup: existing (found:%s)%s\n' "$found" "$checks" | insert_after scripts/check "$check_marker"
+  [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker"
+  for config in ruff.toml .ruff.toml pyrightconfig.json mypy.ini eslint.config.js eslint.config.mjs eslint.config.cjs \
+    .eslintrc.json .eslintrc.js .eslintrc.cjs tsconfig.json .prettierrc .prettierrc.json prettier.config.js; do
+    [ -f "$config" ] && protect "$config"
+  done
+  say "Tools: scripts/check now runs:$found."
+  say "  Tools setup does not recognise stay unwired; add them under \"Project checks\" in scripts/check."
+}
+
+adopt_existing() {
+  [ -n "$top" ] || die "run setup --existing inside the project's git repo."
+  cd "$top" || die "cannot enter $top."
+  [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first: setup makes its own commits on a new branch."
+  git remote get-url origin >/dev/null 2>&1 || die "this repo has no origin remote. Push it to GitHub first."
+  ask_choices
+  check_prerequisites "jq|jq, which merges .claude/settings.json: https://jqlang.org/download/"
+  fetch_template "$template_ref"
+  check_clashes
+  local base_branch
+  base_branch=$(git branch --show-current)
+  git switch -q -c adopt-harness || die "could not create the adopt-harness branch. Does it exist already?"
+  copy_template
+  git add -A && git commit -qm "Add project-harness" || die "could not commit the harness files."
+  git add --renormalize . && { git diff --cached --quiet || git commit -qm "Normalize line endings to LF"; } ||
+    die "could not commit the line-ending change."
+  git -C "$template_dir" rev-parse HEAD > .github/harness-version
+  apply_choices
+  git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
+  verify
+  choose push "Push the adopt-harness branch and open the pull request?" yes yes no
+  if [ "$push" = yes ]; then
+    git push -q -u origin adopt-harness || die "could not push adopt-harness."
+    gh pr create --base "$base_branch" --head adopt-harness --title "Add project-harness" \
+      --body "Adds project-harness with bash scripts/setup. Review the merged files (.claude/settings.json, .gitignore, .gitattributes) and the line-ending commit." ||
+      die "could not open the pull request. Open it yourself: gh pr create"
+  fi
+  set_required_checks
+  say ""
+  say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
+  say "Then run bash scripts/setup again to require the checks before merging."
+  say "Optional: the README's agent prompt folds a CLAUDE.md into the harness docs and wires tools setup did not recognise."
+  say "It is agent work, so review its pull request line by line."
+}
+
 # --- Steps -------------------------------------------------------------------------------
 
 # Asks every choice, defaulting to what the project has now.
@@ -480,8 +630,11 @@ ask_choices() {
   if [ -n "$wired" ]; then
     [ -z "$language" ] || [ "$language" = "$wired" ] || say "Language: already set up for $wired; change its tools by hand."
     language=$wired
+  elif [ "$mode" = existing ]; then
+    language=existing # wires the tools the project already has
+  else
+    choose language "Language (installs a formatter, linter, type checker and test runner):" other python typescript other
   fi
-  choose language "Language (installs a formatter, linter, type checker and test runner):" other python typescript other
   choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
     "$(! $fresh && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
@@ -619,5 +772,5 @@ case "$mode" in
   new) start_new_project ;;
   verify) cd "${top:?run setup --verify inside the project}" && verify ;;
   reconfigure) cd "$top" && reconfigure ;;
-  existing) die "adding the harness to an existing project is not built yet." ;;
+  existing) adopt_existing ;;
 esac
