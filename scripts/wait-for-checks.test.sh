@@ -15,7 +15,9 @@ cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
   "pr checks 5 --watch"*) exit "${STUB_WATCH_EXIT:-0}" ;;
-  "pr checks 5 --json"*) printf '%b' "${STUB_CHECKS:-}" ;;
+  "pr checks 5 --json"*)
+    [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
+    printf '%b' "${STUB_CHECKS:-}" ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -42,6 +44,25 @@ out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='cancel\tCheck\thttps://example.com/1\n' run
 # No checks ever reported: a failure, not a pass.
 out=$(STUB_CHECKS='' run) && fail "no checks reported, yet it exited 0: $out"
 echo "$out" | tail -1 | grep -qi "no checks" || fail "no checks: the last line does not say so: $out"
+
+# A check still pending after --watch returns (it stopped early, or a check registered late)
+# is not a pass.
+out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\npending\tHarness\thttps://example.com/2\n' run) \
+  && fail "a check still pending, yet it exited 0: $out"
+echo "$out" | tail -1 | grep -q "pending: Harness" || fail "pending: the last line does not name the pending check: $(echo "$out" | tail -1)"
+
+# gh's own error (a wrong number, signed out) is shown, not turned into a wait and a guess.
+out=$(STUB_ERROR="HTTP 401: Bad credentials" run) && fail "gh failed, yet it exited 0: $out"
+echo "$out" | grep -q "Bad credentials" || fail "it hid gh's error: $out"
+
+# A skipped check is not counted as passed.
+out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\nskipping\tDeploy\thttps://example.com/3\n' run) \
+  || fail "a skipped check made it exit non-zero: $out"
+echo "$out" | tail -1 | grep -q "1 check passed, 1 skipped" || fail "skipped: the verdict counts it wrongly: $(echo "$out" | tail -1)"
+
+# A failed GitHub Actions check comes with the command that shows its log.
+out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='fail\tCheck\thttps://github.com/o/r/actions/runs/123/job/456\n' run)
+echo "$out" | grep -qF "gh run view 123 --log-failed" || fail "it did not give the failed check's log command: $out"
 
 # No pull request number: usage, not a pass.
 out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
