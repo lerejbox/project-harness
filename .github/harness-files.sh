@@ -12,15 +12,17 @@ want=1
 [ "${1:-}" = "--other" ] && { want=0; shift; }
 added=""
 if [ $# -gt 0 ]; then
-  # Read from the API's patch, never the pull request's checkout: the code being judged is not run.
-  added=$(gh api "repos/$REPO/pulls/$1/files" --paginate \
-    --jq '.[] | select(.filename == ".github/harness-paths") | .patch // empty' | sed -n 's/^+//p') || exit 1
-fi
-# Each part of a pipeline runs in a subshell, so added is set above, before the pipeline starts.
-if [ $# -gt 0 ]; then
   # GitHub lists at most 3000 of a pull request's files, so a larger one cannot be judged.
   total=$(gh api "repos/$REPO/pulls/$1" --jq .changed_files) || exit 1
   [ "$total" -le 3000 ] || { echo "harness-files: pull request $1 changes $total files; GitHub lists only 3000, so split it." >&2; exit 1; }
+  # Read from the API's patch, never the pull request's checkout: the code being judged is not run.
+  patch=$(gh api "repos/$REPO/pulls/$1/files" --paginate \
+    --jq '.[] | select(.filename == ".github/harness-paths") | .patch // "none"') || exit 1
+  [ "$patch" != none ] || echo "harness-files: GitHub sent no patch for .github/harness-paths, so paths this pull request adds to it are not counted." >&2
+  added=$(printf '%s\n' "$patch" | sed -n 's/^+//p')
+fi
+# Each part of a pipeline runs in a subshell, so added is set above, before the pipeline starts.
+if [ $# -gt 0 ]; then
   gh api "repos/$REPO/pulls/$1/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' || exit 1
 else
   cat
