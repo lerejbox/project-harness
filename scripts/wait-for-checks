@@ -1,38 +1,78 @@
 #!/usr/bin/env bash
 # Waits for every check on a pull request to finish, then prints the verdict as its last line.
 # Usage: bash scripts/wait-for-checks <pull request number>
-# Exits non-zero when any check failed or was cancelled, or when no check was reported.
+# Exits 0 only when no check failed, was cancelled or is still pending, and at least one was reported.
 # The verdict is the last line, so output trimmed with tail still shows a failure.
 set -u
 pr=${1:-}
 [ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
-# One line per check: bucket (pass, fail, pending, skipping or cancel), name, link.
-list_checks() { gh pr checks "$pr" --json bucket,name,link --jq '.[] | "\(.bucket)\t\(.name)\t\(.link)"' 2>/dev/null; }
+# Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link.
+# A pull request with no checks yet gives an empty list; any other gh error ends the script.
+read_checks() {
+  local error
+  error=$(mktemp)
+  if checks=$(gh pr checks "$pr" --json bucket,name,link --jq '.[] | "\(.bucket)\t\(.name)\t\(.link)"' 2> "$error"); then
+    rm -f "$error"
+    return 0
+  fi
+  if grep -qi "no checks reported" "$error"; then
+    checks=""
+    rm -f "$error"
+    return 0
+  fi
+  cat "$error"
+  rm -f "$error"
+  echo "wait-for-checks: gh could not read the checks on pull request $pr (its error is above)."
+  exit 1
+}
+
+in_bucket() { printf '%s\n' "$checks" | awk -F '\t' -v b="$1" '$1 == b { print $2 }'; }
+# Joins names on ", ".
+join() { awk 'NR > 1 { printf ", " } { printf "%s", $0 } END { print "" }'; }
+count() { grep -c . || true; }
 
 # GitHub can take a moment to register a new pull request's checks.
-checks=""
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-  checks=$(list_checks)
+attempts=12 pause=10
+for _ in $(seq "$attempts"); do
+  read_checks
   [ -n "$checks" ] && break
-  sleep 10
+  sleep "$pause"
 done
 if [ -z "$checks" ]; then
-  echo "wait-for-checks: no checks reported on pull request $pr after 2 minutes. Look at it: gh pr checks $pr"
+  echo "wait-for-checks: no checks reported on pull request $pr after $((attempts * pause)) seconds. Look at it: gh pr checks $pr"
   exit 1
 fi
 
-# --watch exits when every check has finished; its exit code is read from the list below instead.
-gh pr checks "$pr" --watch --interval 15 >/dev/null 2>&1
-checks=$(list_checks)
+# --watch returns once the checks it knows of finish. A check can register late, or watch can stop
+# on an error, so it runs again while any check is pending.
+for _ in 1 2 3; do
+  watch_error=$(gh pr checks "$pr" --watch --interval 15 2>&1 >/dev/null)
+  read_checks
+  [ -z "$(in_bucket pending)" ] && break
+done
 
-total=$(printf '%s\n' "$checks" | grep -c .)
 failed=$(printf '%s\n' "$checks" | awk -F '\t' '$1 == "fail" || $1 == "cancel"')
+pending=$(in_bucket pending)
+total=$(printf '%s\n' "$checks" | count)
 if [ -n "$failed" ]; then
-  printf '%s\n' "$failed" | awk -F '\t' '{ print "FAILED: " $2 ": " $3 }'
-  echo "For a GitHub Actions check, read its log: gh run view <run id from the link> --log-failed"
-  names=$(printf '%s\n' "$failed" | cut -f2 | paste -sd, - | sed 's/,/, /g')
-  echo "wait-for-checks: $(printf '%s\n' "$failed" | grep -c .) of $total checks failed: $names"
+  printf '%s\n' "$failed" | while IFS="$(printf '\t')" read -r _ name link; do
+    echo "FAILED: $name: $link"
+    run_id=$(printf '%s\n' "$link" | sed -n 's#.*/actions/runs/\([0-9]*\).*#\1#p')
+    [ -z "$run_id" ] || echo "  Its log: gh run view $run_id --log-failed"
+  done
+fi
+if [ -n "$pending" ]; then
+  [ -z "$watch_error" ] || echo "gh pr checks --watch said: $watch_error"
+  echo "wait-for-checks: $(printf '%s\n' "$pending" | count) of $total checks still pending: $(printf '%s\n' "$pending" | join)"
   exit 1
 fi
-echo "wait-for-checks: all $total checks passed."
+if [ -n "$failed" ]; then
+  echo "wait-for-checks: $(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
+  exit 1
+fi
+passed=$(in_bucket pass | count)
+skipped=$(in_bucket skipping | count)
+verdict="$passed check$([ "$passed" -eq 1 ] || echo s) passed"
+[ "$skipped" -eq 0 ] || verdict="$verdict, $skipped skipped"
+echo "wait-for-checks: $verdict."

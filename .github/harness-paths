@@ -18,7 +18,7 @@ CLAUDE.md
 CODING_STANDARDS.md
 docs/agents/
 scripts/check
-scripts/wait-for-checks
-scripts/wait-for-checks.test.sh
 scripts/setup
 scripts/setup.test.sh
+scripts/wait-for-checks
+scripts/wait-for-checks.test.sh
