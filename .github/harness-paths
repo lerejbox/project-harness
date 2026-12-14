@@ -20,3 +20,5 @@ docs/agents/
 scripts/check
 scripts/setup
 scripts/setup.test.sh
+scripts/wait-for-checks
+scripts/wait-for-checks.test.sh
