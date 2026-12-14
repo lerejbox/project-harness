@@ -34,10 +34,15 @@ mkdir -p "$template"
   mkdir -p "$template/$(dirname "$f")"
   cp "$here/$f" "$template/$f"
 done
-git -C "$template" init -q && git -C "$template" add -A && git -C "$template" commit -qm template
+git -C "$template" init -q && git -C "$template" add -A
+# Keep the executable bit from this checkout's index; Windows checkouts do not carry it on disk.
+(cd "$here" && git ls-files -s) | awk '$1 == "100755" { print $4 }' | while IFS= read -r f; do
+  [ -f "$template/$f" ] && git -C "$template" update-index --chmod=+x -- "$f"
+done
+git -C "$template" commit -qm template
 export HARNESS_TEMPLATE_DIR="$template" HARNESS_SETUP_NO_INSTALL=1
 
-# Stubs. gh logs each call; "repo create" makes a bare remote seeded from the template and clones it.
+# Stubs. gh logs each call; "repo create" makes a bare remote from the template and clones it.
 bin="$work/bin"
 mkdir -p "$bin" "$work/remotes"
 export GH_LOG="$work/gh.log" GH_REMOTES="$work/remotes"
@@ -49,13 +54,8 @@ case "$1" in
   auth) exit "${GH_STUB_AUTH:-0}" ;;
   repo)
     if [ "$2" = create ]; then
-      remote="$GH_REMOTES/$3.git"
-      git init -q --bare "$remote"
-      seed=$(mktemp -d)
-      cp -R "$HARNESS_TEMPLATE_DIR/." "$seed/" && rm -rf "$seed/.git"
-      git -C "$seed" init -q && git -C "$seed" add -A && git -C "$seed" commit -qm "Initial commit"
-      git -C "$seed" push -q "$remote" HEAD:main && rm -rf "$seed"
-      git clone -q "$remote" "$3"
+      git clone -q --bare "$HARNESS_TEMPLATE_DIR" "$GH_REMOTES/$3.git"
+      git clone -q "$GH_REMOTES/$3.git" "$3"
     fi ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
@@ -100,6 +100,11 @@ grep -q "^api -X POST repos/{owner}/{repo}/rulesets" "$GH_LOG" || fail "setup di
 [ "$(git -C "$repo" log -1 --format=%s)" = "Configure project-harness" ] || fail "setup's commit is not \"Configure project-harness\""
 # Once on, the ruleset blocks pushes to the default branch, so the push must come first.
 grep -qx "ruleset added after the push" "$GH_LOG" || fail "setup added the ruleset before pushing its commit"
+
+# The same answers give the same files.
+out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
+[ "$(git -C "$work/demo-again" rev-parse "HEAD^{tree}")" = "$(git -C "$repo" rev-parse "HEAD^{tree}")" ] \
+  || fail "two projects set up with the same answers differ: $(git -C "$work" diff --no-index --stat demo demo-again 2>&1 | tail -3)"
 
 # A missing prerequisite stops setup before it creates anything.
 : > "$GH_LOG"
@@ -167,6 +172,10 @@ has_tool_set() {
   grep -qxF -- "$7" "$repo/.gitignore" || fail "$language: .gitignore does not list $7"
   [ "$(grep -c "^# setup: $language" "$repo/scripts/check")" -eq 1 ] || fail "$language: scripts/check is not wired exactly once"
   [ -z "$(git -C "$repo" status --porcelain)" ] || fail "$language: setup left uncommitted changes"
+  # setup edits these; on macOS and Linux git skips a hook that has lost its executable bit.
+  for file in .githooks/pre-commit scripts/check; do
+    git -C "$repo" ls-files -s -- "$file" | grep -q "^100755" || fail "$language: setup dropped the executable bit from $file"
+  done
   if command -v jq >/dev/null 2>&1; then
     jq empty "$repo/.claude/settings.json" 2>/dev/null || fail "$language: .claude/settings.json is no longer valid JSON"
   fi
