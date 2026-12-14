@@ -18,3 +18,5 @@ CLAUDE.md
 CODING_STANDARDS.md
 docs/agents/
 scripts/check
+scripts/setup
+scripts/setup.test.sh
