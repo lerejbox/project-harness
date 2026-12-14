@@ -4,10 +4,19 @@
 #   --other    print the paths that are not harness files instead.
 #   <number>   read that pull request's changed paths from GitHub (needs GH_TOKEN and REPO);
 #              without it, read paths on stdin, one per line. A renamed file counts under both names.
+#              Lines the pull request adds to harness-paths count too: a new harness file is listed
+#              in the same pull request that adds it. This only ever makes more files harness.
 set -o pipefail
 list="$(dirname "$0")/harness-paths"
 want=1
 [ "${1:-}" = "--other" ] && { want=0; shift; }
+added=""
+if [ $# -gt 0 ]; then
+  # Read from the API's patch, never the pull request's checkout: the code being judged is not run.
+  added=$(gh api "repos/$REPO/pulls/$1/files" --paginate \
+    --jq '.[] | select(.filename == ".github/harness-paths") | .patch // empty' | sed -n 's/^+//p') || exit 1
+fi
+# Each part of a pipeline runs in a subshell, so added is set above, before the pipeline starts.
 if [ $# -gt 0 ]; then
   # GitHub lists at most 3000 of a pull request's files, so a larger one cannot be judged.
   total=$(gh api "repos/$REPO/pulls/$1" --jq .changed_files) || exit 1
@@ -15,7 +24,11 @@ if [ $# -gt 0 ]; then
   gh api "repos/$REPO/pulls/$1/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)' || exit 1
 else
   cat
-fi | awk -v want="$want" '
+fi | ADDED=$added awk -v want="$want" '
+  BEGIN {
+    n = split(ENVIRON["ADDED"], extra, "\n")
+    for (i = 1; i <= n; i++) if (extra[i] !~ /^(#|[[:space:]]*$)/) listed[extra[i]]
+  }
   NR == FNR { if ($0 !~ /^(#|[[:space:]]*$)/) listed[$0]; next }
   {
     harness = 0
