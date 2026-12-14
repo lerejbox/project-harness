@@ -1,0 +1,801 @@
+#!/usr/bin/env bash
+# Sets up project-harness in a new or existing project, asking each choice in the terminal.
+# Start a project (from anywhere):
+#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/main/scripts/setup)
+# Change a choice later, from inside the project: bash scripts/setup
+# Every question has a flag (bash scripts/setup --help), so it also runs without prompts.
+# Written for bash 3.2 (macOS) and Git Bash (Windows): no mapfile, no sed -i.
+set -u
+
+template_repo=${HARNESS_TEMPLATE_REPO:-lerejbox/project-harness}
+template_ref=${HARNESS_TEMPLATE_REF:-main}
+gh_minimum=2.94
+labels="feature maintenance research harness"
+door_line='- **Door labels:** label each pull request `two-way-door` or `one-way-door`, from its door call.'
+ruleset_name="project-harness checks"
+
+usage() {
+  cat <<'EOF'
+Usage: bash scripts/setup [options]
+
+Asks each choice in the terminal. A flag answers its question; --yes takes the default for the rest.
+
+  --new REPO              start a new project: create the GitHub repo REPO from the template
+  --existing              add the harness to the git repo in the current directory
+  --visibility private|public   the new repo's visibility (default: private)
+  --name TEXT             project name, the title of AGENTS.md
+  --description TEXT      one sentence: what the project is
+  --language python|typescript|other   installs and wires a formatter, linter, type checker and tests
+  --auto-merge yes|no     merge two-way-door pull requests once checks pass (default: no)
+  --one-way-doors TEXT    what a revert can't undo here, separated by ";" (or "none")
+  --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
+  --push yes|no           existing project: push the branch and open the pull request (default: yes)
+  --yes                   take the default for every question not answered by a flag
+  --verify                only check that the harness is installed intact and working
+EOF
+}
+
+say() { printf '%s\n' "$*"; }
+die() {
+  printf 'setup: %s\n' "$*" >&2
+  [ -z "$recovery" ] || printf '%s\n' "$recovery" >&2
+  exit 1
+}
+# Set while setup is partway through changes, to say how to undo them.
+recovery=""
+no_answer() { die "no answer to \"$1\". Give it as a flag: bash scripts/setup --help"; }
+
+# --- Questions ---------------------------------------------------------------------
+
+assume_yes=false
+
+# ask VAR "question" default: free text. An empty answer takes the default.
+ask() {
+  local var=$1 question=$2 default=$3 answer
+  [ -n "${!var:-}" ] && return 0
+  if $assume_yes; then
+    printf -v "$var" '%s' "$default"
+    return 0
+  fi
+  if [ -n "$default" ]; then printf '%s [%s]: ' "$question" "$default"; else printf '%s: ' "$question"; fi
+  IFS= read -r answer || no_answer "$question"
+  printf -v "$var" '%s' "${answer:-$default}"
+}
+
+# choose VAR "question" default option...: numbered choice; takes the number or the option.
+choose() {
+  local var=$1 question=$2 default=$3 answer i option
+  shift 3
+  if [ -z "${!var:-}" ] && ! $assume_yes; then
+    printf '%s\n' "$question"
+    i=1
+    for option in "$@"; do printf '  %d) %s\n' "$i" "$option"; i=$((i + 1)); done
+    printf 'Choose [%s]: ' "$default"
+    IFS= read -r answer || no_answer "$question"
+    i=1
+    for option in "$@"; do [ "$answer" = "$i" ] && answer=$option; i=$((i + 1)); done
+    printf -v "$var" '%s' "${answer:-$default}"
+  fi
+  [ -n "${!var:-}" ] || printf -v "$var" '%s' "$default"
+  for option in "$@"; do [ "${!var}" = "$option" ] && return 0; done
+  die "\"${!var}\" is not one of: $*"
+}
+
+# --- Prerequisites -------------------------------------------------------------------
+
+version_at_least() { # have, need: true if have >= need (major.minor)
+  local have_major have_minor need_major need_minor
+  IFS=. read -r have_major have_minor _ <<EOF
+$1
+EOF
+  IFS=. read -r need_major need_minor _ <<EOF
+$2
+EOF
+  [ "$have_major" -gt "$need_major" ] || { [ "$have_major" -eq "$need_major" ] && [ "$have_minor" -ge "$need_minor" ]; }
+}
+
+check_prerequisites() { # extra required commands, each as "command|install hint"
+  local missing="" version entry
+  command -v git >/dev/null 2>&1 || missing="$missing
+  - Git: https://git-scm.com/downloads"
+  if command -v gh >/dev/null 2>&1; then
+    version=$(gh --version | sed -n '1s/^gh version \([0-9][0-9.]*\).*/\1/p')
+    version_at_least "${version:-0.0}" "$gh_minimum" || missing="$missing
+  - GitHub CLI $gh_minimum or later (you have ${version:-unknown}): https://cli.github.com/"
+    gh auth status >/dev/null 2>&1 || missing="$missing
+  - GitHub CLI signed in: run gh auth login"
+  else
+    missing="$missing
+  - GitHub CLI $gh_minimum or later: https://cli.github.com/"
+  fi
+  command -v gitleaks >/dev/null 2>&1 || missing="$missing
+  - gitleaks (the commit hook scans for secrets with it): https://github.com/gitleaks/gitleaks#installing"
+  for entry in "$@"; do
+    command -v "${entry%%|*}" >/dev/null 2>&1 || missing="$missing
+  - ${entry#*|}"
+  done
+  [ -z "$missing" ] || die "install these, then run setup again:$missing"
+}
+
+check_language_prerequisites() {
+  case "$language" in
+    python) check_prerequisites "uv|uv, which installs the Python tools: https://docs.astral.sh/uv/getting-started/installation/" ;;
+    typescript) check_prerequisites "npm|Node.js with npm: https://nodejs.org/" ;;
+    *) check_prerequisites ;;
+  esac
+}
+
+# --- The template --------------------------------------------------------------------
+
+template_dir=""
+fetched_dir=""
+trap '[ -z "$fetched_dir" ] || rm -rf "$fetched_dir"' EXIT
+
+# Fetches the template at a ref (branch, tag or commit) into template_dir.
+fetch_template() {
+  if [ -n "${HARNESS_TEMPLATE_DIR:-}" ]; then
+    template_dir=$HARNESS_TEMPLATE_DIR
+    return 0
+  fi
+  [ -n "$fetched_dir" ] && [ "$(git -C "$fetched_dir" rev-parse HEAD)" = "$(git -C "$fetched_dir" rev-parse "$1" 2>/dev/null)" ] && return 0
+  [ -z "$fetched_dir" ] || rm -rf "$fetched_dir"
+  template_dir=$(mktemp -d)
+  fetched_dir=$template_dir
+  git init -q "$template_dir" &&
+    git -C "$template_dir" fetch -q --depth 1 "https://github.com/$template_repo.git" "$1" &&
+    git -C "$template_dir" checkout -q FETCH_HEAD ||
+    die "could not fetch $template_repo at $1. Check your connection and that the repo is reachable."
+}
+
+template_files() { git -C "$template_dir" ls-files | grep -vx "README.md"; }
+
+# --- Editing files -------------------------------------------------------------------
+
+# Replaces a file with stdin, so a failed edit never leaves it half-written.
+# Replaces a file's content with stdin. Writing through the file keeps its mode: a hook that
+# loses its executable bit is skipped without a word on macOS and Linux.
+replace_file() {
+  local tmp
+  tmp=$(mktemp) && cat > "$tmp" && cat "$tmp" > "$1"
+  rm -f "$tmp"
+}
+
+# True until a new project's repo exists: before then there are no current answers to read.
+before_repo=false
+current_name() { ! $before_repo && [ -f AGENTS.md ] && sed -n '1s/^# //p' AGENTS.md | grep -vx "{Project name}"; }
+current_description() { ! $before_repo && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vx "{One sentence: what this project is.}"; }
+
+write_agents_md() {
+  NAME=$name DESCRIPTION=$description awk '
+    NR == 1 { print "# " ENVIRON["NAME"]; next }
+    NR == 3 && ENVIRON["DESCRIPTION"] != "" { print ENVIRON["DESCRIPTION"]; next }
+    { print }' AGENTS.md | replace_file AGENTS.md
+}
+
+# Adds a line to the end of the section that starts with the given heading.
+add_line_to_section() { # file, heading, line
+  grep -qxF -- "$3" "$1" && return 0
+  HEADING=$2 LINE=$3 awk '
+    { lines[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) if (lines[i] == ENVIRON["HEADING"]) start = i
+      last = NR
+      if (start) for (i = start + 1; i <= NR; i++) if (lines[i] ~ /^## /) { last = i - 1; break }
+      while (last > start && lines[last] == "") last--
+      for (i = 1; i <= NR; i++) { print lines[i]; if (i == last) print ENVIRON["LINE"] }
+    }' "$1" | replace_file "$1"
+}
+
+remove_line() { grep -vxF -- "$2" "$1" | replace_file "$1"; }
+
+create_label() { gh label create "$1" --force >/dev/null || die "could not create the $1 label (gh's error is above)."; }
+
+# --- Choices ---------------------------------------------------------------------------
+
+set_auto_merge() {
+  local on_path=.github/workflows/auto-merge.yml off_path=.github/optional/auto-merge.yml
+  if [ "$auto_merge" = yes ]; then
+    [ -f "$off_path" ] && mv "$off_path" "$on_path"
+    create_label two-way-door
+    create_label one-way-door
+    add_line_to_section docs/agents/issue-tracker.md "## Commits and closing" "$door_line"
+  else
+    if [ -f "$on_path" ]; then mkdir -p .github/optional && mv "$on_path" "$off_path"; fi
+    remove_line docs/agents/issue-tracker.md "$door_line"
+  fi
+}
+
+set_one_way_doors() {
+  local file=docs/agents/one-way-doors.md door
+  if [ "$one_way_doors" = none ]; then
+    rm -f "$file"
+    return 0
+  fi
+  {
+    say "# One-way doors"
+    say ""
+    say "What a revert does not undo in this project. A pull request that does one of these is a one-way door."
+    say ""
+    printf '%s\n' "$one_way_doors" | tr ';' '\n' | while IFS= read -r door; do
+      door=$(printf '%s' "$door" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+      [ -n "$door" ] && say "- $door"
+    done
+  } | replace_file "$file"
+}
+
+current_one_way_doors() {
+  ! $before_repo && [ -f docs/agents/one-way-doors.md ] || { say none; return; }
+  sed -n 's/^- //p' docs/agents/one-way-doors.md | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }'
+}
+
+# The ruleset blocks merging until Check and Harness pass. It also blocks pushes to the default
+# branch, so it is added after setup's own push.
+set_required_checks() {
+  [ "$required_checks" = yes ] || return 0
+  if gh api "repos/{owner}/{repo}/rulesets" --jq '.[].name' 2>/dev/null | grep -qxF "$ruleset_name"; then
+    return 0
+  fi
+  # Git Bash rewrites "ref:path" arguments as Windows paths, so the path is a separate argument.
+  local default_branch error
+  default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) ||
+    { git remote set-head origin --auto >/dev/null 2>&1 && default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD); } ||
+    die "could not find origin's default branch. Run: git remote set-head origin --auto"
+  if [ -z "$(git ls-tree --name-only "$default_branch" -- .github/workflows/harness.yml 2>/dev/null)" ]; then
+    say "Required checks: not added yet, because the Harness workflow is not on the default branch. Run setup again after the pull request merges."
+    return 0
+  fi
+  if error=$(gh api -X POST "repos/{owner}/{repo}/rulesets" --input - 2>&1 >/dev/null <<EOF
+{
+  "name": "$ruleset_name",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "required_status_checks": [{ "context": "Check" }, { "context": "Harness" }]
+      }
+    }
+  ]
+}
+EOF
+  ); then
+    say "Required checks: Check and Harness must pass before merging."
+  else
+    say "Required checks: GitHub refused the ruleset: $error"
+    say "  Rulesets need a public repo or a paid plan. Check and Harness still run on every pull request, but do not block merging."
+  fi
+}
+
+# --- Language tool sets ----------------------------------------------------------------
+
+uv_ci_step="      - name: Install uv and the project's Python dependencies
+        run: |
+          pipx install uv
+          uv sync --locked"
+npm_ci_step="      - name: Install the project's npm dependencies
+        run: npm ci"
+
+# The commit hook's formatter: formats the staged files matching the patterns and stages them again.
+formatter_hook() { # language, format command (files are appended), pattern...
+  local language=$1 command=$2
+  shift 2
+  cat <<EOF
+# setup: $language
+staged=()
+while IFS= read -r file; do staged+=("\$file"); done < <(git diff --cached --name-only --diff-filter=ACMR -- $*)
+if [ "\${#staged[@]}" -gt 0 ]; then
+  { $command -- "\${staged[@]}" && git add -- "\${staged[@]}"; } || fail=1
+fi
+EOF
+}
+
+# The commands scripts/check runs. Setup proves each one fails on a planted violation.
+py_format='uv run --frozen ruff format --check .'
+py_lint='uv run --frozen ruff check .'
+py_types='uv run --frozen basedpyright'
+py_tests='uv run --frozen pytest -q || [ $? -eq 5 ]' # 5: no tests collected yet
+ts_format='npx --no -- prettier --check "**/*.{js,jsx,mjs,cjs,ts,tsx}"'
+ts_lint='npx --no -- eslint .'
+ts_types='! git ls-files --cached --others --exclude-standard -- "*.ts" "*.tsx" | grep -q . || npx --no -- tsc' # tsc fails when there is no .ts file
+ts_tests='npx --no -- vitest run --passWithNoTests'
+
+check_marker="# type checker, module boundaries, dead code, security scan, and the full test suite."
+ci_marker="      # Add the project's setup here (language runtime, dependencies)."
+hook_marker="# Formatter: add the project's formatter here, fixing staged files and re-staging them."
+
+current_language() { ! $before_repo && [ -f scripts/check ] && sed -n 's/^# setup: \([a-z]*\).*/\1/p' scripts/check | head -1; }
+
+slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//'; }
+
+# Adds stdin's lines after the marker line, which must be in the file.
+insert_after() { # file, marker
+  local lines
+  lines=$(cat)
+  grep -qxF -- "$2" "$1" || die "$1 no longer has the line setup adds the tools after: $2"
+  LINES=$lines MARKER=$2 awk '{ print } !done && $0 == ENVIRON["MARKER"] { print ENVIRON["LINES"]; done = 1 }' "$1" | replace_file "$1"
+}
+
+append_missing_lines() { # file, line...
+  local file=$1 line
+  shift
+  touch "$file"
+  for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
+}
+
+# Lists a file as a harness file, with the ask rule scripts/check requires.
+protect() {
+  local file=$1
+  append_missing_lines .github/harness-paths "$file"
+  grep -qF "\"Edit(**/$file)\"" .claude/settings.json && return 0
+  grep -q '"ask"[[:space:]]*:[[:space:]]*\[' .claude/settings.json || die ".claude/settings.json has no permissions.ask list to add Edit(**/$file) to."
+  RULE="Edit(**/$file)" awk '
+    { lines[NR] = $0 }
+    END {
+      for (i = 1; i <= NR; i++) if (lines[i] ~ /"ask"[ \t]*:[ \t]*\[/) { start = i; break }
+      if (!start) exit 1
+      for (i = start + 1; i <= NR; i++) if (lines[i] ~ /^[ \t]*\]/) { close_at = i; break }
+      if (!close_at) exit 1
+      for (i = 1; i <= NR; i++) {
+        line = lines[i]
+        if (i == close_at - 1 && i > start && line !~ /,[ \t]*$/) line = line ","
+        print line
+        if (i == close_at - 1) print "      \"" ENVIRON["RULE"] "\""
+      }
+    }' .claude/settings.json | replace_file .claude/settings.json
+}
+
+# Runs a check clean, then with a planted violation, which it must catch.
+prove() { # label, command, file, content
+  bash -c "$2" >/dev/null 2>&1 || die "$1 fails before any violation is planted. Run it to see why: $2"
+  mkdir -p "$(dirname "$3")"
+  printf '%s\n' "$4" > "$3"
+  if bash -c "$2" >/dev/null 2>&1; then
+    rm -f "$3"
+    die "$1 did not catch a planted violation in $3. Its settings are wrong."
+  fi
+  rm -f "$3"
+  say "  $1 catches a planted violation."
+}
+
+wire_python() {
+  [ -f pyproject.toml ] || cat > pyproject.toml <<EOF
+[project]
+name = "$(slug "$name")"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = []
+EOF
+  cat > ruff.toml <<'EOF'
+# Formatter and linter settings. The lint rules enforce CODING_STANDARDS.md mechanically:
+# likely bugs, swallowed errors, unused and commented-out code, and complexity. Never style.
+[lint]
+select = [
+  "F",     # undefined names, unused imports and variables
+  "E4", "E7", "E9", # pycodestyle errors that are likely bugs
+  "B",     # likely bugs (flake8-bugbear)
+  "BLE",   # catching every exception
+  "S110", "S112", # swallowed exceptions: try-except-pass, try-except-continue
+  "ARG",   # unused arguments
+  "ERA",   # commented-out code
+  "C90",   # complexity
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915", # too many returns, branches, arguments, statements
+]
+
+[lint.mccabe]
+max-complexity = 10
+EOF
+  cat > pyrightconfig.json <<'EOF'
+{
+  "typeCheckingMode": "standard",
+  "exclude": [".venv", "**/__pycache__", "**/node_modules"]
+}
+EOF
+  insert_after scripts/check "$check_marker" <<EOF
+
+# setup: python (ruff, basedpyright, pytest; settings in ruff.toml and pyrightconfig.json)
+{ $py_format; } || problem "the files above are not formatted. Run: uv run ruff format ."
+{ $py_lint; } || problem "lint errors above. Fix the code; ruff.toml holds the rules."
+{ $py_types; } || problem "type errors above."
+{ $py_tests; } || problem "tests failed above."
+EOF
+  printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
+  formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" | insert_after .githooks/pre-commit "$hook_marker"
+  append_missing_lines .gitignore ".venv/" "__pycache__/"
+  protect ruff.toml
+  protect pyrightconfig.json
+  [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
+  say "Installing ruff, basedpyright and pytest with uv..."
+  uv add --quiet --dev basedpyright pytest ruff || die "uv could not install the Python tools."
+  prove "Formatter (ruff format)" "$py_format" setup_canary.py "x  =  1"
+  prove "Linter (ruff)" "$py_lint" setup_canary.py "import os"
+  prove "Type checker (basedpyright)" "$py_types" setup_canary.py 'x: int = "a"'
+  prove "Tests (pytest)" "$py_tests" tests/test_setup_canary.py $'def test_canary():\n    assert 1 == 2'
+  rmdir tests 2>/dev/null
+  return 0
+}
+
+wire_typescript() {
+  [ -f package.json ] || cat > package.json <<EOF
+{
+  "name": "$(slug "$name")",
+  "private": true,
+  "type": "module"
+}
+EOF
+  cat > eslint.config.js <<'EOF'
+// Linter settings. The rules enforce CODING_STANDARDS.md mechanically:
+// likely bugs, swallowed errors, unused code, complexity and file size. Never style.
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+
+export default [
+  { ignores: ["dist/", "coverage/"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    rules: {
+      complexity: ["error", 10],
+      "max-lines": ["error", 500],
+    },
+  },
+];
+EOF
+  cat > tsconfig.json <<'EOF'
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "exclude": ["node_modules", "dist"]
+}
+EOF
+  printf '{}\n' > .prettierrc.json
+  insert_after scripts/check "$check_marker" <<EOF
+
+# setup: typescript (prettier, eslint, tsc, vitest; settings in .prettierrc.json, eslint.config.js and tsconfig.json)
+{ $ts_format; } || problem "the files above are not formatted. Run: npx prettier --write <file>"
+{ $ts_lint; } || problem "lint errors above. Fix the code; eslint.config.js holds the rules."
+{ $ts_types; } || problem "type errors above."
+{ $ts_tests; } || problem "tests failed above."
+EOF
+  printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
+  formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx'" |
+    insert_after .githooks/pre-commit "$hook_marker"
+  append_missing_lines .gitignore "node_modules/"
+  protect .prettierrc.json
+  protect eslint.config.js
+  protect tsconfig.json
+  [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
+  say "Installing prettier, eslint, typescript and vitest with npm..."
+  npm install --silent --save-dev @eslint/js eslint prettier typescript typescript-eslint vitest ||
+    die "npm could not install the TypeScript tools."
+  prove "Formatter (prettier)" "$ts_format" setup-canary.js "const  x=1"
+  prove "Linter (eslint)" "$ts_lint" setup-canary.js "const unused = 1;"
+  prove "Type checker (tsc)" "$ts_types" setup-canary.ts $'const n: number = "a";\nexport { n };'
+  prove "Tests (vitest)" "$ts_tests" setup-canary.test.js $'import { expect, test } from "vitest";\ntest("canary", () => expect(1).toBe(2));'
+}
+
+set_language() {
+  local wired
+  wired=$(current_language)
+  [ "$language" = other ] || [ -n "$wired" ] && return 0
+  "wire_$language"
+}
+
+# --- Existing projects ------------------------------------------------------------------
+
+# Template files a project often has its own copy of; setup merges these instead of stopping.
+mergeable=".claude/settings.json .gitignore .gitattributes"
+
+# Objects merge key by key, arrays keep the project's items and add the template's, and the
+# project's value wins for anything else.
+merge_settings() { # project file, template file
+  local merged
+  merged=$(jq -s --indent 2 '
+    def merge($a; $b):
+      if ($a | type) == "object" and ($b | type) == "object" then
+        reduce (($a | keys_unsorted) + ($b | keys_unsorted) | unique)[] as $k ({}; .[$k] = merge($a[$k]; $b[$k]))
+      elif ($a | type) == "array" and ($b | type) == "array" then $a + ($b - $a)
+      elif $a == null then $b
+      else $a end;
+    merge(.[0]; .[1])' "$1" "$2") || die "could not merge the harness's settings into $1 (jq's error is above)."
+  printf '%s
+' "$merged" | replace_file "$1"
+}
+
+copy_template() {
+  local file lines line
+  for file in $(template_files); do
+    if [ -e "$file" ]; then
+      case "$file" in
+        .claude/settings.json) merge_settings "$file" "$template_dir/$file" ;;
+        *) # the other mergeable files are line lists
+          case " $mergeable " in *" $file "*) ;; *) continue ;; esac
+          lines=$(cat "$template_dir/$file")
+          while IFS= read -r line; do append_missing_lines "$file" "$line"; done <<EOF
+$lines
+EOF
+          ;;
+      esac
+      continue
+    fi
+    mkdir -p "$(dirname "$file")"
+    cp "$template_dir/$file" "$file"
+    git add -- "$file"
+    case "$(git -C "$template_dir" ls-files -s -- "$file")" in 100755*) git add --chmod=+x -- "$file" ;; esac
+  done
+}
+
+# Stops before any change if a project file at a harness path differs and cannot be merged.
+check_clashes() {
+  local file clashes=""
+  for file in $(template_files); do
+    [ -e "$file" ] || continue
+    cmp -s "$file" "$template_dir/$file" && continue
+    case " $mergeable " in *" $file "*) continue ;; esac
+    clashes="$clashes
+  - $file"
+  done
+  if [ -f .claude/settings.json ] && ! jq empty .claude/settings.json 2>/dev/null; then
+    clashes="$clashes
+  - .claude/settings.json is not valid JSON, so the harness's settings cannot be merged into it"
+  fi
+  [ -z "$clashes" ] || die "these files are already here and differ from the harness's:$clashes
+Move each one aside, run setup again, then merge your content into the harness's version
+(the optional agent prompt in the README can do that)."
+}
+
+# Wires the tools the project already has into scripts/check and CI.
+wire_existing() {
+  local checks="" ci="" found="" script tool config
+  if [ -f package.json ]; then
+    for script in format:check lint typecheck test; do
+      [ -n "$(jq -r --arg s "$script" '.scripts[$s] // empty' package.json)" ] || continue
+      checks="$checks
+{ npm run --silent $script; } || problem \"npm run $script failed above.\""
+      found="$found npm-run-$script"
+    done
+    case "$found" in *npm-run-lint*) ;; *)
+      if ls eslint.config.* .eslintrc* >/dev/null 2>&1; then
+        checks="$checks
+{ $ts_lint; } || problem \"lint errors above. Fix the code; the ESLint config holds the rules.\""
+        found="$found eslint"
+      fi ;;
+    esac
+    [ -f package-lock.json ] && ci="$ci
+$npm_ci_step"
+  fi
+  if [ -f uv.lock ]; then
+    if [ -f ruff.toml ] || [ -f .ruff.toml ] || grep -q '^\[tool\.ruff' pyproject.toml 2>/dev/null; then
+      checks="$checks
+{ $py_lint; } || problem \"lint errors above. Fix the code; the ruff settings hold the rules.\""
+      found="$found ruff"
+    fi
+    for tool in basedpyright pyright mypy; do
+      grep -qx "name = \"$tool\"" uv.lock || continue
+      case "$tool" in mypy) checks="$checks
+{ uv run --frozen mypy .; } || problem \"type errors above.\"" ;; *) checks="$checks
+{ uv run --frozen $tool; } || problem \"type errors above.\"" ;; esac
+      found="$found $tool"
+      break
+    done
+    if grep -qx 'name = "pytest"' uv.lock; then
+      checks="$checks
+{ $py_tests; } || problem \"tests failed above.\""
+      found="$found pytest"
+    fi
+    ci="$ci
+$uv_ci_step"
+  fi
+  if [ -z "$checks" ]; then
+    say "Tools: none recognised, so scripts/check has no project checks yet. Add your formatter, linter, type checker and tests under \"Project checks\" in scripts/check."
+    return 0
+  fi
+  printf '\n# setup: existing (found:%s)%s\n' "$found" "$checks" | insert_after scripts/check "$check_marker"
+  [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker"
+  for config in ruff.toml .ruff.toml pyrightconfig.json mypy.ini eslint.config.js eslint.config.mjs eslint.config.cjs \
+    .eslintrc.json .eslintrc.js .eslintrc.cjs tsconfig.json .prettierrc .prettierrc.json prettier.config.js; do
+    [ -f "$config" ] && protect "$config"
+  done
+  say "Tools: scripts/check now runs:$found."
+  say "  Tools setup does not recognise stay unwired; add them under \"Project checks\" in scripts/check."
+}
+
+adopt_existing() {
+  [ -n "$top" ] || die "run setup --existing inside the project's git repo."
+  cd "$top" || die "cannot enter $top."
+  [ -z "$(git status --porcelain)" ] || die "commit or stash your changes first: setup makes its own commits on a new branch."
+  git remote get-url origin >/dev/null 2>&1 || die "this repo has no origin remote. Push it to GitHub first."
+  ask_choices
+  check_prerequisites "jq|jq, which merges .claude/settings.json: https://jqlang.org/download/"
+  fetch_template "$template_ref"
+  check_clashes
+  local base_branch
+  base_branch=$(git branch --show-current)
+  git switch -q -c adopt-harness || die "could not create the adopt-harness branch. Does it exist already?"
+  recovery="To start over: git switch $base_branch && git branch -D adopt-harness"
+  copy_template
+  git add -A && git commit -qm "Add project-harness" || die "could not commit the harness files."
+  git add --renormalize . && { git diff --cached --quiet || git commit -qm "Normalize line endings to LF"; } ||
+    die "could not commit the line-ending change."
+  git -C "$template_dir" rev-parse HEAD > .github/harness-version
+  apply_choices
+  git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
+  verify
+  choose push "Push the adopt-harness branch and open the pull request?" yes yes no
+  if [ "$push" = yes ]; then
+    git push -q -u origin adopt-harness || die "could not push adopt-harness."
+    gh pr create --base "$base_branch" --head adopt-harness --title "Add project-harness" \
+      --body "Adds project-harness with bash scripts/setup. Review the merged files (.claude/settings.json, .gitignore, .gitattributes) and the line-ending commit." ||
+      die "could not open the pull request. Open it yourself: gh pr create"
+  fi
+  recovery=""
+  set_required_checks
+  say ""
+  say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
+  say "Then run bash scripts/setup again to require the checks before merging."
+  say "Optional: the README's agent prompt folds a CLAUDE.md into the harness docs and wires tools setup did not recognise."
+  say "It is agent work, so review its pull request line by line."
+}
+
+# --- Steps -------------------------------------------------------------------------------
+
+# Asks every choice, defaulting to what the project has now.
+ask_choices() {
+  local wired
+  ask name "Project name" "$(current_name || { $before_repo && say "${repo##*/}"; } || basename "$(pwd)")"
+  ask description "One sentence: what is this project?" "$(current_description || true)"
+  wired=$(current_language)
+  if [ -n "$wired" ]; then
+    [ -z "$language" ] || [ "$language" = "$wired" ] || say "Language: already set up for $wired; change its tools by hand."
+    language=$wired
+  elif [ "$mode" = existing ]; then
+    language=existing # wires the tools the project already has
+  else
+    choose language "Language (installs a formatter, linter, type checker and test runner):" other python typescript other
+  fi
+  choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
+    "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
+  ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
+  choose required_checks "Require Check and Harness to pass before merging? (Blocks direct pushes to the default branch too.)" yes yes no
+}
+
+apply_choices() {
+  write_agents_md
+  git config core.hooksPath .githooks
+  set_language
+  for label in $labels; do create_label "$label"; done
+  set_auto_merge
+  set_one_way_doors
+}
+
+# --- Verify ---------------------------------------------------------------------------
+
+# Every line of each template file must still be in the project's copy; setup only adds lines.
+verify() {
+  local problems="" file target lost label
+  fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
+  for file in $(template_files); do
+    target=$file
+    [ "$file" = .github/optional/auto-merge.yml ] && [ -f .github/workflows/auto-merge.yml ] && target=.github/workflows/auto-merge.yml
+    if [ ! -f "$target" ]; then
+      problems="$problems
+  - $target is missing."
+      continue
+    fi
+    lost=$(awk '
+      function norm(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); sub(/,$/, "", s); return s }
+      NR == FNR { have[norm($0)] = 1; next }
+      { line = norm($0) }
+      line == "" || line == "# {Project name}" || line == "{One sentence: what this project is.}" { next }
+      !(line in have) { print "      " line }' "$target" "$template_dir/$file")
+    [ -z "$lost" ] || problems="$problems
+  - $target lost these lines from the template:
+$lost"
+  done
+  for label in $labels; do
+    gh label list --limit 200 --json name --jq '.[].name' | grep -qxF "$label" || problems="$problems
+  - The $label label is missing. Create it: gh label create $label --force"
+  done
+  bash scripts/check >/dev/null 2>&1 || problems="$problems
+  - bash scripts/check fails. Run it to see why."
+  [ -z "$problems" ] || die "the harness is not installed intact:$problems"
+  say "Verified: the harness is installed intact, and bash scripts/check passes."
+}
+
+# --- Modes -----------------------------------------------------------------------------
+
+start_new_project() {
+  ask repo "GitHub repo name for the new project" ""
+  [ -n "$repo" ] || die "a repo name is needed. Give it as a flag: --new <repo>"
+  choose visibility "Repo visibility:" private private public
+  before_repo=true
+  ask_choices
+  before_repo=false
+  check_language_prerequisites
+  fetch_template "$template_ref"
+  gh repo create "$repo" --template "$template_repo" "--$visibility" --clone || die "could not create $repo."
+  cd "${repo##*/}" || die "gh did not clone $repo into ./${repo##*/}."
+  # GitHub copies the template in the background; wait for the files to arrive.
+  local tries=0
+  while [ ! -f .github/harness-paths ] && [ "$tries" -lt 10 ]; do
+    sleep 3
+    git pull -q origin HEAD 2>/dev/null
+    tries=$((tries + 1))
+  done
+  [ -f .github/harness-paths ] || die "the new repo is still empty. Wait a minute, then run bash scripts/setup inside it."
+  git -C "$template_dir" rev-parse HEAD > .github/harness-version
+  apply_choices
+  git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
+  git push -q origin HEAD || die "could not push the setup to $repo."
+  set_required_checks
+  verify
+  finish
+}
+
+reconfigure() {
+  ask_choices
+  check_language_prerequisites
+  apply_choices
+  set_required_checks
+  verify
+  say ""
+  say "Changed files are left for you to review: git status. Commit them on a branch and open a pull request."
+  finish
+}
+
+finish() {
+  say ""
+  say "Done. Next:"
+  say "  - Open the project in Claude Code and describe what to build."
+  say "  - Optional: schedule /maintain with Claude Code's /schedule. It files issues; add \"settle\" to the"
+  say "    scheduled prompt to also let it fix up to 5 findings per run, each in its own pull request."
+  say "  - To change a choice, run: bash scripts/setup"
+}
+
+# --- Main ------------------------------------------------------------------------------
+
+mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" push=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --new) mode=new; repo=${2:-}; shift ;;
+    --existing) mode=existing ;;
+    --visibility) visibility=${2:-}; shift ;;
+    --name) name=${2:-}; shift ;;
+    --description) description=${2:-}; shift ;;
+    --language) language=${2:-}; shift ;;
+    --auto-merge) auto_merge=${2:-}; shift ;;
+    --one-way-doors) one_way_doors=${2:-}; shift ;;
+    --required-checks) required_checks=${2:-}; shift ;;
+    --push) push=${2:-}; shift ;;
+    --yes) assume_yes=true ;;
+    --verify) mode=verify ;;
+    -h | --help) usage; exit 0 ;;
+    *) usage >&2; die "unknown option: $1" ;;
+  esac
+  shift
+done
+
+top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+if [ -z "$mode" ]; then
+  if [ -n "$top" ] && [ -f "$top/.github/harness-paths" ]; then
+    mode=reconfigure
+  elif [ -n "$top" ]; then
+    choose mode "Start a new project, or add the harness to this one ($top)?" existing new existing
+  else
+    mode=new
+  fi
+fi
+case "$mode" in
+  new) start_new_project ;;
+  verify) cd "${top:?run setup --verify inside the project}" && verify ;;
+  reconfigure) cd "$top" && reconfigure ;;
+  existing) adopt_existing ;;
+esac

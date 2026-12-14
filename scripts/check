@@ -29,7 +29,10 @@ done
 # --- Repo checks: links in Markdown ----------------------------------------
 
 if command -v lychee >/dev/null 2>&1; then
-  lychee --offline --include-fragments --hidden --no-progress './**/*.md' || problem "broken links above. Fix the path or heading they point to."
+  # Only the repo's own files: installed dependencies (.venv, node_modules) carry Markdown with broken links.
+  git ls-files -z --cached --others --exclude-standard -- '*.md' |
+    while IFS= read -r -d '' file; do [ -f "$file" ] && printf '%s\0' "$file"; done |
+    xargs -0 lychee --offline --include-fragments --no-progress || problem "broken links above. Fix the path or heading they point to."
 elif [ -n "${CI:-}" ]; then
   problem "lychee is not installed in CI. Check the install step in .github/workflows/check.yml."
 else
@@ -51,7 +54,7 @@ done < .github/harness-paths
 
 # --- Repo checks: the harness's own tests -------------------------------------
 
-for test_file in .claude/hooks/*.test.sh .github/*.test.sh; do
+for test_file in .claude/hooks/*.test.sh .github/*.test.sh scripts/*.test.sh; do
   [ -f "$test_file" ] || continue
   bash "$test_file" || problem "$test_file failed. The cases above say what the script should have done."
 done

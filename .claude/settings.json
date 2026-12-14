@@ -15,7 +15,9 @@
       "Edit(**/CLAUDE.md)",
       "Edit(**/CODING_STANDARDS.md)",
       "Edit(**/docs/agents/**)",
-      "Edit(**/scripts/check)"
+      "Edit(**/scripts/check)",
+      "Edit(**/scripts/setup)",
+      "Edit(**/scripts/setup.test.sh)"
     ]
   },
   "hooks": {
