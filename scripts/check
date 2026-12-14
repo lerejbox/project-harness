@@ -51,7 +51,7 @@ done < .github/harness-paths
 
 # --- Repo checks: the harness's own tests -------------------------------------
 
-for test_file in .claude/hooks/*.test.sh .github/*.test.sh; do
+for test_file in .claude/hooks/*.test.sh .github/*.test.sh scripts/*.test.sh; do
   [ -f "$test_file" ] || continue
   bash "$test_file" || problem "$test_file failed. The cases above say what the script should have done."
 done

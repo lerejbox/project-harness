@@ -3,6 +3,9 @@
 # gh, gitleaks, uv, npm and npx are stubbed and nothing is installed, so it runs offline.
 # Proving each preset check catches a planted violation needs the real tools: run setup for real.
 set -u
+# setup --verify runs scripts/check, which runs this file: stop there instead of recursing.
+[ -n "${HARNESS_SETUP_TESTING:-}" ] && exit 0
+export HARNESS_SETUP_TESTING=1
 # A git hook exports these; inherited, they point the test repos' git commands at this repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
 
@@ -67,7 +70,7 @@ new_project() { # name, then any extra flags
   local name=$1
   shift
   (cd "$work" && bash "$setup" --new "$name" --name "Demo" --description "A demo app." \
-    --language other --auto-merge no --one-way-doors none --required-checks yes "$@" 2>&1)
+    --language other --auto-merge no --one-way-doors none --required-checks yes --yes "$@" 2>&1 </dev/null)
 }
 
 # --- From scratch ----------------------------------------------------------------
