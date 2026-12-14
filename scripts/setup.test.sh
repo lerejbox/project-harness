@@ -143,6 +143,41 @@ out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify pa
 echo "$out" | grep -q "scripts/check" || fail "setup --verify did not name scripts/check: $out"
 git -C "$repo" checkout -q -- scripts/check
 
+# --- Language tool sets ---------------------------------------------------------------
+
+# has_tool_set REPO LANGUAGE "settings files" "line in scripts/check" "line in check.yml" "line in pre-commit" "line in .gitignore"
+has_tool_set() {
+  local repo=$1 language=$2 file
+  for file in $3; do
+    [ -f "$repo/$file" ] || fail "$language: setup did not write $file"
+  done
+  for file in $3; do
+    case "$file" in package.json | pyproject.toml) continue ;; esac
+    grep -qxF "$file" "$repo/.github/harness-paths" || fail "$language: $file is not in .github/harness-paths"
+    grep -qF "\"Edit(**/$file)\"" "$repo/.claude/settings.json" || fail "$language: $file has no ask rule in .claude/settings.json"
+  done
+  grep -qF -- "$4" "$repo/scripts/check" || fail "$language: scripts/check does not run: $4"
+  grep -qF -- "$5" "$repo/.github/workflows/check.yml" || fail "$language: check.yml does not run: $5"
+  grep -qF -- "$6" "$repo/.githooks/pre-commit" || fail "$language: the commit hook does not run: $6"
+  grep -qxF -- "$7" "$repo/.gitignore" || fail "$language: .gitignore does not list $7"
+  [ "$(grep -c "^# setup: $language" "$repo/scripts/check")" -eq 1 ] || fail "$language: scripts/check is not wired exactly once"
+  [ -z "$(git -C "$repo" status --porcelain)" ] || fail "$language: setup left uncommitted changes"
+  if command -v jq >/dev/null 2>&1; then
+    jq empty "$repo/.claude/settings.json" 2>/dev/null || fail "$language: .claude/settings.json is no longer valid JSON"
+  fi
+}
+
+out=$(new_project pyproj --language python) || fail "setup --language python exited non-zero: $out"
+has_tool_set "$work/pyproj" python "pyproject.toml ruff.toml pyrightconfig.json" \
+  "uv run --frozen ruff format --check ." "uv sync --locked" "ruff format" ".venv/"
+(cd "$work/pyproj" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "python: rerunning setup failed"
+[ "$(grep -c "^# setup: python" "$work/pyproj/scripts/check")" -eq 1 ] || fail "python: rerunning setup wired the tools a second time"
+[ -z "$(git -C "$work/pyproj" status --porcelain)" ] || fail "python: rerunning setup with --yes changed files: $(git -C "$work/pyproj" status --porcelain)"
+
+out=$(new_project tsproj --language typescript) || fail "setup --language typescript exited non-zero: $out"
+has_tool_set "$work/tsproj" typescript "package.json eslint.config.js tsconfig.json .prettierrc.json" \
+  "npx --no eslint ." "npm ci" "prettier --write" "node_modules/"
+
 if [ "$failures" -ne 0 ]; then
   echo "setup.test.sh: $failures failed." >&2
   exit 1
