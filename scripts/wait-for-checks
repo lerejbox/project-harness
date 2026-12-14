@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Waits for every check on a pull request to finish, then prints the verdict as its last line.
+# Usage: bash scripts/wait-for-checks <pull request number>
+# Exits non-zero when any check failed or was cancelled, or when no check was reported.
+# The verdict is the last line, so output trimmed with tail still shows a failure.
+set -u
+pr=${1:-}
+[ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
+
+# One line per check: bucket (pass, fail, pending, skipping or cancel), name, link.
+list_checks() { gh pr checks "$pr" --json bucket,name,link --jq '.[] | "\(.bucket)\t\(.name)\t\(.link)"' 2>/dev/null; }
+
+# GitHub can take a moment to register a new pull request's checks.
+checks=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  checks=$(list_checks)
+  [ -n "$checks" ] && break
+  sleep 10
+done
+if [ -z "$checks" ]; then
+  echo "wait-for-checks: no checks reported on pull request $pr after 2 minutes. Look at it: gh pr checks $pr"
+  exit 1
+fi
+
+# --watch exits when every check has finished; its exit code is read from the list below instead.
+gh pr checks "$pr" --watch --interval 15 >/dev/null 2>&1
+checks=$(list_checks)
+
+total=$(printf '%s\n' "$checks" | grep -c .)
+failed=$(printf '%s\n' "$checks" | awk -F '\t' '$1 == "fail" || $1 == "cancel"')
+if [ -n "$failed" ]; then
+  printf '%s\n' "$failed" | awk -F '\t' '{ print "FAILED: " $2 ": " $3 }'
+  echo "For a GitHub Actions check, read its log: gh run view <run id from the link> --log-failed"
+  names=$(printf '%s\n' "$failed" | cut -f2 | paste -sd, - | sed 's/,/, /g')
+  echo "wait-for-checks: $(printf '%s\n' "$failed" | grep -c .) of $total checks failed: $names"
+  exit 1
+fi
+echo "wait-for-checks: all $total checks passed."

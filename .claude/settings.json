@@ -17,7 +17,9 @@
       "Edit(**/docs/agents/**)",
       "Edit(**/scripts/check)",
       "Edit(**/scripts/setup)",
-      "Edit(**/scripts/setup.test.sh)"
+      "Edit(**/scripts/setup.test.sh)",
+      "Edit(**/scripts/wait-for-checks)",
+      "Edit(**/scripts/wait-for-checks.test.sh)"
     ]
   },
   "hooks": {
