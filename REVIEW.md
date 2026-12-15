@@ -1,6 +1,6 @@
 # Review instructions
 
-This review looks for bugs. Other checks cover the rest: the `standards-review` skill checks each change against `CODING_STANDARDS.md` and its issue, and `scripts/check` runs in CI on every pull request.
+This review looks for bugs. Other checks cover the rest of a change.
 
 ## Report
 
@@ -11,8 +11,8 @@ This review looks for bugs. Other checks cover the rest: the `standards-review` 
 
 ## Leave out
 
-- Whether the code follows `CODING_STANDARDS.md` or does what its issue asks: `standards-review` covers both.
-- Anything `scripts/check` enforces: formatting, lint rules, types, failing tests, broken Markdown links.
+- Whether the code follows `CODING_STANDARDS.md` or does what its issue asks: the `standards-review` skill covers both.
+- Anything `scripts/check` enforces: it runs in CI on every pull request.
 
 ## Severity
 
