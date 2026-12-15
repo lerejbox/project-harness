@@ -33,9 +33,12 @@ fi | ADDED=$added awk -v want="$want" '
   }
   NR == FNR { if ($0 !~ /^(#|[[:space:]]*$)/) listed[$0]; next }
   {
+    # A listed path matches in any folder, as its Edit(**/...) ask rule does: compare it with the
+    # path and with each part of the path that starts after a /.
     harness = 0
     for (entry in listed)
-      if ($0 == entry || (entry ~ /\/$/ && index($0, entry) == 1)) harness = 1
+      for (rest = $0; rest != ""; rest = (i = index(rest, "/")) ? substr(rest, i + 1) : "")
+        if (rest == entry || (entry ~ /\/$/ && index(rest, entry) == 1)) harness = 1
     if (harness == want) print
   }
 ' "$list" -

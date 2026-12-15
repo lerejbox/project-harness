@@ -27,8 +27,14 @@ expect other 'GLOSSARY.md'
 expect other 'docs/adr/0001-a-decision.md'
 # Only the listed path itself, not names that merely start or end the same.
 expect other 'scripts/check-links'
-expect other 'docs/AGENTS.md'
 expect other 'docs/agents-guide.md'
+expect other 'docs/MYAGENTS.md'
+expect other 'src/my.github/x.yml'
+# A listed path matches in any folder, as its Edit(**/...) ask rule in .claude/settings.json does.
+expect harness 'docs/AGENTS.md'
+expect harness 'packages/web/AGENTS.md'
+expect harness 'packages/web/.github/workflows/check.yml'
+expect harness 'packages/web/scripts/check'
 
 # A mixed list yields only its harness files.
 got=$(printf 'src/app.py\nAGENTS.md\ntests/test_app.py\n.github/workflows/check.yml\n' | bash ./harness-files.sh | tr '\n' ' ')

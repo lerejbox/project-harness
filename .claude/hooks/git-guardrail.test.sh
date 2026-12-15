@@ -2,6 +2,8 @@
 # Tests for git-guardrail.sh: each case is a command an agent might run and whether the hook blocks it.
 # scripts/check runs this file.
 cd "$(dirname "$0")" || exit 1
+# A git hook exports GIT_DIR and its kin; inherited, the temporary repository's git commands would change this one.
+for name in $(env | sed -n 's/^\(GIT_[A-Za-z_]*\)=.*/\1/p'); do unset "$name"; done
 fail=0
 
 # expect <blocked|allowed> <command>
@@ -39,11 +41,16 @@ expect blocked 'gh api graphql -f query="mutation { mergePullRequest(input: {}) 
 expect blocked 'gh api repos/o/r/merges -f base=main -f head=12-some-branch'
 # Reading whether a pull request is merged changes nothing.
 expect allowed 'gh api repos/o/r/pulls/12/merge'
+# On Windows, gh can be called by its file name.
+expect blocked 'gh.exe pr merge 12'
+expect blocked 'gh.exe api -X PUT repos/o/r/pulls/12/merge'
 
 # On the default branch, a push that names no other branch goes to the default branch.
 hook="$PWD/git-guardrail.sh"
 repo=$(mktemp -d)
 git -C "$repo" init -q -b main
+# Without an origin, the hook takes init.defaultBranch as the default branch; pin it so a machine set to master agrees.
+git -C "$repo" config init.defaultBranch main
 on_main() {
   local want=$1 cmd=$2 got
   printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$cmd" | (cd "$repo" && bash "$hook") >/dev/null 2>&1
