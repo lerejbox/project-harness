@@ -69,8 +69,8 @@ case "$1" in
       case "$*" in
         *"-X PUT"*) touch "$dependabot" ;;
         *"-X DELETE"*) rm -f "$dependabot" ;;
-        *automated-security-fixes*) [ -f "$dependabot" ] && echo true || echo false ;;
-        *) [ -f "$dependabot" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+        # A read: GitHub answers 404 where alerts are off.
+        *) [ -f "$dependabot" ] && echo true || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
       esac
       exit 0 ;;
     esac

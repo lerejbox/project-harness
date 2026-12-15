@@ -292,13 +292,18 @@ set_dependabot() {
   done
 }
 
-current_dependabot() {
-  ! $before_repo && [ "$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>/dev/null)" = false ] && say no || say yes
+# Prints on or off. Security updates need alerts, so their setting stands for both; GitHub answers 404 where alerts are off.
+# Where GitHub refuses the read (403, network error), prints gh's error instead and fails.
+dependabot_state() {
+  local enabled
+  enabled=$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>&1) ||
+    case $enabled in *"(HTTP 404)"*) enabled=false ;; *) say "$enabled"; return 1 ;; esac
+  [ "$enabled" = true ] && say on || say off
 }
 
-dependabot_on() {
-  gh api "repos/{owner}/{repo}/vulnerability-alerts" >/dev/null 2>&1 &&
-    [ "$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>/dev/null)" = true ]
+# Only a repo that reads as off defaults to no.
+current_dependabot() {
+  ! $before_repo && [ "$(dependabot_state)" = off ] && say no || say yes
 }
 
 say_checks_still_run() {
@@ -719,7 +724,7 @@ apply_choices() {
 
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
-  local problems="" file target lost label placeholder
+  local problems="" file target lost label placeholder state
   fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   for file in $(template_files); do
     target=$file
@@ -752,7 +757,8 @@ $lost"
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
-  if dependabot_on; then say "Dependabot alerts and security updates: on."
+  if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings: $state"
+  elif [ "$state" = on ]; then say "Dependabot alerts and security updates: on."
   else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   [ -z "$problems" ] || die "the harness is not installed intact:$problems"
   say "Verified: the harness is installed intact, and bash scripts/check passes."
