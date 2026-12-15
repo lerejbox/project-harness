@@ -9,7 +9,7 @@ A GitHub template for building software with AI coding agents you can trust. It 
 One script sets up a new project or an existing one. It asks each choice in the terminal, and Enter takes the default:
 
 ```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/main/scripts/setup)
+bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
 ```
 
 Run it in the folder that will hold a new project, or inside an existing project's repo. Every question also has a flag (`bash scripts/setup --help`), so it runs without prompts too.
