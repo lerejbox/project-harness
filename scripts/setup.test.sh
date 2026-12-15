@@ -73,6 +73,7 @@ esac
 exit 0
 STUB
 for tool in gitleaks uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
+printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude"
 chmod +x "$bin"/*
 export PATH="$bin:$PATH"
 
@@ -119,6 +120,10 @@ echo "$out" | grep -q "gh auth login" || fail "setup did not say to run gh auth 
 grep -q "^repo create" "$GH_LOG" && fail "setup created a repo with a prerequisite missing"
 out=$(GH_STUB_VERSION=2.80.0 new_project oldgh) && fail "setup went ahead with gh 2.80.0"
 echo "$out" | grep -q "2.94" || fail "setup did not name the gh version it needs: $out"
+# The built-in review reads REVIEW.md from Claude Code 2.1.333; the patch number counts.
+out=$(CLAUDE_STUB_VERSION=2.1.332 new_project oldclaude) && fail "setup went ahead with Claude Code 2.1.332"
+echo "$out" | grep -q "Claude Code 2.1.333 or later (you have 2.1.332)" || fail "setup did not name the Claude Code version it needs: $out"
+out=$(CLAUDE_STUB_VERSION=2.2.0 new_project newclaude) || fail "setup refused Claude Code 2.2.0: $out"
 
 # A refused ruleset (a private repo on a free plan) is reported, not fatal, and not asked for once refused.
 : > "$GH_LOG"
