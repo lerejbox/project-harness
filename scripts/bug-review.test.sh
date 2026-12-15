@@ -86,7 +86,7 @@ fi
 # Stock macOS has no timeout(1): stand in one that is not found.
 printf '#!/usr/bin/env bash\necho "timeout: command not found" >&2\nexit 127\n' > "$work/bin/timeout"
 chmod +x "$work/bin/timeout"
-expect 0 findings 'app.py:1 — important — x is never read.'
+expect 0 findings 'Claude Code 2.1.345, 2 findings'
 rm "$work/bin/timeout"
 
 # A fixed point is required: the default target is empty once the branch is pushed.

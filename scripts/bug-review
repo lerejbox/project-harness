@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs Claude Code's built-in /code-review headless on the commits since a fixed point, and checks the run.
 # Usage: bash scripts/bug-review <fixed point>    for example: bash scripts/bug-review origin/main
-# Prints the findings. Exits 0 only when the review ran, changed nothing, and returned findings or "(none)".
+# Prints the review. Exits 0 only when the built-in itself ran, changed nothing and returned an answer.
 # The last line names the Claude Code version and the finding count, for the pull request body.
 set -u
 base=${1:-}
@@ -24,7 +24,7 @@ before=$(state)
 # The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
 output=$(mktemp)
 trap 'rm -f "$output"' EXIT
-MSYS_NO_PATHCONV=1 claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config < /dev/null > "$output" &
+MSYS_NO_PATHCONV=1 claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config --output-format json < /dev/null > "$output" &
 review=$!
 # A 15-minute limit, kept by hand because stock macOS has no timeout(1). Its output goes nowhere, so its
 # sleep, left running after the review ends, holds no pipe open for the caller.
@@ -33,19 +33,20 @@ limit=$!
 wait "$review"
 status=$?
 kill "$limit" 2>/dev/null
-out=$(cat "$output")
 [ "$status" -eq 0 ] || stop "claude exited $status (143 means it ran past 15 minutes and was stopped)."
 [ "$(state)" = "$before" ] || stop "the review changed files or HEAD. See git status."
 
 version=$(claude --version | sed -n '1s/ .*//p')
-if [ "$out" = "(none)" ]; then
-  echo "bug-review: Claude Code $version, no findings."
-  exit 0
-fi
-# Each finding is "<file>:<line> — <severity> — <text>", with blank lines between.
-odd=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | grep -Ev '^[^[:space:]]+:[0-9]+ — (important|pre_existing|nit) — ')
-[ -n "$out" ] && [ -z "$odd" ] || stop "the output is not a findings list or \"(none)\", so the built-in review did not run as expected:
-${out:-(empty)}"
+json=$(cat "$output")
+# Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
+case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
+$json" ;; esac
+# The answer is the JSON string "result", with its escapes undone well enough to read.
+out=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
+  awk '{gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\\\\/, "\\"); print}')
+[ -n "$out" ] || stop "the review returned nothing."
 printf '%s\n' "$out"
-count=$(printf '%s\n' "$out" | grep -c ' — ')
-echo "bug-review: Claude Code $version, $count finding$([ "$count" -eq 1 ] || echo s)."
+# Each finding is "<file>:<line> — <severity> — <text>"; "(none)" or a notice is not one.
+count=$(printf '%s\n' "$out" | grep -Ec '^[^[:space:]]+:[0-9]+ — (important|pre_existing|nit) — ')
+case $count in 0) found="no findings" ;; 1) found="1 finding" ;; *) found="$count findings" ;; esac
+echo "bug-review: Claude Code $version, $found."
