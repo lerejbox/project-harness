@@ -12,6 +12,8 @@ failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false
+# CI sets BASE_REF for scripts/check; each case below sets its own.
+unset BASE_REF
 
 # A GitHub token in the format gitleaks knows, built here so the commit hook passes this file.
 token="gh""p_aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
