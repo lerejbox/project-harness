@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Tests for scripts/bug-review, with claude stubbed: each case is what Claude Code returned and whether the script trusts it.
+# scripts/check runs this file.
+set -u
+script="$(cd "$(dirname "$0")" && pwd)/bug-review"
+# A git hook exports GIT_DIR and its kin; inherited, the temporary repository's git commands would change this one.
+for name in $(env | sed -n 's/^\(GIT_[A-Za-z_]*\)=.*/\1/p'); do unset "$name"; done
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fail=0
+problem() { echo "FAIL: $*" >&2; fail=1; }
+
+# A repo with one commit on a branch, for the review to cover.
+repo="$work/repo"
+git init -q -b main "$repo"
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base
+git -C "$repo" switch -q -c feature
+printf 'x = 1\n' > "$repo/app.py"
+git -C "$repo" add app.py
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change
+
+# The stub logs its arguments, one per line, and MSYS_NO_PATHCONV; STUB says what it returns.
+mkdir -p "$work/bin"
+cat > "$work/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = --version ] && { echo "2.1.345 (Claude Code)"; exit 0; }
+{ printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG"
+case "$STUB" in
+  findings) printf '%s\n' 'app.py:1 — important — x is never read.' '' 'app.py:1 — nit — name x better.' ;;
+  none) echo '(none)' ;;
+  # What a run looks like when Git Bash turned /code-review into a path: a free-form answer.
+  prose) echo 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
+  empty) ;;
+  edit) echo 'y = 2' >> app.py; echo '(none)' ;;
+  error) echo 'API error' >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$work/bin/claude"
+export PATH="$work/bin:$PATH" STUB_LOG="$work/args"
+
+# expect <exit: 0 or nonzero> <STUB> [text the output must contain]
+expect() {
+  local want=$1 out status
+  out=$(cd "$repo" && STUB=$2 bash "$script" main 2>&1)
+  status=$?
+  case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with a $2 run, expected exit $want, got $status. Output: $out" ;; esac
+  [ -z "${3:-}" ] || case "$out" in *"$3"*) ;; *) problem "with a $2 run, the output lacks \"$3\". Output: $out" ;; esac
+  git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
+}
+
+expect 0 findings 'app.py:1 — important — x is never read.'
+expect 0 findings 'Claude Code 2.1.345'
+expect 0 findings '2 findings'
+expect 0 none 'no findings'
+expect nonzero prose 'not a findings list'
+expect nonzero empty 'not a findings list'
+expect nonzero edit 'changed files'
+expect nonzero error 'exited 1'
+
+# The guards reach Claude Code exactly as approved, and --fix never does.
+STUB=none bash -c "cd '$repo' && bash '$script' main" >/dev/null 2>&1
+want='-p
+/code-review low main...HEAD
+--permission-mode
+default
+--strict-mcp-config
+MSYS_NO_PATHCONV=1'
+[ "$(cat "$work/args")" = "$want" ] || problem "claude got these arguments instead of the approved ones:
+$(cat "$work/args")"
+
+# A fixed point is required: the default target is empty once the branch is pushed.
+out=$(cd "$repo" && STUB=none bash "$script" 2>&1) && problem "with no fixed point, it exited 0: $out"
+
+[ "$fail" -eq 0 ] && echo "bug-review tests: passed."
+exit "$fail"
