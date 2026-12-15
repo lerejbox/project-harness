@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Scans the code for security flaws with Semgrep, and fails on a finding the branch adds over the default branch.
+# Findings already on the default branch are baselined: they are left for a separate clean-up.
+# The baseline is the commit where the branch left origin/$BASE_REF (CI sets BASE_REF to the pull request's base branch), else origin/HEAD.
+# The rulesets are a fixed list of Semgrep's maintained ones, so results stay the same between runs, and metrics are off.
+# scripts/check runs it: bash scripts/scan-code
+set -u
+base="origin/${BASE_REF:-HEAD}"
+if ! fork=$(git merge-base "$base" HEAD 2>/dev/null); then
+  echo "scan-code: $base does not exist, so there is no baseline to compare with. Locally, set origin/HEAD: git remote set-head origin --auto. In CI, check that BASE_REF names the base branch and that actions/checkout has fetch-depth: 0." >&2
+  exit 1
+fi
+semgrep scan --config=p/default --config=p/github-actions --error --metrics=off --baseline-commit="$fork"
+status=$?
+case $status in
+  0) ;;
+  1) echo "scan-code: the branch adds a security finding (file, line and rule above). Fix the code as the rule's message says. If the rule is wrong for that line, add a comment on it: nosemgrep: <rule id>, followed by why." >&2 ;;
+  *) echo "scan-code: semgrep could not finish the scan (exit $status). The lines above say why." >&2 ;;
+esac
+exit "$status"

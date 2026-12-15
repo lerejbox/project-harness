@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for scripts/setup. Run: bash scripts/setup.test.sh
-# gh, gitleaks, uv, npm and npx are stubbed and nothing is installed, so it runs offline.
+# gh, gitleaks, semgrep, uv, npm and npx are stubbed and nothing is installed, so it runs offline.
 # Proving each preset check catches a planted violation needs the real tools: run setup for real.
 set -u
 # setup --verify runs scripts/check, which runs this file: stop there instead of recursing.
@@ -84,7 +84,7 @@ case "$1" in
 esac
 exit 0
 STUB
-for tool in gitleaks uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
+for tool in gitleaks semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
 chmod +x "$bin"/*
 export PATH="$bin:$PATH"
 

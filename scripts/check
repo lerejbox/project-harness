@@ -49,6 +49,16 @@ else
   echo "note: gitleaks is not installed here, so the branch's commits were not scanned for secrets. CI scans them." >&2
 fi
 
+# --- Repo checks: no security flaw the branch adds --------------------------
+
+if command -v semgrep >/dev/null 2>&1; then
+  bash scripts/scan-code || problem "Semgrep found a security flaw the branch adds, or could not run. The lines above say which and how to fix it."
+elif [ -n "${CI:-}" ]; then
+  problem "semgrep is not installed in CI. Check the install step in .github/workflows/check.yml."
+else
+  echo "note: semgrep is not installed here, so the code was not scanned for security flaws. CI scans it." >&2
+fi
+
 # --- Repo checks: commit hooks are on ---------------------------------------
 
 if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; then
