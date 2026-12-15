@@ -35,7 +35,7 @@ A deepening changes structure, not behaviour: its issue's to-dos name what calle
 
 ### Drift
 
-Two places that should agree and don't. Read the docs in the order they are acted on: `AGENTS.md`, the README, `docs/agents/`, ADRs. Pull out the checkable claims (a command, a path, a name, "X does Y") and check each one that would cause a wrong action if false: look in the config, find the file, read the code. Then decide which side is wrong. If the code changed on purpose (its commit or issue says so), the doc is stale. If a doc records a decision the code ignores, it may be a bug. Claims about the outside world are listed as unverified, not wrong.
+Two places that should agree and don't. Read the docs in the order they are acted on: `AGENTS.md`, the README, the docs `AGENTS.md` points to, ADRs. Pull out the checkable claims (a command, a path, a name, "X does Y") and check each one that would cause a wrong action if false: look in the config, find the file, read the code. Then decide which side is wrong. If the code changed on purpose (its commit or issue says so), the doc is stale. If a doc records a decision the code ignores, it may be a bug. Claims about the outside world are listed as unverified, not wrong.
 
 ### Harness text
 
