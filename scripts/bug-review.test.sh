@@ -34,6 +34,8 @@ case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
   # The built-in can put a notice before its findings.
   notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
+  # It also writes findings as a list with the location in backticks, and a JSON-escaped backslash stays one.
+  listed) result "$ran" '- `app.py:1` — nit — open C:\\new.txt, not C:\\n.' ;;
   none) result "$ran" '(none)' ;;
   # What a run looks like when Git Bash turned /code-review into a path: a free-form answer, not the built-in.
   prose) result '' 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
@@ -58,6 +60,8 @@ expect() {
 expect 0 findings 'app.py:1 — important — x is never "read".'
 expect 0 findings 'Claude Code 2.1.345, 2 findings'
 expect 0 notice 'Claude Code 2.1.345, 1 finding.'
+expect 0 listed 'open C:\new.txt, not C:\n.'
+expect 0 listed '1 finding.'
 expect 0 none 'Claude Code 2.1.345, no findings'
 expect nonzero prose 'did not run the built-in /code-review'
 expect nonzero empty 'returned nothing'
