@@ -59,9 +59,12 @@ case "$1" in
     fi ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
-    # Dependabot's settings: one file per repo stands for both being on. GH_STUB_DEPENDABOT=refused is a user without admin rights.
+    # Dependabot's settings: one file per repo stands for both being on. GH_STUB_DEPENDABOT=refused is a user without admin rights;
+    # GH_STUB_DEPENDABOT=unreadable refuses only reads, as a network error would.
     case "$*" in *vulnerability-alerts* | *automated-security-fixes*)
-      [ "${GH_STUB_DEPENDABOT:-ok}" = ok ] || { echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1; }
+      case "${GH_STUB_DEPENDABOT:-ok}:$*" in
+        refused:* | unreadable:api\ repos/*) echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1 ;;
+      esac
       dependabot="$GH_REMOTES/$(basename "$PWD").dependabot"
       case "$*" in
         *"-X PUT"*) touch "$dependabot" ;;
@@ -145,6 +148,16 @@ grep -q -- "-X PUT" "$GH_LOG" && fail "rerunning setup with --yes turned on the 
 out=$(GH_STUB_DEPENDABOT=refused new_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
 echo "$out" | grep -q "Must have admin rights" || fail "setup did not show GitHub's refusal of Dependabot: $out"
 echo "$out" | grep -q "^Done" || fail "setup did not finish after GitHub refused Dependabot: $out"
+# A refused read is reported as unread with GitHub's error, never as off, and a rerun falls back to yes.
+out=$(cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --verify 2>&1)
+echo "$out" | grep -q "could not read the Dependabot settings: gh: Must have admin rights" \
+  || fail "setup --verify did not say it could not read the Dependabot settings, with GitHub's error: $out"
+echo "$out" | grep -q "Dependabot alerts and security updates: off" && fail "setup --verify reported a refused read as Dependabot off: $out"
+: > "$GH_LOG"
+(cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --yes >/dev/null 2>&1 </dev/null) \
+  || fail "rerunning setup when GitHub refused the Dependabot read failed"
+grep -qx "api -X PUT repos/{owner}/{repo}/automated-security-fixes" "$GH_LOG" \
+  || fail "rerunning setup when GitHub refused the Dependabot read did not fall back to yes; gh calls: $(cat "$GH_LOG")"
 bash "$setup" --help | grep -q -- "--dependabot yes|no" || fail "setup --help does not list --dependabot"
 
 # A missing prerequisite stops setup before it creates anything.
