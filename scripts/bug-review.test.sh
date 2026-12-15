@@ -26,6 +26,7 @@ cat > "$work/bin/claude" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo "2.1.345 (Claude Code)"; exit 0; }
 { printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG"
+echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
 case "$STUB" in
   findings) printf '%s\n' 'app.py:1 — important — x is never read.' '' 'app.py:1 — nit — name x better.' ;;
   none) echo '(none)' ;;
@@ -68,6 +69,12 @@ default
 MSYS_NO_PATHCONV=1'
 [ "$(cat "$work/args")" = "$want" ] || problem "claude got these arguments instead of the approved ones:
 $(cat "$work/args")"
+
+# On Windows, Claude Code finds Git Bash only where it expects Git to be installed; without it, every hook
+# and git command in the review fails. The script hands it the Git Bash it runs in.
+if command -v cygpath >/dev/null 2>&1; then
+  [ "$(cat "$work/args.bash")" = "$(cygpath -w "$BASH")" ] || problem "claude got CLAUDE_CODE_GIT_BASH_PATH=$(cat "$work/args.bash"), not this Git Bash: $(cygpath -w "$BASH")"
+fi
 
 # A fixed point is required: the default target is empty once the branch is pushed.
 out=$(cd "$repo" && STUB=none bash "$script" 2>&1) && problem "with no fixed point, it exited 0: $out"
