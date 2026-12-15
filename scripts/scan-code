@@ -2,7 +2,7 @@
 # Scans the code for security flaws with Semgrep, and fails on a finding the branch adds over the default branch.
 # Findings already on the default branch are baselined: they are left for a separate clean-up.
 # The baseline is the commit where the branch left origin/$BASE_REF (CI sets BASE_REF to the pull request's base branch), else origin/HEAD.
-# The rulesets are a fixed list of Semgrep's maintained ones, so results stay the same between runs, and metrics are off.
+# The rulesets are a fixed list of Semgrep's maintained registry ones, fetched at each run, so Semgrep can change the rules in them between runs. Metrics are off.
 # scripts/check runs it: bash scripts/scan-code
 set -u
 base="origin/${BASE_REF:-HEAD}"
