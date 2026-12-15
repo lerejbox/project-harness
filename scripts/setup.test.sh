@@ -59,6 +59,18 @@ case "$1" in
     fi ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
+    # Dependabot's settings: one file per repo stands for both being on. GH_STUB_DEPENDABOT=refused is a user without admin rights.
+    case "$*" in *vulnerability-alerts* | *automated-security-fixes*)
+      [ "${GH_STUB_DEPENDABOT:-ok}" = ok ] || { echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1; }
+      dependabot="$GH_REMOTES/$(basename "$PWD").dependabot"
+      case "$*" in
+        *"-X PUT"*) touch "$dependabot" ;;
+        *"-X DELETE"*) rm -f "$dependabot" ;;
+        *automated-security-fixes*) [ -f "$dependabot" ] && echo true || echo false ;;
+        *) [ -f "$dependabot" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+      esac
+      exit 0 ;;
+    esac
     # A free plan refuses rulesets on a private repo, reading them as well as adding one.
     [ "${GH_STUB_RULESET:-ok}" = ok ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
     case "$*" in
@@ -88,6 +100,7 @@ new_project() { # name, then any extra flags
 
 : > "$GH_LOG"
 out=$(new_project demo) || fail "setup --new exited non-zero: $out"
+cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
 grep -qx "repo create demo --template lerejbox/project-harness --private --clone" "$GH_LOG" \
   || fail "setup --new did not create a private repo from the template; gh calls: $(cat "$GH_LOG")"
@@ -112,6 +125,28 @@ out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
 [ "$(git -C "$work/demo-again" rev-parse "HEAD^{tree}")" = "$(git -C "$repo" rev-parse "HEAD^{tree}")" ] \
   || fail "two projects set up with the same answers differ: $(git -C "$work" diff --no-index --stat demo demo-again 2>&1 | tail -3)"
 
+# Dependabot alerts and security updates are turned on once the repo exists, and --verify reports them.
+grep -qx "api -X PUT repos/{owner}/{repo}/vulnerability-alerts" "$work/gh.dependabot.log" \
+  && grep -qx "api -X PUT repos/{owner}/{repo}/automated-security-fixes" "$work/gh.dependabot.log" \
+  || fail "setup did not turn on Dependabot alerts and security updates; gh calls: $(cat "$work/gh.dependabot.log")"
+[ "$(grep -n "^repo create" "$work/gh.dependabot.log" | cut -d: -f1)" -lt "$(grep -n "vulnerability-alerts" "$work/gh.dependabot.log" | head -1 | cut -d: -f1)" ] \
+  || fail "setup turned on Dependabot before creating the repo"
+out=$(cd "$repo" && bash scripts/setup --verify 2>&1) || fail "setup --verify failed with Dependabot on: $out"
+echo "$out" | grep -q "Dependabot alerts and security updates: on" || fail "setup --verify did not report Dependabot on: $out"
+: > "$GH_LOG"
+out=$(new_project nodependabot --dependabot no) || fail "setup --dependabot no exited non-zero: $out"
+grep -q -- "-X PUT" "$GH_LOG" && fail "setup --dependabot no turned Dependabot on"
+echo "$out" | grep -q "Dependabot alerts and security updates: off" || fail "setup --dependabot no did not report Dependabot off: $out"
+# A rerun keeps what the repo has now.
+: > "$GH_LOG"
+(cd "$work/nodependabot" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "rerunning setup with Dependabot off failed"
+grep -q -- "-X PUT" "$GH_LOG" && fail "rerunning setup with --yes turned on the Dependabot the repo has off"
+# A refusal (no admin rights) shows GitHub's error, and setup still finishes.
+out=$(GH_STUB_DEPENDABOT=refused new_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
+echo "$out" | grep -q "Must have admin rights" || fail "setup did not show GitHub's refusal of Dependabot: $out"
+echo "$out" | grep -q "^Done" || fail "setup did not finish after GitHub refused Dependabot: $out"
+bash "$setup" --help | grep -q -- "--dependabot yes|no" || fail "setup --help does not list --dependabot"
+
 # A missing prerequisite stops setup before it creates anything.
 : > "$GH_LOG"
 out=$(GH_STUB_AUTH=1 new_project nologin) && fail "setup went ahead with gh signed out"
@@ -134,7 +169,7 @@ echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name th
 
 # Answers typed at the prompts; Enter takes the default.
 : > "$GH_LOG"
-out=$(cd "$work" && printf 'typed\n\nTyped Project\nTyped at the prompt.\n3\n\n\n\n' | bash "$setup" 2>&1) \
+out=$(cd "$work" && printf 'typed\n\nTyped Project\nTyped at the prompt.\n3\n\n\n\n\n' | bash "$setup" 2>&1) \
   || fail "setup with typed answers exited non-zero: $out"
 grep -qx "repo create typed --template lerejbox/project-harness --private --clone" "$GH_LOG" \
   || fail "typed answers did not create a private repo named typed"
