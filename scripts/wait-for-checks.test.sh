@@ -11,7 +11,7 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
 # gh pr checks: --json prints STUB_CHECKS (bucket, name, link per line, tab-separated, as the
 # script's --jq asks); --watch exits with STUB_WATCH_EXIT.
-# gh run list: prints STUB_FAILED_SHAS, the head commit of each failed Check run on the branch, one per line.
+# gh run list: prints STUB_FAILED_SHAS, the head commit of each failed Check run of the branch's pull request, one per line.
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
@@ -20,7 +20,7 @@ case "$*" in
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
   "pr view 5 --json headRefName"*) echo 5-some-branch ;;
-  "run list --branch 5-some-branch --workflow check.yml"*) printf '%b' "${STUB_FAILED_SHAS:-}" ;;
+  "run list --branch 5-some-branch --workflow check.yml --event pull_request"*) printf '%b' "${STUB_FAILED_SHAS:-}" ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -75,11 +75,17 @@ status=$?
 echo "$out" | grep -q "Check has failed on 2 of this pull request's commits" || fail "2 failed commits: the count is not given: $out"
 # A re-run of a flaky check on the same commit is not another attempt.
 out=$(STUB_WATCH_EXIT=1 STUB_CHECKS=$failed_check STUB_FAILED_SHAS='aaa\naaa\nbbb\n' run)
-[ $? -eq 1 ] || fail "a re-run counted as an attempt: $out"
+status=$?
+[ "$status" -eq 1 ] || fail "a re-run counted as an attempt: expected exit 1, got $status: $out"
+echo "$out" | grep -q "on 2 of this pull request's commits" || fail "a re-run counted as an attempt: $out"
 out=$(STUB_WATCH_EXIT=1 STUB_CHECKS=$failed_check STUB_FAILED_SHAS='aaa\nbbb\nccc\n' run)
 status=$?
 [ "$status" -eq 3 ] || fail "3 failed commits: expected exit 3, got $status: $out"
-echo "$out" | tail -1 | grep -q "failed on 3 commits.*stop fixing" || fail "3 failed commits: the last line does not say to stop: $(echo "$out" | tail -1)"
+echo "$out" | tail -1 | grep -q "on 3 of this pull request's commits: stop fixing, comment on the pull request and report" || fail "3 failed commits: the last line does not say to stop: $(echo "$out" | tail -1)"
+# Check failed on 3 earlier commits and passes now, while another check fails: that failure is still fixable.
+out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='pass\tCheck\thttps://example.com/1\nfail\tHarness\thttps://example.com/2\n' STUB_FAILED_SHAS='aaa\nbbb\nccc\n' run)
+status=$?
+[ "$status" -eq 1 ] || fail "Check passes now but failed on 3 earlier commits: expected exit 1, got $status: $out"
 
 # No pull request number: usage, not a pass.
 out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
