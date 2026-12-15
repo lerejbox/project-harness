@@ -40,6 +40,8 @@ case "$STUB" in
   # What a run looks like when Git Bash turned /code-review into a path: a free-form answer, not the built-in.
   prose) result '' 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
   empty) result "$ran" '' ;;
+  # The built-in ran but could not review, for example when a hook blocked its git commands.
+  refused) result "$ran" 'I could not run this review, so there are no findings.' ;;
   edit) echo 'y = 2' >> app.py; result "$ran" '(none)' ;;
   error) echo 'API error' >&2; exit 1 ;;
 esac
@@ -65,6 +67,7 @@ expect 0 listed '1 finding.'
 expect 0 none 'Claude Code 2.1.345, no findings'
 expect nonzero prose 'did not run the built-in /code-review'
 expect nonzero empty 'returned nothing'
+expect nonzero refused 'neither findings nor "(none)"'
 expect nonzero edit 'changed files'
 expect nonzero error 'exited 1'
 
