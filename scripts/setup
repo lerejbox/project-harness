@@ -29,6 +29,7 @@ Asks each choice in the terminal. A flag answers its question; --yes takes the d
   --auto-merge yes|no     merge two-way-door pull requests once checks pass (default: no)
   --one-way-doors TEXT    what a revert can't undo here, separated by ";" (or "none")
   --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
+  --dependabot yes|no     turn on Dependabot alerts and security updates (default: yes)
   --push yes|no           existing project: push the branch and open the pull request (default: yes)
   --yes                   take the default for every question not answered by a flag
   --verify                only check that the harness is installed intact and working
@@ -279,6 +280,25 @@ EOF
     say "Required checks: GitHub refused the ruleset: $error"
     say_checks_still_run
   fi
+}
+
+# Security updates need alerts, so alerts go on first and off last.
+set_dependabot() {
+  local method=PUT endpoints="vulnerability-alerts automated-security-fixes" endpoint error
+  [ "$dependabot" = yes ] || { method=DELETE; endpoints="automated-security-fixes vulnerability-alerts"; }
+  for endpoint in $endpoints; do
+    error=$(gh api -X "$method" "repos/{owner}/{repo}/$endpoint" 2>&1 >/dev/null) ||
+      { say "Dependabot: GitHub refused to change $endpoint: $error"; return 0; }
+  done
+}
+
+current_dependabot() {
+  ! $before_repo && [ "$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>/dev/null)" = false ] && say no || say yes
+}
+
+dependabot_on() {
+  gh api "repos/{owner}/{repo}/vulnerability-alerts" >/dev/null 2>&1 &&
+    [ "$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>/dev/null)" = true ]
 }
 
 say_checks_still_run() {
@@ -681,6 +701,8 @@ ask_choices() {
     "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
   choose required_checks "Require Check and Harness to pass before merging? (Blocks direct pushes to the default branch too.)" yes yes no
+  choose dependabot "Turn on Dependabot alerts and security updates? (GitHub opens a pull request when a dependency has a known vulnerability.)" \
+    "$(current_dependabot)" yes no
 }
 
 apply_choices() {
@@ -690,6 +712,7 @@ apply_choices() {
   for label in $labels; do create_label "$label"; done
   set_auto_merge
   set_one_way_doors
+  set_dependabot
 }
 
 # --- Verify ---------------------------------------------------------------------------
@@ -729,6 +752,8 @@ $lost"
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
+  if dependabot_on; then say "Dependabot alerts and security updates: on."
+  else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   [ -z "$problems" ] || die "the harness is not installed intact:$problems"
   say "Verified: the harness is installed intact, and bash scripts/check passes."
 }
@@ -802,7 +827,7 @@ finish() {
 
 # --- Main ------------------------------------------------------------------------------
 
-mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" push=""
+mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new; repo=${2:-}; shift ;;
@@ -814,6 +839,7 @@ while [ $# -gt 0 ]; do
     --auto-merge) auto_merge=${2:-}; shift ;;
     --one-way-doors) one_way_doors=${2:-}; shift ;;
     --required-checks) required_checks=${2:-}; shift ;;
+    --dependabot) dependabot=${2:-}; shift ;;
     --push) push=${2:-}; shift ;;
     --yes) assume_yes=true ;;
     --verify) mode=verify ;;
