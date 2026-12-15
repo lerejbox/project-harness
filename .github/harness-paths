@@ -1,5 +1,5 @@
 # The harness: the files that steer and check agents. One path per line.
-# A line ending in / covers everything under that folder; any other line is one file.
+# A line ending in / covers everything under that folder; any other line is one file. Either matches in any folder.
 # The rules for changing them are under "Harness issue" in docs/agents/issue-tracker.md.
 # Add the project's own check configuration (linter, formatter, test settings), and any other file that steers agents.
 # Each line needs its ask rule in .claude/settings.json; scripts/check names a missing one.

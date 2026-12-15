@@ -163,7 +163,8 @@ replace_file() {
 # True until a new project's repo exists: before then there are no current answers to read.
 before_repo=false
 current_name() { ! $before_repo && [ -f AGENTS.md ] && sed -n '1s/^# //p' AGENTS.md | grep -vx "{Project name}"; }
-current_description() { ! $before_repo && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vx "{One sentence: what this project is.}"; }
+description_placeholder="{One sentence: what this project is.}"
+current_description() { ! $before_repo && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vxF "$description_placeholder"; }
 
 write_agents_md() {
   NAME=$name DESCRIPTION=$description awk '
@@ -232,14 +233,25 @@ current_one_way_doors() {
 # branch, so it is added after setup's own push.
 set_required_checks() {
   [ "$required_checks" = yes ] || return 0
-  if gh api "repos/{owner}/{repo}/rulesets" --jq '.[].name' 2>/dev/null | grep -qxF "$ruleset_name"; then
-    return 0
+  local default_branch error rulesets required
+  # GitHub refuses to list rulesets where its plan refuses to add one, so asking would only be refused again.
+  if ! rulesets=$(gh api "repos/{owner}/{repo}/rulesets" --jq '.[].name' 2>&1); then
+    case "$rulesets" in *"Upgrade to GitHub Pro"*)
+      say "Required checks: not added, because GitHub's plan for this repo has no rulesets."
+      say_checks_still_run
+      return 0 ;;
+    esac
+    rulesets=""
   fi
-  # Git Bash rewrites "ref:path" arguments as Windows paths, so the path is a separate argument.
-  local default_branch error
+  printf '%s\n' "$rulesets" | grep -qxF "$ruleset_name" && return 0
   default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) ||
     { git remote set-head origin --auto >/dev/null 2>&1 && default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD); } ||
     die "could not find origin's default branch. Run: git remote set-head origin --auto"
+  # A ruleset under another name that already requires both checks is enough.
+  required=$(gh api "repos/{owner}/{repo}/rules/branches/${default_branch#origin/}" \
+    --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' 2>/dev/null)
+  printf '%s\n' "$required" | grep -qx Check && printf '%s\n' "$required" | grep -qx Harness && return 0
+  # Git Bash rewrites "ref:path" arguments as Windows paths, so the path is a separate argument.
   if [ -z "$(git ls-tree --name-only "$default_branch" -- .github/workflows/harness.yml 2>/dev/null)" ]; then
     say "Required checks: not added yet, because the Harness workflow is not on the default branch. Run setup again after the pull request merges."
     return 0
@@ -265,8 +277,12 @@ EOF
     say "Required checks: Check and Harness must pass before merging."
   else
     say "Required checks: GitHub refused the ruleset: $error"
-    say "  Rulesets need a public repo or a paid plan. Check and Harness still run on every pull request, but do not block merging."
+    say_checks_still_run
   fi
+}
+
+say_checks_still_run() {
+  say "  Rulesets need a public repo or a paid plan. Check and Harness still run on every pull request, but do not block merging."
 }
 
 # --- Language tool sets ----------------------------------------------------------------
@@ -680,7 +696,7 @@ apply_choices() {
 
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
-  local problems="" file target lost label
+  local problems="" file target lost label placeholder
   fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   for file in $(template_files); do
     target=$file
@@ -690,11 +706,11 @@ verify() {
   - $target is missing."
       continue
     fi
-    lost=$(awk '
+    lost=$(PLACEHOLDER=$description_placeholder awk '
       function norm(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); sub(/,$/, "", s); return s }
       NR == FNR { have[norm($0)] = 1; next }
       { line = norm($0) }
-      line == "" || line == "# {Project name}" || line == "{One sentence: what this project is.}" { next }
+      line == "" || line == "# {Project name}" || line == ENVIRON["PLACEHOLDER"] { next }
       !(line in have) { print "      " line }' "$target" "$template_dir/$file")
     [ -z "$lost" ] || problems="$problems
   - $target lost these lines from the template:
@@ -706,6 +722,13 @@ $lost"
   done
   bash scripts/check >/dev/null 2>&1 || problems="$problems
   - bash scripts/check fails. Run it to see why."
+  # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
+  # Setup itself ends here, so during setup this is a warning, and setup --verify fails on it.
+  if [ "$(sed -n 3p AGENTS.md 2>/dev/null)" = "$description_placeholder" ]; then
+    placeholder="AGENTS.md line 3 is still the placeholder $description_placeholder Replace it with one sentence on what the project is, or run: bash scripts/setup --description \"<one sentence>\""
+    if [ "$mode" = verify ]; then problems="$problems
+  - $placeholder"; else say "Warning: $placeholder" >&2; fi
+  fi
   [ -z "$problems" ] || die "the harness is not installed intact:$problems"
   say "Verified: the harness is installed intact, and bash scripts/check passes."
 }
@@ -741,14 +764,31 @@ start_new_project() {
 }
 
 reconfigure() {
+  local before after
   ask_choices
   check_language_prerequisites
+  before=$(worktree_tree)
   apply_choices
   set_required_checks
+  # Taken before verify, whose scripts/check run can leave files of its own.
+  after=$(worktree_tree)
   verify
-  say ""
-  say "Changed files are left for you to review: git status. Commit them on a branch and open a pull request."
+  # Without both snapshots, say it anyway: a needless reminder beats a missed review.
+  if [ -z "$before" ] || [ "$after" != "$before" ]; then
+    say ""
+    say "Changed files are left for you to review: git status. Commit them on a branch and open a pull request."
+  fi
   finish
+}
+
+# The tree of every file in the working tree that git does not ignore, committed or not.
+# Built in a copy of the index, so what is staged stays as it was.
+worktree_tree() {
+  local index
+  index=$(mktemp) && rm -f "$index" # git reads an empty file as a broken index, and no file as an empty one
+  cp "$(git rev-parse --git-path index)" "$index" 2>/dev/null
+  GIT_INDEX_FILE=$index git add -A >/dev/null 2>&1 && GIT_INDEX_FILE=$index git write-tree
+  rm -f "$index"
 }
 
 finish() {
