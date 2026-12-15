@@ -59,9 +59,15 @@ case "$1" in
     fi ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
-    case "$*" in *POST*)
-      [ "${GH_STUB_RULESET:-ok}" = ok ] || exit 1
-      [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] && echo "ruleset added after the push" >> "$GH_LOG"
+    # A free plan refuses rulesets on a private repo, reading them as well as adding one.
+    [ "${GH_STUB_RULESET:-ok}" = ok ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
+    case "$*" in
+      *POST*)
+        basename "$PWD" >> "$GH_REMOTES/rulesets"
+        [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] && echo "ruleset added after the push" >> "$GH_LOG" ;;
+      # The status checks a branch's rules require: GH_STUB_RULES holds those of a ruleset under another name.
+      *rules/branches/*) [ -z "${GH_STUB_RULES:-}" ] || printf '%s\n' $GH_STUB_RULES ;;
+      *rulesets*) grep -qx "$(basename "$PWD")" "$GH_REMOTES/rulesets" 2>/dev/null && echo "project-harness checks" ;;
     esac ;;
 esac
 exit 0
@@ -114,9 +120,17 @@ grep -q "^repo create" "$GH_LOG" && fail "setup created a repo with a prerequisi
 out=$(GH_STUB_VERSION=2.80.0 new_project oldgh) && fail "setup went ahead with gh 2.80.0"
 echo "$out" | grep -q "2.94" || fail "setup did not name the gh version it needs: $out"
 
-# A refused ruleset (a private repo on a free plan) is reported, not fatal.
+# A refused ruleset (a private repo on a free plan) is reported, not fatal, and not asked for once refused.
+: > "$GH_LOG"
 out=$(GH_STUB_RULESET=refused new_project freeplan) || fail "setup failed when GitHub refused the ruleset: $out"
 echo "$out" | grep -qi "paid plan" || fail "setup did not explain the refused ruleset: $out"
+grep -q "^api -X POST" "$GH_LOG" && fail "setup asked for a ruleset after GitHub refused to list them"
+
+# With no --description, AGENTS.md keeps its placeholder: setup warns, and --verify fails until it is replaced.
+out=$(new_project nodesc --description "") || fail "setup --new with no description exited non-zero: $out"
+echo "$out" | grep -q "AGENTS.md line 3" || fail "setup did not warn that AGENTS.md still has its placeholder description: $out"
+out=$(cd "$work/nodesc" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with the placeholder description in AGENTS.md"
+echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name the placeholder in AGENTS.md: $out"
 
 # Answers typed at the prompts; Enter takes the default.
 : > "$GH_LOG"
@@ -128,8 +142,25 @@ grep -qx "repo create typed --template lerejbox/project-harness --private --clon
 
 # --- Rerunning setup to change a choice -------------------------------------------
 
-(cd "$repo" && bash scripts/setup --auto-merge yes --one-way-doors "Database migrations; Emails sent to users" --yes >/dev/null 2>&1) \
-  || fail "rerunning setup to turn auto-merge on failed"
+# Nothing to change: no files to review, and the ruleset setup added is not asked for again.
+: > "$GH_LOG"
+out=$(cd "$repo" && bash scripts/setup --yes 2>&1 </dev/null) || fail "rerunning setup with nothing to change failed: $out"
+echo "$out" | grep -q "Changed files" && fail "rerunning setup with nothing to change said files changed: $out"
+grep -q "^api -X POST" "$GH_LOG" && fail "rerunning setup asked again for the ruleset it already added"
+# A ruleset under another name that already requires Check and Harness is enough.
+grep -vx "demo-again" "$GH_REMOTES/rulesets" > "$work/rulesets"; cp "$work/rulesets" "$GH_REMOTES/rulesets"
+: > "$GH_LOG"
+out=$(cd "$work/demo-again" && GH_STUB_RULES="Check Harness" bash scripts/setup --yes 2>&1 </dev/null) \
+  || fail "rerunning setup with an equivalent ruleset failed: $out"
+grep -q "^api -X POST" "$GH_LOG" && fail "setup asked for a ruleset when one under another name already requires Check and Harness"
+# Rerunning on a free plan does not ask again for the refused ruleset.
+: > "$GH_LOG"
+out=$(cd "$work/freeplan" && GH_STUB_RULESET=refused bash scripts/setup --yes 2>&1 </dev/null) || fail "rerunning setup on a free plan failed: $out"
+grep -q "^api -X POST" "$GH_LOG" && fail "rerunning setup on a free plan asked again for the refused ruleset"
+
+out=$(cd "$repo" && bash scripts/setup --auto-merge yes --one-way-doors "Database migrations; Emails sent to users" --yes 2>&1 </dev/null) \
+  || fail "rerunning setup to turn auto-merge on failed: $out"
+echo "$out" | grep -q "Changed files" || fail "rerunning setup that changed files did not say to review them: $out"
 [ -f "$repo/.github/workflows/auto-merge.yml" ] && [ ! -f "$repo/.github/optional/auto-merge.yml" ] \
   || fail "auto-merge on did not move the workflow into .github/workflows"
 grep -q "two-way-door" "$repo/docs/agents/issue-tracker.md" || fail "auto-merge on did not add the door label line to issue-tracker.md"
