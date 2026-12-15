@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up project-harness in a new or existing project, asking each choice in the terminal.
 # Start a project (from anywhere):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/main/scripts/setup)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
 # Change a choice later, from inside the project: bash scripts/setup
 # Every question has a flag (bash scripts/setup --help), so it also runs without prompts.
 # Written for bash 3.2 (macOS) and Git Bash (Windows): no mapfile, no sed -i.
