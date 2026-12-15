@@ -2,7 +2,7 @@
 # Waits for every check on a pull request to finish, then prints the verdict as its last line.
 # Usage: bash scripts/wait-for-checks <pull request number>
 # Exits 0 only when no check failed, was cancelled or is still pending, and at least one was reported.
-# Exits 3 when Check has failed on 3 commits of the pull request: the fix loop stops there.
+# Exits 3 when Check fails and has failed on 3 of the pull request's commits: the fix loop stops there.
 # The verdict is the last line, so output trimmed with tail still shows a failure.
 set -u
 pr=${1:-}
@@ -32,6 +32,9 @@ in_bucket() { printf '%s\n' "$checks" | awk -F '\t' -v b="$1" '$1 == b { print $
 # Joins names on ", ".
 join() { awk 'NR > 1 { printf ", " } { printf "%s", $0 } END { print "" }'; }
 count() { grep -c . || true; }
+
+# Commits whose Check run failed before the fix loop stops.
+fix_limit=3
 
 # GitHub can take a moment to register a new pull request's checks.
 attempts=12 pause=10
@@ -70,17 +73,19 @@ if [ -n "$pending" ]; then
 fi
 if [ -n "$failed" ]; then
   verdict="$(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
-  # A fix attempt is a commit whose Check run failed; re-running a flaky check on one commit counts once.
-  branch=$(gh pr view "$pr" --json headRefName --jq .headRefName) &&
-    failed_commits=$(gh run list --branch "$branch" --workflow check.yml --limit 100 --json conclusion,headSha \
-      --jq '.[] | select(.conclusion == "failure") | .headSha') ||
-    { echo "wait-for-checks: $verdict. gh could not count the failed fix attempts (its error is above)."; exit 1; }
-  attempts=$(printf '%s\n' "$failed_commits" | sort -u | count)
-  if [ "$attempts" -ge 3 ]; then
-    echo "wait-for-checks: $verdict. Check has failed on $attempts commits of this pull request: stop fixing and report."
-    exit 3
+  if printf '%s\n' "$failed" | cut -f2 | grep -qx Check; then
+    # A fix attempt is a commit whose Check run failed; re-running a flaky check on one commit counts once.
+    branch=$(gh pr view "$pr" --json headRefName --jq .headRefName) &&
+      failed_shas=$(gh run list --branch "$branch" --workflow check.yml --event pull_request --limit 100 \
+        --json conclusion,headSha --jq '.[] | select(.conclusion == "failure") | .headSha') ||
+      { echo "wait-for-checks: $verdict. gh could not count the failed fix attempts (its error is above)."; exit 1; }
+    failed_commits=$(printf '%s\n' "$failed_shas" | sort -u | count)
+    if [ "$failed_commits" -ge "$fix_limit" ]; then
+      echo "wait-for-checks: $verdict. Check has failed on $failed_commits of this pull request's commits: stop fixing, comment on the pull request and report."
+      exit 3
+    fi
+    echo "Check has failed on $failed_commits of this pull request's commits; at $fix_limit, the fix loop stops."
   fi
-  echo "Check has failed on $attempts of this pull request's commits; at 3, the fix loop stops."
   echo "wait-for-checks: $verdict"
   exit 1
 fi

@@ -32,4 +32,4 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 
    Once both have reported, fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. A `pre_existing` finding is a bug the change did not add: file it as a related issue instead.
 3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
-4. Wait for every check with `bash scripts/wait-for-checks <pull request number>`. When it exits 3, Check has failed on 3 commits: stop fixing, comment on the pull request with what failed, what each attempt tried and your best guess at the cause, then report to the user. When it exits non-zero otherwise, fix what it names and push, then wait again. Leave merging to the user.
+4. Wait for every check with `bash scripts/wait-for-checks <pull request number>`. When it exits 3, stop fixing: comment on the pull request with what failed, what each attempt tried and your best guess at the cause, then report to the user. When it exits non-zero otherwise, fix what it names and push, then wait again. Leave merging to the user.
