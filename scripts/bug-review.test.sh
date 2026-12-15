@@ -13,6 +13,7 @@ problem() { echo "FAIL: $*" >&2; fail=1; }
 # A repo with one commit on a branch, for the review to cover.
 repo="$work/repo"
 git init -q -b main "$repo"
+git -C "$repo" config core.autocrlf false
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base
 git -C "$repo" switch -q -c feature
 printf 'x = 1\n' > "$repo/app.py"

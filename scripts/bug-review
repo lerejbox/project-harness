@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Runs Claude Code's built-in /code-review headless on the commits since a fixed point, and checks the run.
+# Usage: bash scripts/bug-review <fixed point>    for example: bash scripts/bug-review origin/main
+# Prints the findings. Exits 0 only when the review ran, changed nothing, and returned findings or "(none)".
+# The last line names the Claude Code version and the finding count, for the pull request body.
+set -u
+base=${1:-}
+[ -n "$base" ] || { echo "usage: bash scripts/bug-review <fixed point>" >&2; exit 2; }
+
+stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
+
+state() { git rev-parse HEAD; git status --porcelain; }
+before=$(state)
+# MSYS_NO_PATHCONV=1: Git Bash on Windows otherwise turns /code-review into a path, and Claude Code runs a free-form prompt.
+# --permission-mode default: a worker's own or a bypass mode does not carry over; in -p, edits are denied, not asked.
+# --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
+# The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
+out=$(MSYS_NO_PATHCONV=1 timeout 15m claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config < /dev/null)
+status=$?
+[ "$status" -eq 0 ] || stop "claude exited $status (124 means it ran past 15 minutes)."
+[ "$(state)" = "$before" ] || stop "the review changed files or HEAD. See git status."
+
+version=$(claude --version | sed -n '1s/ .*//p')
+if [ "$out" = "(none)" ]; then
+  echo "bug-review: Claude Code $version, no findings."
+  exit 0
+fi
+# Each finding is "<file>:<line> — <severity> — <text>", with blank lines between.
+odd=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | grep -Ev '^[^[:space:]]+:[0-9]+ — (important|pre_existing|nit) — ')
+[ -n "$out" ] && [ -z "$odd" ] || stop "the output is not a findings list or \"(none)\", so the built-in review did not run as expected:
+${out:-(empty)}"
+printf '%s\n' "$out"
+count=$(printf '%s\n' "$out" | grep -c ' — ')
+echo "bug-review: Claude Code $version, $count finding$([ "$count" -eq 1 ] || echo s)."
