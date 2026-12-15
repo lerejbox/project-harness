@@ -22,9 +22,19 @@ before=$(state)
 # --permission-mode default: a worker's own or a bypass mode does not carry over; in -p, edits are denied, not asked.
 # --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
 # The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
-out=$(MSYS_NO_PATHCONV=1 timeout 15m claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config < /dev/null)
+output=$(mktemp)
+trap 'rm -f "$output"' EXIT
+MSYS_NO_PATHCONV=1 claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config < /dev/null > "$output" &
+review=$!
+# A 15-minute limit, kept by hand because stock macOS has no timeout(1). Its output goes nowhere, so its
+# sleep, left running after the review ends, holds no pipe open for the caller.
+( sleep 900 && kill "$review" ) >/dev/null 2>&1 &
+limit=$!
+wait "$review"
 status=$?
-[ "$status" -eq 0 ] || stop "claude exited $status (124 means it ran past 15 minutes)."
+kill "$limit" 2>/dev/null
+out=$(cat "$output")
+[ "$status" -eq 0 ] || stop "claude exited $status (143 means it ran past 15 minutes and was stopped)."
 [ "$(state)" = "$before" ] || stop "the review changed files or HEAD. See git status."
 
 version=$(claude --version | sed -n '1s/ .*//p')
