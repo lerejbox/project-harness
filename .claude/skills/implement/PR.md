@@ -11,6 +11,7 @@ Use this template for writing the PR body:
 
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>
+- **Bug review:** the last line `scripts/bug-review` printed: the Claude Code version and the finding count.
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
 - **Decided along the way:** <optional: each review finding rejected and each merge conflict resolved, with why>
