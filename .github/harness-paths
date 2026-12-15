@@ -18,6 +18,8 @@ CLAUDE.md
 CODING_STANDARDS.md
 docs/agents/
 scripts/check
+scripts/scan-secrets
+scripts/scan-secrets.test.sh
 scripts/setup
 scripts/setup.test.sh
 scripts/wait-for-checks

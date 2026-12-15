@@ -16,6 +16,8 @@
       "Edit(**/CODING_STANDARDS.md)",
       "Edit(**/docs/agents/**)",
       "Edit(**/scripts/check)",
+      "Edit(**/scripts/scan-secrets)",
+      "Edit(**/scripts/scan-secrets.test.sh)",
       "Edit(**/scripts/setup)",
       "Edit(**/scripts/setup.test.sh)",
       "Edit(**/scripts/wait-for-checks)",
