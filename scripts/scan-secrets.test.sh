@@ -2,6 +2,8 @@
 # Tests for scripts/scan-secrets: which commits it scans, and what it reports.
 # scripts/check runs this file. Each case runs it in a fresh clone of a throwaway origin.
 set -u
+# setup.test.sh runs scripts/check in projects it sets up, with gitleaks stubbed: these cases need the real one.
+[ -n "${HARNESS_SETUP_TESTING:-}" ] && exit 0
 command -v gitleaks >/dev/null 2>&1 || { echo "note: gitleaks is not installed here, so scan-secrets was not tested. CI tests it." >&2; exit 0; }
 scan="$(cd "$(dirname "$0")" && pwd)/scan-secrets"
 tmp=$(mktemp -d)

@@ -39,6 +39,16 @@ else
   echo "note: lychee is not installed here, so links were not checked. CI checks them." >&2
 fi
 
+# --- Repo checks: no secret in the branch's commits --------------------------
+
+if command -v gitleaks >/dev/null 2>&1; then
+  bash scripts/scan-secrets || problem "the branch's commits hold a secret, or could not be listed. The lines above say which and how to fix it."
+elif [ -n "${CI:-}" ]; then
+  problem "gitleaks is not installed in CI. Check the install step in .github/workflows/check.yml."
+else
+  echo "note: gitleaks is not installed here, so the branch's commits were not scanned for secrets. CI scans them." >&2
+fi
+
 # --- Repo checks: commit hooks are on ---------------------------------------
 
 if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; then
