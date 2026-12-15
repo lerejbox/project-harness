@@ -11,6 +11,7 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
 # gh pr checks: --json prints STUB_CHECKS (bucket, name, link per line, tab-separated, as the
 # script's --jq asks); --watch exits with STUB_WATCH_EXIT.
+# gh run list: prints STUB_FAILED_SHAS, the head commit of each failed Check run on the branch, one per line.
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
@@ -18,6 +19,8 @@ case "$*" in
   "pr checks 5 --json"*)
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
+  "pr view 5 --json headRefName"*) echo 5-some-branch ;;
+  "run list --branch 5-some-branch --workflow check.yml"*) printf '%b' "${STUB_FAILED_SHAS:-}" ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -63,6 +66,20 @@ echo "$out" | tail -1 | grep -q "1 check passed, 1 skipped" || fail "skipped: th
 # A failed GitHub Actions check comes with the command that shows its log.
 out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='fail\tCheck\thttps://github.com/o/r/actions/runs/123/job/456\n' run)
 echo "$out" | grep -qF "gh run view 123 --log-failed" || fail "it did not give the failed check's log command: $out"
+
+# The fix loop stops at 3 failed fix attempts: commits on the branch whose Check run failed, each counted once.
+failed_check='fail\tCheck\thttps://github.com/o/r/actions/runs/123/job/456\n'
+out=$(STUB_WATCH_EXIT=1 STUB_CHECKS=$failed_check STUB_FAILED_SHAS='aaa\nbbb\n' run)
+status=$?
+[ "$status" -eq 1 ] || fail "2 failed commits: expected exit 1, got $status: $out"
+echo "$out" | grep -q "Check has failed on 2 of this pull request's commits" || fail "2 failed commits: the count is not given: $out"
+# A re-run of a flaky check on the same commit is not another attempt.
+out=$(STUB_WATCH_EXIT=1 STUB_CHECKS=$failed_check STUB_FAILED_SHAS='aaa\naaa\nbbb\n' run)
+[ $? -eq 1 ] || fail "a re-run counted as an attempt: $out"
+out=$(STUB_WATCH_EXIT=1 STUB_CHECKS=$failed_check STUB_FAILED_SHAS='aaa\nbbb\nccc\n' run)
+status=$?
+[ "$status" -eq 3 ] || fail "3 failed commits: expected exit 3, got $status: $out"
+echo "$out" | tail -1 | grep -q "failed on 3 commits.*stop fixing" || fail "3 failed commits: the last line does not say to stop: $(echo "$out" | tail -1)"
 
 # No pull request number: usage, not a pass.
 out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
