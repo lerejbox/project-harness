@@ -41,12 +41,13 @@ json=$(cat "$output")
 # Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
 case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
 $json" ;; esac
-# The answer is the JSON string "result", with its escapes undone well enough to read.
+# The answer is the JSON string "result", with its escapes undone well enough to read; \\ goes first, as
+# \001, so an escaped backslash before an n stays a backslash.
 out=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
-  awk '{gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\\\\/, "\\"); print}')
+  awk '{gsub(/\\\\/, "\001"); gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print}')
 [ -n "$out" ] || stop "the review returned nothing."
 printf '%s\n' "$out"
-# Each finding is "<file>:<line> — <severity> — <text>"; "(none)" or a notice is not one.
-count=$(printf '%s\n' "$out" | grep -Ec '^[^[:space:]]+:[0-9]+ — (important|pre_existing|nit) — ')
+# Each finding is "<file>:<line> — <severity> — <text>", at times as a list item with the location in backticks.
+count=$(printf '%s\n' "$out" | grep -Ec '^(- )?`?[^[:space:]`]+:[0-9]+`? — (important|pre_existing|nit) — ')
 case $count in 0) found="no findings" ;; 1) found="1 finding" ;; *) found="$count findings" ;; esac
 echo "bug-review: Claude Code $version, $found."
