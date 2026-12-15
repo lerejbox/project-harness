@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Maintain
 
-`code-review` checks each change. This pass looks at the whole codebase for what builds up between changes: shallow modules, docs that no longer match the code, untidy issues, leftovers nobody removed, and gaps a new reader would fall into. It runs by hand or on a schedule.
+`standards-review` and Claude Code's `/code-review` check each change. This pass looks at the whole codebase for what builds up between changes: shallow modules, docs that no longer match the code, untidy issues, leftovers nobody removed, and gaps a new reader would fall into. It runs by hand or on a schedule.
 
 **Report-only by default.** File each finding as an issue and stop. Close, reopen, split or remove anything only when the user has said to settle (for example, the scheduled prompt says "settle").
 

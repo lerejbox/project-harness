@@ -26,6 +26,6 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 ## Finish
 
 1. Run `git fetch origin` and merge `origin/<default branch>` into the issue's branch, keeping what both sides need, and rerun the affected tests.
-2. Call the Skill tool with "code-review", using `origin/<default branch>` as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent.
+2. Call the Skill tool with "standards-review", using `origin/<default branch>` as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent.
 3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
 4. Wait for every check with `bash scripts/wait-for-checks <pull request number>`. When it exits non-zero, fix what it names and push, then wait again. Leave merging to the user.

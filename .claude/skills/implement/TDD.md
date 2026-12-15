@@ -22,4 +22,4 @@ When the shape of that interface is itself in question (how deep the module is, 
 - **A bug's red reproduces the bug.** The test runs against the existing code and fails on the wrong behavior, not on a function that doesn't exist yet.
 - **One vertical slice at a time.** One interface, one test, one minimal implementation per cycle, each test a **tracer bullet** that responds to what the last cycle taught you. Tests written in bulk ahead of the code check _imagined_ behaviour: the shape of things rather than what callers see.
 - **Green ticks the to-do.** Once a to-do's tests pass, tick it and fill its Details as `docs/agents/issue-tracker.md` describes.
-- **Refactoring waits for review.** It happens when fixing `code-review`'s findings, not inside the red → green cycle.
+- **Refactoring waits for review.** It happens when fixing `standards-review`'s findings, not inside the red → green cycle.

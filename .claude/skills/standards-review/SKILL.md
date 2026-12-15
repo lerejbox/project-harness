@@ -1,5 +1,5 @@
 ---
-name: code-review
+name: standards-review
 description: "Review changes since a fixed point against this repo's standards and the issue they serve. Use when reviewing a branch, a pull request or work in progress, or asked to \"review since X\"."
 ---
 
