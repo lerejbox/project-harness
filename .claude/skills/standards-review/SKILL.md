@@ -57,7 +57,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Spawn the sub-agents in parallel
 
-Issue the sub-agent calls together (three, or two with no issue), in the foreground, and aggregate the reports they return.
+Issue the sub-agent calls together (three, or two with no issue), in the foreground, and aggregate the reports they return. End every sub-agent prompt in this step and step 5 with: "Do this review yourself, with your own tools; call no skill and start no agent." A review sub-agent that starts the review again fans out without limit.
 
 **Standards sub-agent prompt** should include:
 
