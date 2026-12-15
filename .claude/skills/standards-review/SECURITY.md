@@ -2,7 +2,7 @@
 
 The briefs for the Security axis of `standards-review`: **Find** for the sub-agent that looks for vulnerabilities, **Refute** for each sub-agent that tries to disprove one finding.
 
-Adapted from `.claude/commands/security-review.md` in [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review). Changes: the one prompt is split into these two briefs, which `standards-review` hands to its own sub-agents; the diff comes from the review's fixed point instead of `origin/HEAD`; "PR" reads "branch"; the exclusion list is renumbered. The original's license:
+Adapted from `.claude/commands/security-review.md` in [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review). Changes: the one prompt is split into these two briefs, which `standards-review` hands to its own sub-agents; the diff comes from the review's fixed point instead of `origin/HEAD`; "PR" reads "branch"; the refuter may read the diff with git, as it no longer inherits it from a parent; exclusion 17 keeps files that instruct agents in scope; the exclusion list is renumbered. The original's license:
 
 > MIT License
 >
@@ -134,7 +134,7 @@ Focus on HIGH and MEDIUM findings only. Better to miss some theoretical issues t
 
 You are given one finding from a security review of this branch's diff. Decide whether it is a real vulnerability.
 
-You do not need to run commands to reproduce the vulnerability: read the code to determine if it is a real vulnerability. Do not use the bash tool or write to any files.
+You do not need to run commands to reproduce the vulnerability: read the code to determine if it is a real vulnerability. Read the code with the diff command you were given, `git show` and file reads only, and change nothing.
 
 HARD EXCLUSIONS - Automatically exclude findings matching these patterns:
 1. Denial of Service (DOS) vulnerabilities or resource exhaustion attacks.
@@ -153,7 +153,7 @@ HARD EXCLUSIONS - Automatically exclude findings matching these patterns:
 14. Including user-controlled content in AI system prompts is not a vulnerability.
 15. Regex injection. Injecting untrusted content into a regex is not a vulnerability.
 16. Regex DOS concerns.
-17. Insecure documentation. Do not report any findings in documentation files such as markdown files.
+17. Insecure documentation. Do not report any findings in documentation files such as markdown files, except files that instruct agents (those listed in `.github/harness-paths`).
 18. A lack of audit logs is not a vulnerability.
 
 PRECEDENTS:

@@ -55,9 +55,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
-### 4. Spawn the three sub-agents in parallel
+### 4. Spawn the sub-agents in parallel
 
-Issue the three sub-agent calls together, in the foreground, and aggregate the reports they return.
+Issue the sub-agent calls together (three, or two with no issue), in the foreground, and aggregate the reports they return.
 
 **Standards sub-agent prompt** should include:
 
@@ -81,10 +81,10 @@ If there is no issue, skip the Issue sub-agent and note this in the final report
 
 ### 5. Refute each security finding
 
-For each finding the Security sub-agent reported, start one sub-agent with a fresh context window, all in parallel, in the foreground. Its prompt includes the diff command, the finding as reported, and the `## Refute` section of [SECURITY.md](SECURITY.md), pasted in full. Keep a finding only when its refuting sub-agent scored it 8 or more. With no findings, start none.
+For each finding the Security sub-agent reported, start one sub-agent, all in parallel, in the foreground. Its prompt includes the diff command, the finding as reported, and the `## Refute` section of [SECURITY.md](SECURITY.md), pasted in full. Keep a finding only when its refuting sub-agent gave it a score of 8 or more out of 10 and it names an exploit scenario. With no findings, start none.
 
 ### 6. Aggregate
 
-Present the reports under `## Standards`, `## Issue` and `## Security` headings, verbatim or lightly cleaned. Under Security, list each kept finding with its score, then one line per dropped finding with its score and reason. Keep each axis's findings in its own order. A change can pass one axis and fail the other: code that follows every standard but implements the wrong thing, or code that does exactly what the issue asked but breaks the project's conventions. Reporting them separately stops one axis from masking the other.
+Present the reports under `## Standards`, `## Issue` and `## Security` headings, verbatim or lightly cleaned. Under Security, list each kept finding with its score. Keep each axis's findings in its own order. A change can pass one axis and fail another: code that follows every standard but implements the wrong thing, or code that does exactly what the issue asked but breaks the project's conventions. Reporting them separately stops one axis from masking the other.
 
 End with a one-line summary: total findings per axis, and the worst finding _within each axis_ (if any).
