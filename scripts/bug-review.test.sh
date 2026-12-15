@@ -27,13 +27,18 @@ cat > "$work/bin/claude" <<'STUB'
 [ "$1" = --version ] && { echo "2.1.345 (Claude Code)"; exit 0; }
 { printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG"
 echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
+# Its output is the shape of claude -p --output-format json: one line, with the answer as an escaped string.
+result() { printf '{"type":"result","is_error":false,%s"result":"%s","total_cost_usd":0.13}\n' "$1" "$2"; }
+ran='"local_command":"code_review",'
 case "$STUB" in
-  findings) printf '%s\n' 'app.py:1 — important — x is never read.' '' 'app.py:1 — nit — name x better.' ;;
-  none) echo '(none)' ;;
-  # What a run looks like when Git Bash turned /code-review into a path: a free-form answer.
-  prose) echo 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
-  empty) ;;
-  edit) echo 'y = 2' >> app.py; echo '(none)' ;;
+  findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
+  # The built-in can put a notice before its findings.
+  notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
+  none) result "$ran" '(none)' ;;
+  # What a run looks like when Git Bash turned /code-review into a path: a free-form answer, not the built-in.
+  prose) result '' 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
+  empty) result "$ran" '' ;;
+  edit) echo 'y = 2' >> app.py; result "$ran" '(none)' ;;
   error) echo 'API error' >&2; exit 1 ;;
 esac
 STUB
@@ -50,12 +55,12 @@ expect() {
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
 
-expect 0 findings 'app.py:1 — important — x is never read.'
-expect 0 findings 'Claude Code 2.1.345'
-expect 0 findings '2 findings'
-expect 0 none 'no findings'
-expect nonzero prose 'not a findings list'
-expect nonzero empty 'not a findings list'
+expect 0 findings 'app.py:1 — important — x is never "read".'
+expect 0 findings 'Claude Code 2.1.345, 2 findings'
+expect 0 notice 'Claude Code 2.1.345, 1 finding.'
+expect 0 none 'Claude Code 2.1.345, no findings'
+expect nonzero prose 'did not run the built-in /code-review'
+expect nonzero empty 'returned nothing'
 expect nonzero edit 'changed files'
 expect nonzero error 'exited 1'
 
@@ -66,6 +71,8 @@ want='-p
 --permission-mode
 default
 --strict-mcp-config
+--output-format
+json
 MSYS_NO_PATHCONV=1'
 [ "$(cat "$work/args")" = "$want" ] || problem "claude got these arguments instead of the approved ones:
 $(cat "$work/args")"
