@@ -76,6 +76,12 @@ if command -v cygpath >/dev/null 2>&1; then
   [ "$(cat "$work/args.bash")" = "$(cygpath -w "$BASH")" ] || problem "claude got CLAUDE_CODE_GIT_BASH_PATH=$(cat "$work/args.bash"), not this Git Bash: $(cygpath -w "$BASH")"
 fi
 
+# Stock macOS has no timeout(1): stand in one that is not found.
+printf '#!/usr/bin/env bash\necho "timeout: command not found" >&2\nexit 127\n' > "$work/bin/timeout"
+chmod +x "$work/bin/timeout"
+expect 0 findings 'app.py:1 — important — x is never read.'
+rm "$work/bin/timeout"
+
 # A fixed point is required: the default target is empty once the branch is pushed.
 out=$(cd "$repo" && STUB=none bash "$script" 2>&1) && problem "with no fixed point, it exited 0: $out"
 
