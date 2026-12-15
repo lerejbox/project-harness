@@ -30,7 +30,7 @@ expect other 'scripts/check-links'
 expect other 'docs/agents-guide.md'
 expect other 'docs/MYAGENTS.md'
 expect other 'src/my.github/x.yml'
-# A listed path matches in any folder, as its Edit(**/...) ask rule in .claude/settings.json does.
+# In any folder, as harness-paths says.
 expect harness 'docs/AGENTS.md'
 expect harness 'packages/web/AGENTS.md'
 expect harness 'packages/web/.github/workflows/check.yml'

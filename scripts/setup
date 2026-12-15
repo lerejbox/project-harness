@@ -234,9 +234,13 @@ current_one_way_doors() {
 set_required_checks() {
   [ "$required_checks" = yes ] || return 0
   local default_branch error rulesets required
-  # GitHub refuses to list rulesets where it refuses to add one, so a refusal here saves asking again.
+  # GitHub refuses to list rulesets where its plan refuses to add one, so asking would only be refused again.
   if ! rulesets=$(gh api "repos/{owner}/{repo}/rulesets" --jq '.[].name' 2>&1); then
-    case "$rulesets" in *"HTTP 403"*) refused_ruleset "$rulesets"; return 0 ;; esac
+    case "$rulesets" in *"Upgrade to GitHub Pro"*)
+      say "Required checks: not added, because GitHub's plan for this repo has no rulesets."
+      say_checks_still_run
+      return 0 ;;
+    esac
     rulesets=""
   fi
   printf '%s\n' "$rulesets" | grep -qxF "$ruleset_name" && return 0
@@ -272,12 +276,12 @@ EOF
   ); then
     say "Required checks: Check and Harness must pass before merging."
   else
-    refused_ruleset "$error"
+    say "Required checks: GitHub refused the ruleset: $error"
+    say_checks_still_run
   fi
 }
 
-refused_ruleset() { # GitHub's error
-  say "Required checks: GitHub refused the ruleset: $1"
+say_checks_still_run() {
   say "  Rulesets need a public repo or a paid plan. Check and Harness still run on every pull request, but do not block merging."
 }
 
@@ -692,7 +696,7 @@ apply_choices() {
 
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
-  local problems="" file target lost label
+  local problems="" file target lost label placeholder
   fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   for file in $(template_files); do
     target=$file
@@ -702,11 +706,11 @@ verify() {
   - $target is missing."
       continue
     fi
-    lost=$(awk '
+    lost=$(PLACEHOLDER=$description_placeholder awk '
       function norm(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); sub(/,$/, "", s); return s }
       NR == FNR { have[norm($0)] = 1; next }
       { line = norm($0) }
-      line == "" || line == "# {Project name}" || line == "{One sentence: what this project is.}" { next }
+      line == "" || line == "# {Project name}" || line == ENVIRON["PLACEHOLDER"] { next }
       !(line in have) { print "      " line }' "$target" "$template_dir/$file")
     [ -z "$lost" ] || problems="$problems
   - $target lost these lines from the template:
@@ -721,7 +725,7 @@ $lost"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
   # Setup itself ends here, so during setup this is a warning, and setup --verify fails on it.
   if [ "$(sed -n 3p AGENTS.md 2>/dev/null)" = "$description_placeholder" ]; then
-    local placeholder="AGENTS.md line 3 is still the placeholder $description_placeholder Replace it with one sentence on what the project is, or run: bash scripts/setup --description \"<one sentence>\""
+    placeholder="AGENTS.md line 3 is still the placeholder $description_placeholder Replace it with one sentence on what the project is, or run: bash scripts/setup --description \"<one sentence>\""
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
@@ -760,22 +764,25 @@ start_new_project() {
 }
 
 reconfigure() {
-  local before
+  local before after
   ask_choices
   check_language_prerequisites
   before=$(worktree_tree)
   apply_choices
   set_required_checks
+  # Taken before verify, whose scripts/check run can leave files of its own.
+  after=$(worktree_tree)
   verify
-  if [ "$(worktree_tree)" != "$before" ]; then
+  # Without both snapshots, say it anyway: a needless reminder beats a missed review.
+  if [ -z "$before" ] || [ "$after" != "$before" ]; then
     say ""
     say "Changed files are left for you to review: git status. Commit them on a branch and open a pull request."
   fi
   finish
 }
 
-# The tree of every file in the working tree that git does not ignore, committed or not,
-# built in a copy of the index so the real one is left alone.
+# The tree of every file in the working tree that git does not ignore, committed or not.
+# Built in a copy of the index, so what is staged stays as it was.
 worktree_tree() {
   local index
   index=$(mktemp) && rm -f "$index" # git reads an empty file as a broken index, and no file as an empty one

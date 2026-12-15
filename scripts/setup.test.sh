@@ -157,6 +157,7 @@ grep -q "^api -X POST" "$GH_LOG" && fail "setup asked for a ruleset when one und
 : > "$GH_LOG"
 out=$(cd "$work/freeplan" && GH_STUB_RULESET=refused bash scripts/setup --yes 2>&1 </dev/null) || fail "rerunning setup on a free plan failed: $out"
 grep -q "^api -X POST" "$GH_LOG" && fail "rerunning setup on a free plan asked again for the refused ruleset"
+echo "$out" | grep -q "HTTP 403" && fail "rerunning setup on a free plan repeated GitHub's 403: $out"
 
 out=$(cd "$repo" && bash scripts/setup --auto-merge yes --one-way-doors "Database migrations; Emails sent to users" --yes 2>&1 </dev/null) \
   || fail "rerunning setup to turn auto-merge on failed: $out"
