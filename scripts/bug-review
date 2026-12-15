@@ -29,14 +29,14 @@ review=$!
 # A 15-minute limit, kept by hand because stock macOS has no timeout(1). Its output goes nowhere, so its
 # sleep, left running after the review ends, holds no pipe open for the caller.
 ( sleep 900 && kill "$review" ) >/dev/null 2>&1 &
-limit=$!
+timer=$!
 wait "$review"
 status=$?
-kill "$limit" 2>/dev/null
+kill "$timer" 2>/dev/null
 [ "$status" -eq 0 ] || stop "claude exited $status (143 means it ran past 15 minutes and was stopped)."
 [ "$(state)" = "$before" ] || stop "the review changed files or HEAD. See git status."
 
-version=$(claude --version | sed -n '1s/ .*//p')
+version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
 json=$(cat "$output")
 # Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
 case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
@@ -46,8 +46,11 @@ $json" ;; esac
 out=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
   awk '{gsub(/\\\\/, "\001"); gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print}')
 [ -n "$out" ] || stop "the review returned nothing."
-printf '%s\n' "$out"
 # Each finding is "<file>:<line> — <severity> — <text>", at times as a list item with the location in backticks.
 count=$(printf '%s\n' "$out" | grep -Ec '^(- )?`?[^[:space:]`]+:[0-9]+`? — (important|pre_existing|nit) — ')
+# The built-in says "(none)" when it finds nothing; any other answer without findings means it could not review.
+[ "$count" -gt 0 ] || printf '%s\n' "$out" | grep -qx '(none)' || stop "the review returned neither findings nor \"(none)\":
+$out"
+printf '%s\n' "$out"
 case $count in 0) found="no findings" ;; 1) found="1 finding" ;; *) found="$count findings" ;; esac
 echo "bug-review: Claude Code $version, $found."
