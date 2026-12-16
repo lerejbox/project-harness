@@ -19,6 +19,10 @@ case "$*" in
   "pr checks 5 --json"*)
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
+  "pr view 5 --json headRefName"*) echo issue-5 ;;
+  "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -f status=failure -F per_page=100 --paginate"*)
+    [ -z "${HISTORY_ERROR:-}" ] || exit 1
+    printf '%b' "${HISTORY:-}" ;;
   "pr view 5 --json headRefOid"*) echo abc123 ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_RUNS:-}"
     [ -n "${NO_CHECK_RUN:-}" ] || printf '9\t2026-12-16T10:00:00Z\tsuccess\tCheck\thttps://example.com/1\t.github/workflows/check.yml\tpull_request\n' ;;
@@ -90,6 +94,34 @@ echo "$out" | tail -1 | grep -q "1 workflow failed to start: Harness" || fail "s
 # Only each workflow's newest run counts: a startup failure a later run of that workflow replaced is over.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thttps://example.com/2\n' STUB_RUNS='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\thttps://github.com/o/r/actions/runs/789\n8\t2026-12-16T09:00:00Z\tsuccess\tHarness\thttps://github.com/o/r/actions/runs/900\n' run) \
   || fail "an older run failed to start but a newer one passed, yet it exited non-zero: $out"
+
+# Only a verified failure below the limit permits a fix. Count each SHA once across workflows.
+expect_exit() {
+  local out status
+  out=$(run)
+  status=$?
+  [ "$status" -eq "$1" ] || fail "expected exit $1, got $status: $out"
+  echo "$out" | tail -1 | grep -q "$2" || fail "expected $2 on last line: $out"
+}
+failed_check='fail\tCheck\turl\tCheck\n'
+other_failure='pass\tCheck\turl\tCheck\nfail\tLint\turl\tLint\n'
+# Each page gives the total followed by PR number and failed head SHA per run.
+two='3\n5\taaa\n5\taaa\n5\tabc123\n'
+three='3\n5\taaa\n5\tbbb\n5\tabc123\n'
+STUB_CHECKS=$failed_check HISTORY=$two expect_exit 1 '2 distinct failed revisions'
+STUB_CHECKS=$failed_check HISTORY=$three expect_exit 3 '3 distinct failed revisions.*stop'
+STUB_CHECKS=$other_failure HISTORY=$three expect_exit 3 '3 distinct failed revisions.*stop'
+STUB_CHECKS=$other_failure HISTORY='3\n4\taaa\n5\tbbb\n5\tabc123\n' expect_exit 1 '2 distinct failed revisions'
+STUB_CHECKS=$failed_check HISTORY_ERROR=1 expect_exit 3 'history'
+STUB_CHECKS=$failed_check HISTORY='2\n5\tabc123\n' expect_exit 3 'history'
+STUB_CHECKS=$failed_check HISTORY='1\n5\taaa\n' expect_exit 3 'history'
+STUB_CHECKS=$failed_check HISTORY='2\n?\taaa\n5\tabc123\n' expect_exit 3 'history'
+startup='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\turl\n'
+STUB_CHECKS='' STUB_RUNS=$startup expect_exit 3 'failed to start'
+STUB_CHECKS='pending\tCheck\turl\tCheck\n' STUB_RUNS=$startup expect_exit 3 'failed to start'
+STUB_CHECKS='cancel\tCheck\turl\tCheck\n' expect_exit 3 'cancelled'
+STUB_CHECKS='pending\tCheck\turl\tCheck\n' expect_exit 3 'pending'
+STUB_ERROR='offline' expect_exit 3 'could not read'
 
 # No pull request number: usage, not a pass.
 out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
