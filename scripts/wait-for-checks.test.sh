@@ -11,6 +11,7 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
 # gh pr checks: --json prints STUB_CHECKS (bucket, name, link per line, tab-separated, as the
 # script's --jq asks); --watch exits with STUB_WATCH_EXIT.
+# The head commit's workflow runs print STUB_RUNS (workflow id, created at, conclusion, name, link per line).
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
@@ -18,6 +19,8 @@ case "$*" in
   "pr checks 5 --json"*)
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
+  "pr view 5 --json headRefOid"*) echo abc123 ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_RUNS:-}" ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -63,6 +66,17 @@ echo "$out" | tail -1 | grep -q "1 check passed, 1 skipped" || fail "skipped: th
 # A failed GitHub Actions check comes with the command that shows its log.
 out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='fail\tCheck\thttps://github.com/o/r/actions/runs/123/job/456\n' run)
 echo "$out" | grep -qF "gh run view 123 --log-failed" || fail "it did not give the failed check's log command: $out"
+
+# A workflow that fails at startup, such as one GitHub's Actions policy blocks, reports no check at all,
+# so the checks that did report can all pass: it still fails, naming the workflow and its link.
+out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\n' STUB_RUNS='7\t2026-12-15T10:00:00Z\tsuccess\tCheck\thttps://github.com/o/r/actions/runs/788\n8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\thttps://github.com/o/r/actions/runs/789\n' run) \
+  && fail "a workflow failed to start, yet it exited 0: $out"
+echo "$out" | grep -q "Harness.*https://github.com/o/r/actions/runs/789" || fail "it did not name the workflow that failed to start: $out"
+echo "$out" | tail -1 | grep -q "1 workflow failed to start: Harness" || fail "startup failure: the last line is not the verdict: $(echo "$out" | tail -1)"
+
+# Only each workflow's newest run counts: a startup failure a later run of that workflow replaced is over.
+out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\npass\tHarness\thttps://example.com/2\n' STUB_RUNS='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\thttps://github.com/o/r/actions/runs/789\n8\t2026-12-16T09:00:00Z\tsuccess\tHarness\thttps://github.com/o/r/actions/runs/900\n' run) \
+  || fail "an older run failed to start but a newer one passed, yet it exited non-zero: $out"
 
 # No pull request number: usage, not a pass.
 out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
