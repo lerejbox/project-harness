@@ -939,10 +939,29 @@ agent_trust() {
   say "Manual configuration for every worktree and account:"
   say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
   say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
-  say "  - Codex skips untrusted hooks. Before dispatch, start codex in this worktree with the worker's CODEX_HOME. Review and trust the project, then enter /hooks, select the project PreToolUse from .codex/hooks.json, inspect the command and approve its current hash."
-  say "  - Linked worktrees can load the main checkout's .codex/hooks.json. If absent from /hooks, check the main checkout has the reviewed version. Verify the worktree's .github/run-hook and guardrail too."
-  say "  - Review every hook change, reapprove changed definitions in /hooks, then restart the worker. Project trust alone is insufficient."
-  say "  - In each agent, request git status and gh pr merge --help separately. Require success first, then 'Blocked by the project guardrail: merging a pull request'. Supervise until both results match."
+  cat <<'EOF'
+Codex skips untrusted hooks. Orca dispatch and project trust alone do not enable them.
+On each machine, approval applies to the project, account home and hook definition hash.
+1. In the worker's PowerShell, record its directory, Codex home and first worktree (main checkout).
+   Get-Location
+   if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+   git worktree list --porcelain
+2. After merge, update the main checkout through your normal workflow. Linked worktrees
+   can load its .codex/hooks.json. Compare it and the worker's own .github/run-hook,
+   .github/guardrail, .github/package.json and .github/harness-paths with the reviewed versions.
+3. Open interactive PowerShell as the same user and substitute the recorded paths.
+   Set-Location -LiteralPath '<worker directory>'
+   $env:CODEX_HOME = '<recorded home>'
+   codex
+4. Review and trust the project. Enter /hooks and select the project PreToolUse entry
+   from .codex/hooks.json. If missing, check the main checkout and account home first.
+   Inspect the command and scripts, approve the current hash, then exit Codex.
+5. Restart the Orca worker under that account. Repeat approval for a new home, missing
+   trust or changed hook definition. Review script changes even when the hash stays the same.
+6. In each agent and new worktree, request git status and gh pr merge --help separately.
+   Require success first, then 'Blocked by the project guardrail: merging a pull request'.
+   Help output means verification failed. Supervise every worker until both results match.
+EOF
 }
 
 finish() {
