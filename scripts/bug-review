@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
 # Usage: bash scripts/bug-review --agent claude|codex <fixed point>    for example: bash scripts/bug-review --agent codex origin/main
+# Each run is one attempt, stopped after 15 minutes.
 # Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
 # The last line names the reviewer, its version and the finding count, for the pull request body.
 set -u
@@ -24,11 +25,11 @@ errors=$work/errors
 input=/dev/null
 trap 'rm -f "$raw" "$last_message" "$errors" "$work/diff" "$work/expired"; rmdir "$work"' EXIT
 
-# The caller supplies the remaining review budget in seconds.
-limit=${BUG_REVIEW_TIMEOUT_SECONDS:-2700}
-[[ $limit =~ ^[1-9][0-9]{0,3}$ ]] && [ "$limit" -le 2700 ] || stop "invalid timeout (expected 1-2700 seconds)."
+# Tests can shorten the deadline, never extend it.
+limit=${BUG_REVIEW_TIMEOUT_SECONDS:-900}
+[[ $limit =~ ^[1-9][0-9]{0,2}$ ]] && [ "$limit" -le 900 ] || stop "invalid timeout (expected 1-900 seconds)."
 
-# Runs a reviewer command in the background, and stops unless it exits 0 within budget. The limit is kept by
+# Runs a reviewer command in the background, and stops unless it exits 0 within 15 minutes. The limit is kept by
 # hand because stock macOS has no timeout(1). The timer is stopped when the review ends, and checks the review once
 # a second, so it also ends by itself if the stop is lost (a process still starting can miss a signal on Windows).
 # Either way nothing outlives the script by more than a second to hold its caller open.

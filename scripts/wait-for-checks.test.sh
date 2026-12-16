@@ -14,72 +14,21 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 # The head commit's workflow runs print STUB_RUNS (workflow id, created at, conclusion, name, link, path, event per line).
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
-echo "$1 $2" >> "$TRACE"
-if [ "$STALL" = yes ] && [ "$1 $2" = 'pr checks' ] && [ ! -e "$TRACE.once" ]; then
-  touch "$TRACE.once"
-  /bin/sleep 5
-  echo 'stalled read completed' >> "$TRACE"
-fi
 case "$*" in
-  "pr checks 5 --watch"*)
-    exit "${STUB_WATCH_EXIT:-0}" ;;
+  "pr checks 5 --watch"*) exit "${STUB_WATCH_EXIT:-0}" ;;
   "pr checks 5 --json"*)
-    if [ "$SECOND_CHECKS" ]; then
-      if [ -e "$TRACE.read" ]; then printf '%b' "$SECOND_CHECKS"; exit 0; fi
-      touch "$TRACE.read"
-    fi
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
-  "api repos/{owner}/{repo}/pulls/5 --jq"*) printf 'issue-5\t%s\t2026-12-01T12:00:00Z\n' "$(printf '%b\n' "$COMMITS" | grep -c .)" ;;
-  "api repos/{owner}/{repo}/pulls/5/commits?per_page=100 --paginate"*) printf '%b\n' "$COMMITS" ;;
-  "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=push -F per_page=100 --paginate"*)
-    printf '%b' "${PUSHES:-0}" ;;
-  "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -F per_page=100 --paginate"*)
-    [ -z "${HISTORY_ERROR:-}" ] || exit 1
-    if [ -n "${RERUNS:-}" ]; then
-      printf '3\n5\taaa\t71\t2\tsuccess\n5\tbbb\t72\t2\tsuccess\n5\tabc123\t73\t1\tfailure\n'
-    elif [ -n "$MIXED" ]; then
-      printf '3\n5\taaa\t71\t1\tsuccess\n5\tbbb\t72\t1\tsuccess\n5\tabc123\t73\t1\tfailure\n'
-    else
-      printf '%b' "${HISTORY:-}" | awk -F '\t' 'NF == 2 { print $0 "\t" NR "\t1\tfailure"; next } { print }'
-    fi ;;
-  "api repos/{owner}/{repo}/actions/runs/7"[12]"/attempts/1 "*) echo failure ;;
-  "api repos/{owner}/{repo}/commits/ccc/check-runs?"*)
-    if [[ $* != *'.app.slug != "github-actions"'* ]]; then echo failure; fi ;;
-  "api repos/{owner}/{repo}/commits/bbb/statuses?per_page=100 --paginate"*) printf 'success\nerror\n' ;;
-  "api repos/{owner}/{repo}/commits/"*) exit 0 ;;
   "pr view 5 --json headRefOid"*) echo abc123 ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_RUNS:-}"
     [ -n "${NO_CHECK_RUN:-}" ] || printf '9\t2026-12-16T10:00:00Z\tsuccess\tCheck\thttps://example.com/1\t.github/workflows/check.yml\tpull_request\n' ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-printf '#!/usr/bin/env bash\necho "sleep $1" >> "$TRACE"\n' > "$stub/sleep"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/sleep"
 chmod +x "$stub/gh" "$stub/sleep"
 
-export COMMITS=abc123
-export TRACE="$stub/trace"
-run() { : > "$TRACE"; rm -f "$TRACE.once" "$TRACE.read"; PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
-
-# A temporary read error stops immediately.
-out=$(STUB_ERROR='HTTP 503: Service Unavailable' run)
-[ "$?" = 3 ] && [ "$(cat "$TRACE")" = 'pr checks' ] || fail "unexpected retry: $out $(cat "$TRACE")"
-
-# A failed watch requires a confirmed failure. A cancelled watch cannot certify success.
-out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='pending\tCheck\turl\tCheck\n' \
-  SECOND_CHECKS='fail\tCheck\turl\tCheck\n' HISTORY='1\n5\tabc123\n' run)
-[ "$?" = 1 ] && echo "$out" | grep -q '1 distinct failed' || fail "watch masked verified failure: $out"
-out=$(STUB_WATCH_EXIT=2 STUB_CHECKS='pending\tCheck\turl\tCheck\n' SECOND_CHECKS='pass\tCheck\turl\tCheck\n' run)
-[ "$?" = 3 ] || fail "unexplained watch cancellation passed: $out"
-
-# Shorten the real deadline. A stuck read must leave room for exactly one final snapshot.
-out=$(WAIT_FOR_CHECKS_TIMEOUT_SECONDS=3 STALL=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
-[ "$?" = 3 ] && [ "$(cat "$TRACE")" = $'pr checks\npr checks' ] &&
-  echo "$out" | grep -q 'pending: Lint' || fail "deadline did not bound the read and report pending checks: $out $(cat "$TRACE")"
-
-# A second check can register after Check passes. Include it in the verdict.
-out=$(STUB_CHECKS='pass\tCheck\turl\tCheck\n' SECOND_CHECKS='pass\tCheck\turl\tCheck\npending\tLint\turl\tLint\n' run)
-[ "$?" = 3 ] && echo "$out" | grep -q 'pending: Lint' || fail "late check missed: $out"
+run() { PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
 
 # Every check passed.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thttps://example.com/2\n' run) \
@@ -141,54 +90,6 @@ echo "$out" | tail -1 | grep -q "1 workflow failed to start: Harness" || fail "s
 # Only each workflow's newest run counts: a startup failure a later run of that workflow replaced is over.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thttps://example.com/2\n' STUB_RUNS='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\thttps://github.com/o/r/actions/runs/789\n8\t2026-12-16T09:00:00Z\tsuccess\tHarness\thttps://github.com/o/r/actions/runs/900\n' run) \
   || fail "an older run failed to start but a newer one passed, yet it exited non-zero: $out"
-
-# Only a verified failure below the limit permits a fix. Count each SHA once across workflows.
-expect_exit() {
-  local out status
-  out=$(run)
-  status=$?
-  [ "$status" -eq "$1" ] || fail "expected exit $1, got $status: $out"
-  echo "$out" | tail -1 | grep -q "$2" || fail "expected $2 on last line: $out"
-}
-failed_check='fail\tCheck\turl\tCheck\n'
-other_failure='pass\tCheck\turl\tCheck\nfail\tLint\turl\tLint\n'
-# Each page gives the total followed by PR number and failed head SHA per run.
-two='3\n5\taaa\n5\taaa\n5\tabc123\n'
-three='3\n5\taaa\n5\tbbb\n5\tabc123\n'
-STUB_CHECKS=$failed_check HISTORY=$two expect_exit 1 '2 distinct failed revisions'
-STUB_CHECKS=$failed_check HISTORY=$three expect_exit 3 '3 distinct failed revisions.*stop'
-STUB_CHECKS=$other_failure HISTORY=$three expect_exit 3 '3 distinct failed revisions.*stop'
-STUB_CHECKS=$other_failure HISTORY='3\n4\taaa\n5\tbbb\n5\tabc123\n' expect_exit 1 '2 distinct failed revisions'
-STUB_CHECKS=$failed_check HISTORY_ERROR=1 expect_exit 3 'history'
-STUB_CHECKS=$failed_check HISTORY='2\n5\tabc123\n' expect_exit 3 'history'
-STUB_CHECKS=$failed_check HISTORY='1\n5\taaa\n' expect_exit 3 'history'
-STUB_CHECKS=$failed_check HISTORY='2\n?\taaa\n5\tabc123\n' expect_exit 3 'history'
-# A timed-out PR revision and two ordinary failures exhaust the budget too.
-for result in timed_out action_required cancelled startup_failure; do
-  STUB_CHECKS=$failed_check HISTORY="3\n5\tddd\t14\t1\t$result\n5\teee\n5\tabc123\n" \
-    expect_exit 3 '3 distinct failed revisions.*stop'
-done
-# Push runs may lack a PR association or check row. Ignore unrelated SHAs, count each PR SHA once.
-for result in failure timed_out action_required cancelled startup_failure; do
-  STUB_CHECKS=$failed_check HISTORY='2\n5\teee\n5\tabc123\n' COMMITS='ddd\neee\nabc123' \
-    PUSHES="3\n0\tddd\t17\t1\t$result\n5\teee\t18\t1\tfailure\n0\tfff\t19\t1\tfailure\n" \
-    expect_exit 3 '3 distinct failed revisions.*stop'
-done
-# Both earlier failures passed on rerun. Their first attempts still consume the budget.
-STUB_CHECKS=$failed_check RERUNS=1 expect_exit 3 '3 distinct failed revisions.*stop'
-# A push check and an external commit status failed on two otherwise successful heads.
-STUB_CHECKS=$failed_check MIXED=1 PUSHES='1\n0\taaa\t88\t1\tfailure\n' expect_exit 3 '3 distinct failed revisions.*stop'
-# Two earlier revisions have only push or external results, without a pull_request workflow row.
-STUB_CHECKS=$failed_check HISTORY='1\n5\tabc123\n' COMMITS='aaa\nbbb\nabc123' PUSHES='1\n0\taaa\t88\t1\tfailure\n' expect_exit 3 '3 distinct failed revisions.*stop'
-# A manual workflow on the same revision cannot consume a fix.
-STUB_CHECKS=$failed_check HISTORY='3\n5\tccc\t8\t1\tsuccess\n5\tccc\t9\t1\tsuccess\n5\tabc123\n' COMMITS='ccc\nabc123' expect_exit 1 '1 distinct failed'
-[ "$(grep -c 'commits/ccc/check-runs' "$TRACE")" = 1 ] || fail "duplicate history lookup"
-startup='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\turl\n'
-STUB_CHECKS='' STUB_RUNS=$startup expect_exit 3 'failed to start'
-STUB_CHECKS='pending\tCheck\turl\tCheck\n' STUB_RUNS=$startup expect_exit 3 'failed to start'
-STUB_CHECKS='cancel\tCheck\turl\tCheck\n' expect_exit 3 'cancelled'
-STUB_CHECKS='pending\tCheck\turl\tCheck\n' expect_exit 3 'pending'
-STUB_ERROR='offline' expect_exit 3 'could not read'
 
 # No pull request number: usage, not a pass.
 out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
