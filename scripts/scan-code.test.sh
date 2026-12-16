@@ -6,7 +6,7 @@ set -u
 # setup.test.sh runs scripts/check in projects it sets up, with semgrep stubbed: these cases need no second run there.
 [ -n "${HARNESS_SETUP_TESTING:-}" ] && exit 0
 scan="$(cd "$(dirname "$0")" && pwd)/scan-code"
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }

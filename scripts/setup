@@ -308,13 +308,21 @@ set_dependabot() {
   done
 }
 
-# Prints on or off. Security updates need alerts, so their setting stands for both; GitHub answers 404 where alerts are off.
-# Where GitHub refuses the read (403, network error), prints gh's error instead and fails.
+# Security updates require alerts, but alerts can stay on by themselves.
 dependabot_state() {
-  local enabled
+  local enabled error
   enabled=$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>&1) ||
     case $enabled in *"(HTTP 404)"*) enabled=false ;; *) say "$enabled"; return 1 ;; esac
-  [ "$enabled" = true ] && say on || say off
+  case $enabled in
+    true) say on; return ;;
+    false) ;;
+    *) say "unexpected security updates response: $enabled"; return 1 ;;
+  esac
+  if error=$(gh api "repos/{owner}/{repo}/vulnerability-alerts" 2>&1); then
+    say alerts
+  else
+    case $error in *"(HTTP 404)"*) say off ;; *) say "$error"; return 1 ;; esac
+  fi
 }
 
 say_checks_still_run() {
@@ -772,6 +780,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   fi
   if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings: $state"
   elif [ "$state" = on ]; then say "Dependabot alerts and security updates: on."
+  elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
   else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   [ -z "$problems" ] || die "the harness check found problems:$problems"
   say "Verified: the harness is installed intact, and bash scripts/check passes."

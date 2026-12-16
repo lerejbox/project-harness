@@ -6,7 +6,7 @@ set -u
 [ -n "${HARNESS_SETUP_TESTING:-}" ] && exit 0
 command -v gitleaks >/dev/null 2>&1 || { echo "note: gitleaks is not installed here, so scan-secrets was not tested. CI tests it." >&2; exit 0; }
 scan="$(cd "$(dirname "$0")" && pwd)/scan-secrets"
-tmp=$(mktemp -d)
+tmp=$(mktemp -d) || exit 1
 trap 'rm -rf "$tmp"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
