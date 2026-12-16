@@ -84,6 +84,7 @@ export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
 expect() {
   local agents=$1 want=$2 stub=$3 text=$4 path="$work/timer:$bare_path" agent out status
   shift 4
+  if [ "$#" -eq 0 ] && [ "$agents" != 'claude codex' ]; then set -- --agent "$agents"; fi
   for agent in $agents; do [ "$agent" = none ] || path="$work/$agent:$path"; done
   out=$(cd "$repo" && PATH=$path STUB=$stub "$BASH" "$script" "$@" main 2>&1)
   status=$?
@@ -173,14 +174,19 @@ done
 # --- Which agent reviews ---------------------------------------------------------------
 
 rm -f "$work/args.claude" "$work/args.codex"
-expect 'claude codex' 0 none 'Claude Code 2.1.345'
-[ -f "$work/args.codex" ] && problem "with both installed, codex ran instead of Claude Code"
+expect 'claude codex' nonzero none 'usage:'
+[ ! -f "$work/args.codex" ] && [ ! -f "$work/args.claude" ] || problem "ran a reviewer without a choice"
+expect 'claude codex' 0 none 'Claude Code 2.1.345' --agent claude
+[ ! -f "$work/args.codex" ] || problem "ran Codex for Claude Code"
+rm -f "$work/args.claude"
+expect 'claude codex' 0 none 'Codex 0.177.4' --agent codex
+[ ! -f "$work/args.claude" ] || problem "ran Claude Code for Codex"
+expect claude nonzero none 'codex is not installed' --agent codex
 # REVIEW.md sets the scope of both reviewers, so a review without it stops.
 rm "$repo/REVIEW.md"
 expect claude nonzero none 'REVIEW.md is missing'
-expect 'claude codex' 0 none 'Codex 0.177.4' --agent codex
 expect codex nonzero none 'claude is not installed' --agent claude
-expect none nonzero none 'neither Claude Code nor Codex is installed'
+expect none nonzero none 'codex is not installed' --agent codex
 expect claude nonzero none 'usage:' --agent gpt
 
 # --- The time limit --------------------------------------------------------------------
@@ -202,7 +208,7 @@ while read -r pid; do
 done < "$work/args.sleep"
 
 # A fixed point is required: the default target is empty once the branch is pushed.
-out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" 2>&1) && problem "with no fixed point, it exited 0: $out"
+out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude 2>&1) && problem "with no fixed point, it exited 0: $out"
 
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
