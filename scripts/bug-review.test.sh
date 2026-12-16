@@ -17,6 +17,8 @@ git -C "$repo" config core.autocrlf false
 printf '# Review instructions\nREVIEW-MD-MARKER: report bugs only.\n' > "$repo/REVIEW.md"
 git -C "$repo" add REVIEW.md
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m base
+git -C "$repo" update-ref refs/remotes/origin/main main
+git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 git -C "$repo" switch -q -c feature
 printf 'x = 1\n' > "$repo/app.py"
 git -C "$repo" add app.py
@@ -33,7 +35,7 @@ done)
 mkdir -p "$work/claude" "$work/codex" "$work/timer"
 cat > "$work/claude/claude" <<'STUB'
 #!/usr/bin/env bash
-[ "$1" = --version ] && { echo "2.1.345 (Claude Code)"; exit 0; }
+[ "$1" = --version ] && { echo "${TEST_VERSION:-2.1.345} (Claude Code)"; exit 0; }
 { printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG.claude"
 echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
 # Its output is the shape of claude -p --output-format json: one line, with the answer as an escaped string.
@@ -42,6 +44,7 @@ ran='"local_command":"code_review",'
 case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
   # A built-in that ignored the scope cannot certify either a clean report or findings.
+  disguised) result "$ran" 'REVIEW.md was not followed: app.py:1 — important — example' ;;
   clear) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\n(none)' ;;
   nested) echo '{"is_error":true,"local_command":"code_review","metadata":{"is_error":false},"result":"(none)"}' ;;
   failed) echo '{"type":"result","is_error":true,"local_command":"code_review","result":"(none)"}' ;;
@@ -105,6 +108,8 @@ expect() {
 
 expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
+TEST_VERSION=2.1.332 expect claude nonzero none '2.1.333'
+expect claude nonzero disguised 'REVIEW.md was not followed'
 expect claude nonzero clear 'REVIEW.md was not followed'
 expect claude nonzero nested 'failed result'
 expect claude nonzero failed 'failed result'
@@ -203,8 +208,9 @@ expect 'claude codex' 0 none 'Codex 0.177.4' --agent codex
 expect claude nonzero none 'codex is not installed' --agent codex
 # The feature branch can contain REVIEW.md before the default branch does.
 git -C "$repo" branch unscoped "$(git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree "$(git -C "$repo" mktree </dev/null)" -m unscoped)"
-out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude unscoped 2>&1) && problem "Claude reviewed without default-branch scope: $out"
-case "$out" in *unscoped:REVIEW.md*) ;; *) problem "missing default-branch scope was not reported: $out" ;; esac
+git -C "$repo" update-ref refs/remotes/origin/main unscoped
+expect claude nonzero none 'origin/HEAD:REVIEW.md'
+git -C "$repo" update-ref refs/remotes/origin/main main
 # REVIEW.md sets the scope of both reviewers, so a review without it stops.
 rm "$repo/REVIEW.md"
 expect claude nonzero none 'REVIEW.md is missing'
