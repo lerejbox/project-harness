@@ -32,7 +32,7 @@ Asks each choice in the terminal. A flag answers its question; --yes takes the d
   --auto-merge yes|no     merge two-way-door pull requests once checks pass (default: no)
   --one-way-doors TEXT    what a revert can't undo here, separated by ";" (or "none")
   --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
-  --dependabot yes|no     enable alerts and security updates (default yes for new repos, no keeps existing settings)
+  --dependabot yes|no     enable alerts and security updates (default yes on first setup if both are off, no keeps current settings)
   --push yes|no           existing project: push the branch and open the pull request (default: yes)
   --yes                   take the default for every question not answered by a flag
   --verify                only check that the harness is installed intact and working
@@ -710,7 +710,7 @@ adopt_existing() {
 
 # Asks every choice, defaulting to what the project has now.
 ask_choices() {
-  local wired
+  local wired enable_dependabot=no
   ask name "Project name" "$(current_name || { $before_repo && say "${repo##*/}"; } || basename "$(pwd)")"
   ask description "One sentence: what is this project?" "$(current_description || true)"
   wired=$(current_language)
@@ -726,8 +726,13 @@ ask_choices() {
     "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
   choose required_checks "Require Check and Harness to pass before merging? (Blocks direct pushes to the default branch too.)" yes yes no
+  if $before_repo; then
+    enable_dependabot=yes
+  elif [ "$mode" = existing ] && [ -z "$dependabot" ] && [ "$(dependabot_state)" = off ]; then
+    enable_dependabot=yes
+  fi
   choose dependabot "Enable Dependabot alerts and security updates? Choose no to keep the current settings." \
-    "$($before_repo && say yes || say no)" yes no
+    "$enable_dependabot" yes no
 }
 
 apply_choices() {

@@ -5,9 +5,9 @@
 # The rulesets are a fixed list of Semgrep's maintained registry ones, fetched at each run, so Semgrep can change the rules in them between runs. Metrics are off.
 # scripts/check runs it: bash scripts/scan-code
 set -u
-base="origin/${BASE_REF:-HEAD}"
-if ! fork=$(git merge-base "$base" HEAD 2>/dev/null); then
-  echo "scan-code: $base does not exist, so there is no baseline to compare with. Locally, set origin/HEAD: git remote set-head origin --auto. In CI, check that BASE_REF names the base branch and that actions/checkout has fetch-depth: 0." >&2
+. "$(dirname "$0")/scan-base.sh" || exit 1
+if ! fork=$(git merge-base "$base" HEAD); then
+  echo "scan-code: could not find a common ancestor of $base and HEAD. Fetch the full history and check the base branch." >&2
   exit 1
 fi
 semgrep scan --config=p/default --config=p/github-actions --error --metrics=off --baseline-commit="$fork"
