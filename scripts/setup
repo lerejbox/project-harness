@@ -644,7 +644,6 @@ adopt_existing() {
   git -C "$template_dir" rev-parse HEAD > .github/harness-version
   apply_choices
   git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
-  verify
   choose push "Push the adopt-harness branch and open the pull request?" yes yes no
   if [ "$push" = yes ]; then
     git push -q -u origin adopt-harness || die "could not push adopt-harness."
@@ -654,10 +653,12 @@ adopt_existing() {
   fi
   recovery=""
   set_required_checks
+  # Verified last, after any pull request opens: a failure such as the project's own CLAUDE.md is fixed on the adopt-harness branch.
+  verify
   say ""
   say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
   say "Then run bash scripts/setup again to require the checks before merging."
-  say "Optional: the README's agent prompt folds a CLAUDE.md into the harness docs and wires tools setup did not recognise."
+  say "Optional: the README's agent prompt wires tools setup did not recognise."
   say "It is agent work, so review its pull request line by line."
 }
 
@@ -696,7 +697,7 @@ apply_choices() {
 
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
-  local problems="" file target lost label placeholder
+  local problems="" file target lost label placeholder check_output
   fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   for file in $(template_files); do
     target=$file
@@ -720,8 +721,9 @@ $lost"
     gh label list --limit 200 --json name --jq '.[].name' | grep -qxF "$label" || problems="$problems
   - The $label label is missing. Create it: gh label create $label --force"
   done
-  bash scripts/check >/dev/null 2>&1 || problems="$problems
-  - bash scripts/check fails. Run it to see why."
+  check_output=$(bash scripts/check 2>&1) || problems="$problems
+  - bash scripts/check fails. Its failures are below; run it to see the output they refer to.
+$(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
   # Setup itself ends here, so during setup this is a warning, and setup --verify fails on it.
   if [ "$(sed -n 3p AGENTS.md 2>/dev/null)" = "$description_placeholder" ]; then
@@ -729,7 +731,7 @@ $lost"
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
-  [ -z "$problems" ] || die "the harness is not installed intact:$problems"
+  [ -z "$problems" ] || die "the harness check found problems:$problems"
   say "Verified: the harness is installed intact, and bash scripts/check passes."
 }
 

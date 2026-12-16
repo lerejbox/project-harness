@@ -14,6 +14,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.
 
 Run it in the folder that will hold a new project, or inside an existing project's repo. Every question also has a flag (`bash scripts/setup --help`), so it runs without prompts too.
 
+Don't run `/init` in a harness project. Claude Code's `/init` writes a `CLAUDE.md`, and Claude Code loads that file instead of `AGENTS.md`, so its sessions lose the harness's rules; Codex's `/init` rewrites `AGENTS.md` itself.
+
 ### From scratch
 
 Setup asks for the repo name and visibility, the project name and a one-line description, the language, and the [configuration](#configuration) choices. It then creates your repo from the template, fills in `AGENTS.md`, turns the commit hooks on, creates the issue labels, commits and pushes. No agent is involved, so the same answers always give the same repo.
@@ -35,11 +37,11 @@ Run setup inside the repo, with your work committed. On an `adopt-harness` branc
 - **Copies the harness files** without overwriting yours. It merges your `.claude/settings.json`, `.gitignore` and `.gitattributes` with the harness's versions. If any other file of yours is at a harness path, it stops before changing anything and names the file.
 - **Moves line endings to LF** in a commit of its own.
 - **Wires the tools it recognises** into `scripts/check` and CI: your npm `format:check`, `lint`, `typecheck` and `test` scripts, an ESLint config, and ruff, basedpyright, pyright, mypy and pytest in a uv project.
-- **Checks the result:** `bash scripts/setup --verify` confirms the harness went in intact and `scripts/check` passes. Setup then opens the pull request.
+- **Opens the pull request, then checks the result:** `bash scripts/setup --verify` confirms the harness went in intact and `scripts/check` passes. A `CLAUDE.md` of yours fails it, because Claude Code loads it instead of `AGENTS.md`: fold it in on the `adopt-harness` branch before merging, with step 1 of the agent prompt below.
 
 Merge the pull request: agents start their work from your default branch, so they only see the harness once it is there. Then run `bash scripts/setup` again to make the checks required.
 
-**Optional agent step.** Setup leaves `CLAUDE.md` and any tools it didn't recognise alone. An agent can fold them in, but this is agent work: the result can differ between runs, and `--verify` proves the harness survived but not that your own content did. Review its pull request line by line.
+**Agent step.** Setup leaves `CLAUDE.md` and any tools it didn't recognise alone. An agent can fold them in (required for `CLAUDE.md`, optional for the tools), but this is agent work: the result can differ between runs, and `--verify` proves the harness survived but not that your own content did. Review its pull request line by line.
 
 > Finish adopting project-harness.
 > 1. Move the instructions in `CLAUDE.md` into `AGENTS.md` or the doc each one belongs in, then delete `CLAUDE.md`.

@@ -185,6 +185,23 @@ out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify pa
 echo "$out" | grep -q "scripts/check" || fail "setup --verify did not name scripts/check: $out"
 git -C "$repo" checkout -q -- scripts/check
 
+# A CLAUDE.md hides AGENTS.md from Claude Code, so scripts/check and --verify fail on one, at the root or in a
+# subfolder, and name the fix. A CLAUDE.md that only imports AGENTS.md passes.
+says_fold_claude_md() { echo "$1" | grep "CLAUDE.md" | grep "AGENTS.md" | grep -q "delete"; }
+printf '# Our notes\n\nUse tabs.\n' > "$repo/CLAUDE.md"
+out=$(cd "$repo" && bash scripts/check 2>&1) && fail "scripts/check passed with a CLAUDE.md beside AGENTS.md"
+says_fold_claude_md "$out" || fail "scripts/check did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
+out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with a CLAUDE.md beside AGENTS.md"
+says_fold_claude_md "$out" || fail "setup --verify did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
+printf '@AGENTS.md\n' > "$repo/CLAUDE.md"
+out=$(cd "$repo" && bash scripts/check 2>&1) || fail "scripts/check failed on a CLAUDE.md that only imports AGENTS.md: $out"
+rm "$repo/CLAUDE.md"
+mkdir -p "$repo/packages/web"
+printf '# Web notes\n' > "$repo/packages/web/CLAUDE.md"
+out=$(cd "$repo" && bash scripts/check 2>&1) && fail "scripts/check passed with a CLAUDE.md in a subfolder"
+echo "$out" | grep -q "packages/web/CLAUDE.md" || fail "scripts/check did not name packages/web/CLAUDE.md: $out"
+rm -r "$repo/packages"
+
 # --- Language tool sets ---------------------------------------------------------------
 
 # has_tool_set REPO LANGUAGE "settings files" "line in scripts/check" "line in check.yml" "line in pre-commit" "line in .gitignore"
@@ -295,6 +312,15 @@ else
   echo "$out" | grep -q "AGENTS.md" || fail "existing: setup did not name the clashing AGENTS.md: $out"
   [ "$(git -C "$work/clash" branch --show-current)" = main ] && [ -z "$(git -C "$work/clash" status --porcelain)" ] \
     || fail "existing: setup changed the project before stopping on a clash"
+
+  # A project's own CLAUDE.md still gets its pull request, so the fix can land there; setup then fails and names the fix.
+  existing_project claudemd
+  printf '# Our agent notes\n' > "$work/claudemd/CLAUDE.md"
+  git -C "$work/claudemd" add -A && git -C "$work/claudemd" commit -qm "Own CLAUDE.md"
+  : > "$GH_LOG"
+  out=$(adopt claudemd) && fail "setup --existing passed with the project's own CLAUDE.md"
+  grep -q "^pr create" "$GH_LOG" || fail "existing: setup did not open the pull request for a project with a CLAUDE.md: $out"
+  says_fold_claude_md "$out" || fail "existing: setup did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
 
   # Uncommitted work stops setup: its commits would sweep it in.
   existing_project dirty
