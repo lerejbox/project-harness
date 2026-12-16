@@ -16,6 +16,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.
 
 **What the tag pins.** This runs the [v0.1.0 installer](https://github.com/lerejbox/project-harness/blob/v0.1.0/scripts/setup). It takes template files from `main` by default and skips the agent prerequisite check and Dependabot question. Once installed, use `bash scripts/setup --help` to see the local options. Rerun `bash scripts/setup` to change settings and review any file changes before committing. Repository settings can take effect immediately.
 
+**Dependabot on `main`.** Choose yes or pass `--dependabot yes` to enable alerts and security updates. Check the default before accepting it with Enter or `--yes`. Setup suggests yes for new repositories and on first adoption when both protections are off. Otherwise, including on reruns, the default is no. Choosing no or passing `--dependabot no` preserves existing protections.
+
+**Automatic merging.** New projects default to manual merging. With `--auto-merge yes`, the agent labels pull requests by risk. To qualify, a pull request must target the default branch, include its latest commits, pass Check on the head commit, carry `two-way-door` without `one-way-door` and leave harness files untouched.
+
 Avoid `/init` here. It can rewrite `AGENTS.md` in Codex or create a `CLAUDE.md` that takes precedence over the shared instructions in Claude Code.
 
 ### From scratch
@@ -29,7 +33,7 @@ For new projects, setup wires these tools into `scripts/check` and CI and adds t
 | Python (uv) | Ruff | Ruff | basedpyright | pytest |
 | TypeScript (npm) | Prettier | ESLint | tsc | Vitest |
 
-For another language, add the tools under "Project checks" in `scripts/check` and install them in [Check](.github/workflows/check.yml).
+For other languages, setup provides no formatter, linter, type checker or test runner. The shared harness checks still run.
 
 ### An existing project
 
@@ -42,7 +46,7 @@ Check which npm scripts and uv tools setup detected. It can miss ESLint even whe
 
 **Optional agent prompt**
 
-> Finish adopting project-harness. If setup stopped on a path conflict, show me how to preserve both versions before proceeding. Move any instructions from a conflicting `CLAUDE.md` into `AGENTS.md` or the relevant guide and remove the conflict. Add missing formatter, lint, type and test commands under "Project checks" in `scripts/check`, install their dependencies in CI and protect their settings. Keep unrelated changes separate.
+> Finish adopting project-harness. Show me any path conflicts and how to preserve both versions. Flag any conflicting `CLAUDE.md` and any project tools that setup missed. Propose fixes for review before making changes.
 
 Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. After adoption, rerun setup on the updated default branch to request required checks and inspect the resulting ruleset on GitHub.
 
@@ -99,29 +103,25 @@ After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 min
 | Automated testing | Check runs the project's configured tests on pull requests. |
 | Security scanning | CI runs Gitleaks over the commits a pull request adds, even if a later commit removes a secret. Semgrep flags new findings against the merge base using `p/default` and `p/github-actions`. |
 | Loop limits | [Review and retry limits](#project-workflow) stop recursive reviews and repeated fixes without a diagnosis. |
-| Continuous integration | CI repeats [scripts/check](scripts/check) and requires scanners and link checks that local runs can skip when tools are missing. |
-| Harness protection | Harness checks that [protected files](.github/harness-paths) change in separate pull requests. Check the [startup warning](#advanced-configuration) before relying on it. |
+| Continuous integration | [Check](.github/workflows/check.yml) repeats [scripts/check](scripts/check) and requires scanners and link checks that local runs can skip when tools are missing. |
+| Harness protection | Harness checks that [protected files](.github/harness-paths) change in separate pull requests. On this public repository, [#49](https://github.com/lerejbox/project-harness/issues/49) can prevent Harness from starting even when Check passes. The wait script reports the run link. A missing required check blocks merging. |
 | Merge risk classification | The agent explains whether reverting would undo the change. This is a judgment recorded in the pull request. |
 
 ### Optional
 
 | Capability | What you get | When it applies |
 | --- | --- | --- |
-| [grill](.claude/skills/grill/SKILL.md) | Resolve open design questions in rounds with a recommendation for each. | On request |
-| [retro](.claude/skills/retro/SKILL.md) | Turn session failures into issues for harness fixes. | On request |
-| [maintain](.claude/skills/maintain/SKILL.md) | Find stale docs, dead code and other problems missed in individual changes. | On request |
-| Pre-commit checks | Catch staged secrets, conflict markers and whitespace errors. `.gitignore` excludes common key and environment files. | Setup enables hooks per clone. In another clone run `git config core.hooksPath .githooks`. |
+| Interactive planning ([grill](.claude/skills/grill/SKILL.md)) | Resolve open design questions in rounds with a recommendation for each. | On request |
+| Session retrospectives ([/retro](.claude/skills/retro/SKILL.md)) | Turn session failures into issues for harness fixes. | On request |
+| Codebase maintenance ([/maintain](.claude/skills/maintain/SKILL.md)) | Find stale docs, dead code and other problems missed in individual changes. | On request |
+| Pre-commit checks | Catch staged secrets, conflict markers and whitespace errors. `.gitignore` excludes common key and environment files. | Setup enables hooks only in the configured clone. |
 | Agent guardrails | Block commands such as force pushes, merges, discarding work and bypassing hooks. | Claude Code hook |
 | Protected file permissions | Ask before editing harness files. | Claude Code edit rules |
-| Dependabot | Get vulnerability alerts and security update pull requests where fixes are available. | [Setup choice on main](#advanced-configuration) |
+| Dependabot | Get vulnerability alerts and security update pull requests where fixes are available. | [Setup on `main`](#onboarding). Review update pull requests unless they qualify for automatic merging. |
 | Required checks | Require Check and Harness before merging and block direct pushes to the default branch. | Defaults to yes where GitHub rulesets are available. |
 | Automatic merging | Merge eligible two-way doors after Check passes. Harness changes wait for you. | Off by default |
 
 ## Advanced configuration
 
-**Check Harness startup first.** On this public repository, [#49](https://github.com/lerejbox/project-harness/issues/49) can leave Harness missing even when Check passes. The wait script reports a workflow startup failure with the run link. A missing required check can block merging.
-
-- **Dependabot.** Run `bash scripts/setup --dependabot yes` to enable alerts and security updates. Use `--dependabot no` to preserve existing protections. Setup on `main` suggests yes for new repositories and on first adoption when both protections are off. Reruns default to keeping current settings. Review update pull requests yourself unless they qualify for automatic merging.
-- **One-way doors.** Tell setup what a revert cannot undo, such as sending email or migrating data. It records these cases in `docs/agents/one-way-doors.md`.
-- **Automatic merging.** With `--auto-merge yes`, the agent labels pull requests by risk. The pull request must target the default branch and include its latest commits. The workflow also requires a passing Check on the head commit, `two-way-door` without `one-way-door` and no harness changes.
-- **Extra protected files.** Add each path to `.github/harness-paths` and a matching ask rule to `.claude/settings.json`. Run `bash scripts/check` to catch missing rules.
+- **Custom one-way doors.** Tell setup what a revert cannot undo, such as sending email or migrating data. It records these cases in `docs/agents/one-way-doors.md`.
+- **Extra protected files.** Setup currently has no option to protect additional files.
