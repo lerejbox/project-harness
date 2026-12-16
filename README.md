@@ -77,7 +77,7 @@ flowchart TD
 
 ## Why use this harness
 
-What a project gets. **Today** says what `main` does now; **Planned** names the issue that adds it. Core features are part of every project; optional ones are features a project can go without, though some are always on today.
+What a project gets. **Today** says what `main` does now. **Planned** names the issue that adds it. Core features are part of every project. Optional features are ones a project can go without, and some of them are always on today.
 
 ### Core
 
@@ -88,14 +88,14 @@ What a project gets. **Today** says what `main` does now; **Planned** names the 
 | **Implementation workflow** | Each change goes from an issue to a pull request, in its own worktree and branch (`implement`). | On |
 | **Test-driven development** | Each requirement gets a test that is seen to fail before the code is written. | On |
 | **Code review** | Each change is checked against the coding standards and its issue before its pull request opens. | On, as `code-review`. Planned: renamed `standards-review` (#42) |
-| **Bug detection** | Claude Code's built-in `/code-review` looks for bugs off the issue's path. | Planned (#42) |
-| **Security review** | A reviewer looks for exploitable holes, and a second agent tries to refute each finding. | Planned (#43) |
-| **Code quality checks (formatting, linting and types)** | Formatter, linter and type checker run on every pull request; the linter enforces the coding standards, not style. | On for Python and TypeScript ([tools](#from-scratch)). Other languages: add your own to `scripts/check` |
+| **Bug detection** | Each change is reviewed for bugs outside what its issue asked for. | Planned (#42), with Claude Code's built-in `/code-review` |
+| **Security review** | Each change is reviewed for security holes, and a second agent challenges each finding. | Planned (#43) |
+| **Code quality checks (formatting, linting and types)** | A formatter, linter and type checker run on every pull request. The linter enforces the coding standards. | On for Python and TypeScript ([tools](#from-scratch)). Other languages: add your own to `scripts/check` |
 | **Automated testing** | The full test suite runs on every pull request. | On for Python (pytest) and TypeScript (vitest). Other languages: add your own |
-| **Security scanning** | Leaked secrets, insecure code and vulnerable dependencies are caught before they reach your default branch. | Secrets scanned before each commit. Planned (#40): secrets in CI, Semgrep, and Dependabot on by default |
+| **Security scanning** | Scanners look for leaked secrets, insecure code and vulnerable dependencies. | Secrets scanned before each commit. Planned (#40): secrets in CI, Semgrep, and Dependabot on by default |
 | **Continuous integration** | `scripts/check` runs on every pull request. | On |
 | **Harness protection** | Changes to agent rules and checks arrive in pull requests of their own. | On. On public repos the Harness check fails to start until #49 is fixed |
-| **Merge risk classification** | Each pull request says whether a revert would fully undo it. | On |
+| **Merge risk classification** | The agent states in each pull request whether a revert would fully undo it (a two-way door). | An instruction in `implement`, with no check. With automatic merging on, agents are also told to label each pull request `two-way-door` or `one-way-door` |
 
 ### Optional
 
@@ -103,14 +103,14 @@ What a project gets. **Today** says what `main` does now; **Planned** names the 
 | --- | --- | --- |
 | **Interactive planning (`grill`)** | A plan is questioned in rounds until every decision is settled. | On request ("grill me") |
 | **Session retrospectives (`/retro`)** | Why a session went wrong, filed as fixes to the harness. | On request |
-| **Codebase maintenance (`/maintain`)** | Decay that per-change review misses, filed as issues. | On request, or on a schedule |
-| **Pre-commit checks** | Secrets, conflict markers and whitespace errors are caught before each commit. | Always on |
-| **Agent guardrails** | Agents can't merge, force push, push to the default branch, discard work or skip hooks. | Always on, Claude Code only. Planned: other agents (#59) |
+| **Codebase maintenance (`/maintain`)** | Decay that per-change review misses, filed as issues. | On request |
+| **Pre-commit checks** | Each commit is scanned for secrets, conflict markers and whitespace errors. | Always on |
+| **Agent guardrails** | A hook blocks agent commands that merge, force push, push to the default branch, discard work or skip hooks. | Always on, Claude Code only. Planned: other agents (#59) |
 | **Protected file permissions** | You're asked before an agent edits a harness file. | Always on, Claude Code only. Planned: other agents (#59) |
-| **Required checks** | Check and Harness must pass before merging. | Setup asks; default on (public repos, or private on a paid plan) |
-| **Automatic merging** | Pull requests a revert would fully undo merge themselves once checks pass; harness changes still wait for you. | Setup asks; default off |
+| **Required checks** | Check and Harness must pass before merging. | Setup asks. Default on (public repos, or private on a paid plan) |
+| **Automatic merging** | A pull request labelled as a two-way door merges itself once Check passes. Harness changes wait for you. | Setup asks. Default off |
 
-`grill`, `/retro` and `/maintain` are available in every project and run only when you ask. A separate skill picker in setup, with all three unchecked by default, is planned. To change a setting or add your own one-way doors and protected files, see [Configuration](#configuration).
+`grill`, `/retro` and `/maintain` are available in every project and run when you ask. A separate skill picker in setup, with all three unchecked by default, is planned. To change a setting or add your own one-way doors and protected files, see [Configuration](#configuration).
 
 ## Configuration
 
