@@ -45,6 +45,8 @@ case "$*" in
     printf '%b' "${STUB_CHECKS:-}" ;;
   "api repos/{owner}/{repo}/pulls/5 --jq"*) printf 'issue-5\t%s\t2026-12-01T12:00:00Z\n' "$(printf '%b\n' "$COMMITS" | grep -c .)" ;;
   "api repos/{owner}/{repo}/pulls/5/commits?per_page=100 --paginate"*) printf '%b\n' "$COMMITS" ;;
+  "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=push -F per_page=100 --paginate"*)
+    printf '%b' "${PUSHES:-0}" ;;
   "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -F per_page=100 --paginate"*)
     [ -z "${HISTORY_ERROR:-}" ] || exit 1
     if [ -n "${RERUNS:-}" ]; then
@@ -188,6 +190,12 @@ STUB_CHECKS=$failed_check HISTORY='2\n?\taaa\n5\tabc123\n' expect_exit 3 'histor
 # A timed-out PR revision and two ordinary failures exhaust the budget too.
 for result in timed_out action_required cancelled startup_failure; do
   STUB_CHECKS=$failed_check HISTORY="3\n5\tddd\t14\t1\t$result\n5\teee\n5\tabc123\n" \
+    expect_exit 3 '3 distinct failed revisions.*stop'
+done
+# Push runs may lack a PR association or check row. Ignore unrelated SHAs, count each PR SHA once.
+for result in failure timed_out action_required cancelled startup_failure; do
+  STUB_CHECKS=$failed_check HISTORY='2\n5\teee\n5\tabc123\n' COMMITS='ddd\neee\nabc123' \
+    PUSHES="3\n0\tddd\t17\t1\t$result\n5\teee\t18\t1\tfailure\n0\tfff\t19\t1\tfailure\n" \
     expect_exit 3 '3 distinct failed revisions.*stop'
 done
 # Both earlier failures passed on rerun. Their first attempts still consume the budget.
