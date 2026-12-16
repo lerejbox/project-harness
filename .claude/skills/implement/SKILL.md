@@ -26,10 +26,13 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 ## Finish
 
 1. Run `git fetch origin` and merge `origin/<default branch>` into the issue's branch, keeping what both sides need, and rerun the affected tests.
-2. Review the change with two reviews at once:
-   - Start `bash scripts/bug-review origin/<default branch>` with the Bash tool in the background. It runs Claude Code's built-in `/code-review`, which looks for bugs. When it exits non-zero, stop and report what it printed to the user.
-   - Call the Skill tool with "standards-review", using `origin/<default branch>` as the fixed point and the issue as its issue.
+2. Review the change with two independent reviews at once, each run once:
+   - Start a fresh bug review in the background with the agent running this skill. In Codex run `bash scripts/bug-review --agent codex origin/<default branch>`. In Claude Code run `bash scripts/bug-review --agent claude origin/<default branch>`. If you cannot identify the agent, stop and report it.
+   - Follow the `standards-review` skill (`.claude/skills/standards-review/SKILL.md`), using `origin/<default branch>` as the fixed point and the issue as its issue.
 
-   Once both have reported, fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. A `pre_existing` finding is a bug the change did not add: file it as a related issue instead.
+   When either review ends without its report (`scripts/bug-review` exits non-zero, or `standards-review` stops), stop and report what it said to the user: a pull request goes out only with both reviews. Once both have reported, fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. A `pre_existing` finding is a bug the change did not add: file it as a related issue instead.
 3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
-4. Wait for every check with `bash scripts/wait-for-checks <pull request number>`. When it exits non-zero, fix what it names and push, then wait again. Leave merging to the user.
+4. Run `bash scripts/wait-for-checks <pull request number>` after each push. Exit 0 completes the checks. Leave merging to the user.
+   - On `FAILED TO START`, stop and report the run link. On cancelled, pending, unavailable or unknown results, stop and report the output.
+   - Only fix a confirmed failure whose log identifies a problem in this change. Count each failed commit SHA on this pull request once, including the current commit, regardless of reruns. At three failed commits or exit 3, stop and report the failures, attempted fixes and likely cause. If you cannot verify the count or cause, stop and report the gap.
+   - Below that limit, fix the problem, push and repeat this step.
