@@ -11,21 +11,23 @@ pr=${1:-}
 
 # Retry just this read. A failed paginated request can have written partial results.
 github_read() {
-  local error output
+  local error output status
   error=$work/read-error
   if output=$(gh "$@" 2>"$error"); then
     rm -f "$error"
     printf '%s\n' "$output"
     return 0
+  else
+    status=$?
   fi
-  cat "$error" >&2
   if [ "$final" = no ] && grep -Eiq 'HTTP (408|429|5[0-9][0-9])|connection reset|i/o timeout|TLS handshake timeout|temporary failure in name resolution' "$error"; then
     rm -f "$error"
     sleep 30 && gh "$@"
     return
   fi
+  cat "$error" >&2
   rm -f "$error"
-  return 1
+  return "$status"
 }
 
 # Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.
@@ -76,15 +78,14 @@ if [ -n "$checks" ] && [ -z "$(in_bucket pending)" ] && [ -z "$(in_bucket cancel
   read_checks
 fi
 read_workflows
-watch_error=
+watch_status=0
 # One watch, with the same retry policy as other reads. Always verify its result afresh.
 if [ -z "$unstarted" ] && [ -z "$(in_bucket cancel)" ] && [ -n "$(in_bucket pending)" ]; then
-  watch_error=$(github_read pr checks "$pr" --watch --interval 15 2>&1 >/dev/null) || {
-    if [ -n "$watch_error" ]; then
-      echo "wait-for-checks: gh pr checks --watch failed: $watch_error"
-      exit 3
-    fi
-  }
+  watch_error=$(github_read pr checks "$pr" --watch --interval 15 2>&1 >/dev/null) || watch_status=$?
+  if [ "$watch_status" -gt 1 ] || { [ "$watch_status" = 1 ] && [ -n "$watch_error" ]; }; then
+    echo "wait-for-checks: gh pr checks --watch exited $watch_status. $watch_error"
+    exit 3
+  fi
   read_checks
   read_workflows
 fi
@@ -179,6 +180,10 @@ if [ -n "$failed" ]; then
   fi
   echo "wait-for-checks: $verdict. $revisions distinct failed revisions of $limit."
   exit 1
+fi
+if [ "$watch_status" != 0 ]; then
+  echo "wait-for-checks: the watch failed without a confirmed check failure."
+  exit 3
 fi
 # Workflow and job display names are not unique. Verify the workflow file on this head too.
 check_result=$(printf '%s\n' "$runs" | awk -F '\t' '$6 == ".github/workflows/check.yml" && $7 == "pull_request" && $2 > newest { newest=$2; result=$3 } END { print result }')
