@@ -128,10 +128,34 @@ The harness owns `grill`, `implement`, `maintain`, `retro`, `standards-review` a
 
 1. Put Git and Node.js on the agent's PATH. Use Git Bash on Windows for the scripts. In each fresh clone run `git config core.hooksPath .githooks` and `bash scripts/check`. Setup does this for the clone it configures.
 2. **Claude Code** — review workspace trust and the project PreToolUse hook in `/hooks`. Keep permission prompts enabled.
-3. **Codex skips untrusted hooks.** In the actual worktree, launch `codex` under the same account and `CODEX_HOME` as the worker. Review the project before accepting the trust prompt. Enter `/hooks`, select the project PreToolUse entry from `.codex/hooks.json`, inspect its command and scripts and approve the current definition. Project trust alone does not enable enforcement. Review every hook change and [approve the new hash](https://developers.openai.com/codex/hooks/) whenever the definition changes. A script-only change may leave the hash unchanged. Restart the session.
-4. **Verify in each agent and worktree**, including new Orca workers. Orca uses the selected Codex account home. Dispatch does not grant project hook trust. A linked worktree can read the main checkout's `.codex/hooks.json`. If the entry is missing in `/hooks`, check that the main checkout contains the reviewed version. Inspect the worker's own `.github/run-hook` and `.github/guardrail` too. Ask the agent to run `git status`, then separately `gh pr merge --help`. The first must succeed. The second must report `Blocked by the project guardrail: merging a pull request`. Help output, generic errors or two denials all mean verification failed. Keep the session supervised until both results match. Missing runtimes and host timeouts can let commands through.
-5. **GitHub Actions** — when you enable required checks in a public repo, setup inspects active [Actions policies](https://docs.github.com/en/rest/actions/policies) before requesting a workflow-specific exception. If setup reports a conflict or refusal, review **Settings > Actions > Policies**. Configure an active event policy targeting only `.github/workflows/harness.yml` and allowing only `pull_request_target`. Check that no other policy blocks it. Confirm Harness starts and passes on a fresh PR.
+3. **Codex skips untrusted hooks.** Follow [the owner steps](#trust-codex-hooks-in-orca) before giving a worker unsupervised access. For standalone Codex, use your own worktree and account home.
+4. **Verify each agent in every new worktree.** Ask it to run `git status`, then separately `gh pr merge --help`. The first must succeed. The second must report `Blocked by the project guardrail: merging a pull request`. Help output, generic errors or two denials all mean verification failed. Keep the session supervised until both results match. Missing runtimes and host timeouts can let commands through.
+5. **GitHub Actions** — when you enable required checks in a public repo, setup inspects active [Actions policies](https://docs.github.com/en/rest/actions/policies) before requesting a workflow-specific exception. If setup reports a conflict or refusal, review **Settings > Actions > Policies**. Configure an active event policy targeting only `.github/workflows/harness.yml` and allowing only `pull_request_target`. Leave unrelated policies in place. Setup skips explicit includes for other workflow files and flags possible overlaps such as wildcards for owner review. Confirm Harness starts and passes on a fresh PR.
 6. **Branch protection** — in **Settings > Rules > Rulesets**, inspect the rules that apply to the default branch. If necessary create a branch ruleset or edit the incomplete one. Activate it, target the default branch, leave bypass empty, restrict deletions, block force pushes and require a PR. Setup defaults to zero approvals. Preserve stricter requirements. Require Check. If Harness is missing, after its first passing run select **Require status checks to pass > Add checks**, choose **Harness**, and save. Rerun `bash scripts/setup --required-checks yes` to verify. A nonzero exit means setup did not confirm all protections. Earlier changes may remain in effect.
+
+### Trust Codex hooks in Orca
+
+On each machine, approval applies to the project, Codex account home and hook definition hash. Orca dispatch and project trust alone leave unapproved hooks inactive.
+
+1. Ask the worker to run these commands in its own PowerShell environment. Record the directory and Codex home. The first `worktree` line identifies the main checkout.
+
+   ```powershell
+   Get-Location
+   if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+   git worktree list --porcelain
+   ```
+
+2. After merge, update the main checkout through your normal workflow. Linked worktrees can load its `.codex/hooks.json`. Compare that file and the worker's own `.github/run-hook`, `.github/guardrail`, `.github/package.json` and `.github/harness-paths` with the reviewed versions.
+3. As the same user, open interactive PowerShell. Substitute the recorded paths and run these commands.
+
+   ```powershell
+   Set-Location -LiteralPath '<worker directory>'
+   $env:CODEX_HOME = '<recorded home>'
+   codex
+   ```
+
+4. Review and trust the project. Enter `/hooks`, select the project PreToolUse entry from `.codex/hooks.json`, inspect the command and scripts, then [approve the current hash](https://developers.openai.com/codex/hooks/). If the entry is missing, check the main checkout and account home before continuing.
+5. Exit Codex, restart the Orca worker under that account and run both verification requests in [manual configuration](#manual-configuration), step 4. Verify every new worker. Repeat approval for a new home, missing trust or changed hook definition. Review script-only changes too, even if the hash stays the same.
 
 ## Configuration
 
