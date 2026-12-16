@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for scripts/wait-for-checks. Run: bash scripts/wait-for-checks.test.sh
-# gh and sleep are stubbed, so it runs offline and at once.
+# Runs offline with a stubbed gh and a shortened deadline.
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 wait_for_checks="$here/scripts/wait-for-checks"
@@ -15,8 +15,16 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  "pr checks 5 --watch"*) exit "${STUB_WATCH_EXIT:-0}" ;;
+  "pr checks 5 --watch"*)
+    if [ -n "$PENDING_TRACE" ]; then
+      echo watch >> "$PENDING_TRACE"
+      # No check ever completes. Fail the fixture safely if the deadline breaks.
+      while [ "$SECONDS" -lt 10 ]; do command -p sleep 1; done
+      echo overrun >> "$PENDING_TRACE"
+    fi
+    exit "${STUB_WATCH_EXIT:-0}" ;;
   "pr checks 5 --json"*)
+    [ -z "$PENDING_TRACE" ] || echo read >> "$PENDING_TRACE"
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
   "pr view 5 --json headRefOid"*) echo abc123 ;;
@@ -29,6 +37,13 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/sleep"
 chmod +x "$stub/gh" "$stub/sleep"
 
 run() { PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
+
+# A permanently pending check gets one final status read within the overall deadline.
+SECONDS=0
+out=$(PENDING_TRACE="$stub/trace" WAIT_FOR_CHECKS_TIMEOUT_SECONDS=4 STUB_CHECKS='pending\tLint\turl\tLint\n' run) &&
+  fail "a timed-out watch passed: $out"
+[ "$SECONDS" -lt 7 ] && [ "$(cat "$stub/trace")" = $'read\nwatch\nread' ] &&
+  echo "$out" | grep -q 'pending: Lint' || fail "deadline missed or wrong final status: $out"
 
 # Every check passed.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thttps://example.com/2\n' run) \
