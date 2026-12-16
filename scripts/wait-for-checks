@@ -9,12 +9,31 @@ set -u
 pr=${1:-}
 [ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
+# Retry just this read. A failed paginated request can have written partial results.
+github_read() {
+  local error output
+  error=$(mktemp) || return 1
+  if output=$(gh "$@" 2>"$error"); then
+    rm -f "$error"
+    printf '%s\n' "$output"
+    return 0
+  fi
+  cat "$error" >&2
+  if grep -Eiq 'HTTP (408|429|5[0-9][0-9])|connection reset|i/o timeout|TLS handshake timeout|temporary failure in name resolution' "$error"; then
+    rm -f "$error"
+    sleep 30 && gh "$@"
+    return
+  fi
+  rm -f "$error"
+  return 1
+}
+
 # Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.
 # A pull request with no checks yet gives an empty list; any other gh error ends the script.
 read_checks() {
   local error
   error=$(mktemp)
-  if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
+  if checks=$(github_read pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
     rm -f "$error"
     return 0
   fi
@@ -45,15 +64,15 @@ done
 # on an error, so it runs again while any check is pending.
 for _ in 1 2 3; do
   [ -n "$checks" ] || break
-  watch_error=$(gh pr checks "$pr" --watch --interval 15 2>&1 >/dev/null)
+  watch_error=$(github_read pr checks "$pr" --watch --interval 15 2>&1 >/dev/null)
   read_checks
   [ -z "$(in_bucket pending)" ] && break
 done
 
 # A workflow that fails at startup (invalid, or blocked by an Actions policy) reports no check, so gh pr checks
 # cannot show it: read the head commit's workflow runs, and take each workflow's newest run.
-head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) &&
-  runs=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
+head=$(github_read pr view "$pr" --json headRefOid --jq .headRefOid) &&
+  runs=$(github_read api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
     --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv') ||
   { echo "wait-for-checks: gh could not read the workflow runs of pull request $pr (its error is above)."; exit 3; }
 unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
@@ -106,8 +125,8 @@ if [ -n "$failed" ]; then
   # A branch name can be reused. Verify PR associations and page totals before allowing a fix.
   failed_revisions() {
     local branch history scoped sha id attempt result check_runs statuses
-    branch=$(gh pr view "$pr" --json headRefName --jq .headRefName) || return 1
-    history=$(gh api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event=pull_request -F per_page=100 --paginate \
+    branch=$(github_read pr view "$pr" --json headRefName --jq .headRefName) || return 1
+    history=$(github_read api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event=pull_request -F per_page=100 --paginate \
       --jq '.total_count, (.workflow_runs[] | [(if (.pull_requests | length) == 1 then .pull_requests[0].number else "?" end), .head_sha, .id, .run_attempt, (.conclusion // "pending")] | @tsv)') || return 1
     scoped=$(printf '%s\n' "$history" | awk -F '\t' -v pr="$pr" -v head="$head" '
       NR == 1 { total=$1 }
@@ -122,7 +141,7 @@ if [ -n "$failed" ]; then
     while read -r sha id attempt result; do
       while [ "$result" != failure ] && [ "$attempt" -gt 1 ]; do
         attempt=$((attempt - 1))
-        result=$(gh api "repos/{owner}/{repo}/actions/runs/$id/attempts/$attempt" --jq .conclusion) || return 1
+        result=$(github_read api "repos/{owner}/{repo}/actions/runs/$id/attempts/$attempt" --jq .conclusion) || return 1
         [ -n "$result" ] || return 1
       done
       if [ "$result" = failure ]; then
@@ -131,9 +150,9 @@ if [ -n "$failed" ]; then
       fi
 
       # Push workflows and external services also report on the PR head. Include superseded results.
-      check_runs=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?filter=all&per_page=100" --paginate \
+      check_runs=$(github_read api "repos/{owner}/{repo}/commits/$sha/check-runs?filter=all&per_page=100" --paginate \
         --jq '.check_runs[].conclusion') || return 1
-      statuses=$(gh api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" --paginate \
+      statuses=$(github_read api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" --paginate \
         --jq '.[].state') || return 1
       if printf '%s\n' "$check_runs" "$statuses" | grep -Eq '^(failure|error|timed_out|action_required)$'; then
         echo "$sha"
