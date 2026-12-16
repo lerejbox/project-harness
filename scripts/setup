@@ -11,6 +11,7 @@ template_repo=${HARNESS_TEMPLATE_REPO:-lerejbox/project-harness}
 template_ref=${HARNESS_TEMPLATE_REF:-main}
 gh_minimum=2.94
 # The first Claude Code that reads REVIEW.md, which scopes the built-in /code-review that scripts/bug-review runs.
+# Where Claude Code is not installed, scripts/bug-review runs Codex instead, so either agent will do.
 claude_minimum=2.1.333
 labels="feature maintenance research harness"
 door_line='- **Door labels:** label each pull request `two-way-door` or `one-way-door`, from its door call.'
@@ -116,9 +117,9 @@ check_prerequisites() { # extra required commands, each as "command|install hint
     version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
     version_at_least "${version:-0.0.0}" "$claude_minimum" || missing="$missing
   - Claude Code $claude_minimum or later (you have ${version:-unknown}): run claude update"
-  else
+  elif ! command -v codex >/dev/null 2>&1; then
     missing="$missing
-  - Claude Code $claude_minimum or later: https://claude.com/claude-code"
+  - Claude Code $claude_minimum or later, or Codex: https://claude.com/claude-code or https://github.com/openai/codex"
   fi
   command -v gitleaks >/dev/null 2>&1 || missing="$missing
   - gitleaks (the commit hook scans for secrets with it): https://github.com/gitleaks/gitleaks#installing"
