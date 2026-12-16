@@ -39,6 +39,15 @@ else
   echo "note: lychee is not installed here, so links were not checked. CI checks them." >&2
 fi
 
+# --- Repo checks: Claude Code loads AGENTS.md ----------------------------------
+
+# Claude Code loads a CLAUDE.md in place of the AGENTS.md beside it. A CLAUDE.md whose only line is @AGENTS.md imports it.
+while IFS= read -r -d '' file; do
+  [ -f "$file" ] || continue
+  [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
+  problem "$file stops Claude Code from loading the AGENTS.md beside it. Move its rules into that AGENTS.md, then delete $file."
+done < <(git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md')
+
 # --- Repo checks: commit hooks are on ---------------------------------------
 
 if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; then
