@@ -58,6 +58,12 @@ echo "$out" | tail -1 | grep -q "pending: Harness" || fail "pending: the last li
 out=$(STUB_ERROR="HTTP 401: Bad credentials" run) && fail "gh failed, yet it exited 0: $out"
 echo "$out" | grep -q "Bad credentials" || fail "it hid gh's error: $out"
 
+# A third-party pass alone, unknown states and a skipped Check cannot certify this pull request.
+for incomplete in 'pass\tScanner\turl\n' 'pass\tCheck\turl\nunknown\tScanner\turl\n' 'skipping\tCheck\turl\npass\tScanner\turl\n'; do
+  out=$(STUB_CHECKS="$incomplete" run) && fail "incomplete checks passed: $incomplete"
+  echo "$out" | grep -q 'unavailable\|unknown' || fail "unverified result was not explained: $out"
+done
+
 # A skipped check is not counted as passed.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\nskipping\tDeploy\thttps://example.com/3\n' run) \
   || fail "a skipped check made it exit non-zero: $out"

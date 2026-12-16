@@ -41,7 +41,7 @@ result() { printf '{"type":"result","is_error":false,%s"result":"%s","total_cost
 ran='"local_command":"code_review",'
 case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
-  # The built-in can put a notice before its findings.
+  # A built-in that ignored the scope cannot certify either a clean report or findings.
   clear) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\n(none)' ;;
   nested) echo '{"is_error":true,"local_command":"code_review","metadata":{"is_error":false},"result":"(none)"}' ;;
   failed) echo '{"type":"result","is_error":true,"local_command":"code_review","result":"(none)"}' ;;
@@ -105,10 +105,10 @@ expect() {
 
 expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
-expect claude 0 clear 'no findings'
+expect claude nonzero clear 'REVIEW.md was not followed'
 expect claude nonzero nested 'failed result'
 expect claude nonzero failed 'failed result'
-expect claude 0 notice 'Claude Code 2.1.345, 1 finding.'
+expect claude nonzero notice 'REVIEW.md was not followed'
 expect claude 0 listed 'open C:\new.txt, not C:\n.'
 expect claude 0 listed '1 finding.'
 expect claude 0 none 'bug-review: Claude Code 2.1.345, no findings.'
@@ -201,6 +201,10 @@ rm -f "$work/args.claude"
 expect 'claude codex' 0 none 'Codex 0.177.4' --agent codex
 [ ! -f "$work/args.claude" ] || problem "ran Claude Code for Codex"
 expect claude nonzero none 'codex is not installed' --agent codex
+# The feature branch can contain REVIEW.md before the default branch does.
+git -C "$repo" branch unscoped "$(git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree "$(git -C "$repo" mktree </dev/null)" -m unscoped)"
+out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude unscoped 2>&1) && problem "Claude reviewed without default-branch scope: $out"
+case "$out" in *unscoped:REVIEW.md*) ;; *) problem "missing default-branch scope was not reported: $out" ;; esac
 # REVIEW.md sets the scope of both reviewers, so a review without it stops.
 rm "$repo/REVIEW.md"
 expect claude nonzero none 'REVIEW.md is missing'
