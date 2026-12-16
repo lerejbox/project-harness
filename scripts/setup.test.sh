@@ -76,10 +76,15 @@ case "$1" in
       esac
       exit 0 ;;
     esac
+    case "$*" in *actions/policies*)
+      cat > "$GH_LOG.policy"
+      exit "${GH_STUB_POLICY:-0}" ;;
+    esac
     # A free plan refuses rulesets on a private repo, reading them as well as adding one.
     [ "${GH_STUB_RULESET:-ok}" = ok ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
     case "$*" in
       *POST*)
+        cat > "$GH_LOG.rules"
         basename "$PWD" >> "$GH_REMOTES/rulesets"
         [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] && echo "ruleset added after the push" >> "$GH_LOG" ;;
       # The status checks a branch's rules require: GH_STUB_RULES holds those of a ruleset under another name.
@@ -108,6 +113,9 @@ new_project() { # name, then any extra flags
 out=$(new_project demo) || fail "setup --new exited non-zero: $out"
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
+for rule in pull_request non_fast_forward deletion required_status_checks; do
+  grep -q "\"type\": \"$rule\"" "$GH_LOG.rules" || fail "missing default branch rule $rule"
+done
 grep -qx "repo create demo --template lerejbox/project-harness --private --clone" "$GH_LOG" \
   || fail "setup --new did not create a private repo from the template; gh calls: $(cat "$GH_LOG")"
 [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Demo" ] || fail "AGENTS.md title is not the project name: $(sed -n 1p "$repo/AGENTS.md")"
@@ -125,6 +133,15 @@ grep -q "^api -X POST repos/{owner}/{repo}/rulesets" "$GH_LOG" || fail "setup di
 [ "$(git -C "$repo" log -1 --format=%s)" = "Configure project-harness" ] || fail "setup's commit is not \"Configure project-harness\""
 # Once on, the ruleset blocks pushes to the default branch, so the push must come first.
 grep -qx "ruleset added after the push" "$GH_LOG" || fail "setup added the ruleset before pushing its commit"
+
+[ ! -e "$GH_LOG.policy" ] || fail "setup changed Actions policy in a private repo"
+out=$(new_project publicdemo --visibility public) || fail "public setup failed: $out"
+grep -qF '"include":[".github/workflows/harness.yml"],"exclude":[]' "$GH_LOG.policy" &&
+  grep -qF '"allowed_events":["pull_request_target"]' "$GH_LOG.policy" &&
+  grep -q Harness "$GH_LOG.rules" || fail "public repo needs scoped Harness policy and both checks"
+out=$(GH_STUB_POLICY=1 new_project refusedpolicy --visibility public) || fail "policy refusal: $out"
+echo "$out" | grep -q 'Settings > Actions' && grep -q Check "$GH_LOG.rules" &&
+  ! grep -q Harness "$GH_LOG.rules" || fail "policy refused without safe manual recovery: $out"
 
 # The same answers give the same files.
 out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
@@ -275,7 +292,7 @@ out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify pa
 says_fold_claude_md "$out" || fail "setup --verify did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
 printf '@AGENTS.md\n' > "$repo/CLAUDE.md"
 out=$(cd "$repo" && bash scripts/check 2>&1) || fail "scripts/check failed on a CLAUDE.md that only imports AGENTS.md: $out"
-rm "$repo/CLAUDE.md"
+git -C "$repo" checkout -- CLAUDE.md
 mkdir -p "$repo/packages/web"
 printf '# Web notes\n' > "$repo/packages/web/CLAUDE.md"
 out=$(cd "$repo" && bash scripts/check 2>&1) && fail "scripts/check passed with a CLAUDE.md in a subfolder"
