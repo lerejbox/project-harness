@@ -149,7 +149,7 @@ grep -q -- "-X PUT" "$GH_LOG" && fail "rerunning setup with --yes turned on the 
 out=$(GH_STUB_DEPENDABOT=refused new_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
 echo "$out" | grep -q "Must have admin rights" || fail "setup did not show GitHub's refusal of Dependabot: $out"
 echo "$out" | grep -q "^Done" || fail "setup did not finish after GitHub refused Dependabot: $out"
-# A refused read is reported as unread with GitHub's error, never as off, and a rerun falls back to yes.
+# A refused read is reported as unread with GitHub's error, never as off, and a rerun leaves both settings alone.
 out=$(cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --verify 2>&1)
 echo "$out" | grep -q "could not read the Dependabot settings: gh: Must have admin rights" \
   || fail "setup --verify did not say it could not read the Dependabot settings, with GitHub's error: $out"
@@ -157,8 +157,14 @@ echo "$out" | grep -q "Dependabot alerts and security updates: off" && fail "set
 : > "$GH_LOG"
 (cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --yes >/dev/null 2>&1 </dev/null) \
   || fail "rerunning setup when GitHub refused the Dependabot read failed"
-grep -qx "api -X PUT repos/{owner}/{repo}/automated-security-fixes" "$GH_LOG" \
-  || fail "rerunning setup when GitHub refused the Dependabot read did not fall back to yes; gh calls: $(cat "$GH_LOG")"
+grep -Eq 'api -X (PUT|DELETE) .*/(vulnerability-alerts|automated-security-fixes)' "$GH_LOG" && fail "setup changed unreadable Dependabot settings"
+
+# Declining setup leaves existing protections in place.
+: > "$GH_LOG"
+out=$(cd "$repo" && bash scripts/setup --yes --dependabot no 2>&1) || fail "declining Dependabot failed: $out"
+grep -Eq 'api -X (PUT|DELETE) .*/(vulnerability-alerts|automated-security-fixes)' "$GH_LOG" && fail "declining Dependabot changed existing protections"
+echo "$out" | grep -q "Dependabot alerts and security updates: on" || fail "declining Dependabot disabled protection"
+echo "$out" | grep -q "Settings" || fail "setup did not show where to disable Dependabot with approval"
 bash "$setup" --help | grep -q -- "--dependabot yes|no" || fail "setup --help does not list --dependabot"
 
 # A missing prerequisite stops setup before it creates anything.
