@@ -44,6 +44,7 @@ ran='"local_command":"code_review",'
 case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
   # A built-in that ignored the scope cannot certify either a clean report or findings.
+  quoted) result "$ran" 'app.py:1 — important — mishandles REVIEW.md was not followed: notices.' ;;
   disguised) result "$ran" 'REVIEW.md was not followed: app.py:1 — important — example' ;;
   clear) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\n(none)' ;;
   nested) echo '{"is_error":true,"local_command":"code_review","metadata":{"is_error":false},"result":"(none)"}' ;;
@@ -109,6 +110,7 @@ expect() {
 expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
 TEST_VERSION=2.1.332 expect claude nonzero none '2.1.333'
+expect claude 0 quoted '1 finding.'
 expect claude nonzero disguised 'REVIEW.md was not followed'
 expect claude nonzero clear 'REVIEW.md was not followed'
 expect claude nonzero nested 'failed result'

@@ -11,7 +11,7 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
 # gh pr checks: --json prints STUB_CHECKS (bucket, name, link, workflow per line, tab-separated, as the
 # script's --jq asks); --watch exits with STUB_WATCH_EXIT.
-# The head commit's workflow runs print STUB_RUNS (workflow id, created at, conclusion, name, link per line).
+# The head commit's workflow runs print STUB_RUNS (workflow id, created at, conclusion, name, link, path, event per line).
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
@@ -20,7 +20,8 @@ case "$*" in
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
   "pr view 5 --json headRefOid"*) echo abc123 ;;
-  "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_RUNS:-}" ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_RUNS:-}"
+    [ -n "${NO_CHECK_RUN:-}" ] || printf '9\t2026-12-16T10:00:00Z\tsuccess\tCheck\thttps://example.com/1\t.github/workflows/check.yml\tpull_request\n' ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -64,6 +65,7 @@ unverified() {
   out=$(STUB_CHECKS="$1" run) && fail "incomplete checks passed: $1"
   echo "$out" | grep -q "$2" || fail "expected $2 for $1: $out"
 }
+NO_CHECK_RUN=1 STUB_RUNS='8\t2026-12-16T10:00:00Z\tsuccess\tCheck\turl\t.github/workflows/other.yml\tpull_request\n' unverified 'pass\tCheck\turl\tCheck\n' 'unavailable'
 unverified 'pass\tScanner\turl\n' 'unavailable'
 unverified 'pass\tCheck\turl\tCheck\nunknown\tScanner\turl\n' 'unknown'
 unverified 'skipping\tCheck\turl\tCheck\npass\tCheck\turl\tOther\n' 'unavailable'
