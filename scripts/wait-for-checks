@@ -88,6 +88,19 @@ if [ -n "$unstarted" ]; then
   echo "wait-for-checks: $n workflow$([ "$n" -eq 1 ] || echo s) failed to start: $(printf '%s\n' "$unstarted" | cut -f1 | join)"
   exit 1
 fi
+# Only a completed Check can certify the change. Other checks can report first.
+if printf '%s\n' "$checks" | awk -F '\t' '$1 !~ /^(pass|fail|cancel|skipping)$/ || !$2 { bad=1 } END { exit !bad }'; then
+  echo "wait-for-checks: unknown check result. Inspect gh pr checks $pr."
+  exit 1
+fi
+if [ -n "$(in_bucket cancel)" ]; then
+  echo "wait-for-checks: cancelled checks: $(in_bucket cancel | join)"
+  exit 1
+fi
+if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && ($1 == "pass" || $1 == "fail") { found=1 } END { exit !found }'; then
+  echo "wait-for-checks: Check is unavailable. Inspect gh pr checks $pr."
+  exit 1
+fi
 if [ -n "$failed" ]; then
   echo "wait-for-checks: $(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
   exit 1
