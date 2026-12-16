@@ -61,23 +61,29 @@ for _ in $(seq "$attempts"); do
   [ -n "$checks" ] && break
   sleep "$pause"
 done
-# --watch returns once the checks it knows of finish. A check can register late, or watch can stop
-# on an error, so it runs again while any check is pending.
-for _ in 1 2 3; do
-  [ -n "$checks" ] || break
-  watch_error=$(github_read pr checks "$pr" --watch --interval 15 2>&1 >/dev/null)
+read_workflows() {
+  # A workflow that fails at startup (invalid, or blocked by an Actions policy) reports no check, so gh pr checks
+  # cannot show it: read the head commit's workflow runs, and take each workflow's newest run.
+  head=$(github_read pr view "$pr" --json headRefOid --jq .headRefOid) &&
+    runs=$(github_read api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
+      --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv') ||
+    { echo "wait-for-checks: gh could not read the workflow runs of pull request $pr (its error is above)."; exit 3; }
+  unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
+    awk -F '\t' '!seen[$1]++ && $3 == "startup_failure" { print $4 "\t" $5 }')
+}
+read_workflows
+watch_error=
+# One watch, with the same retry policy as other reads. Always verify its result afresh.
+if [ -z "$unstarted" ] && [ -z "$(in_bucket cancel)" ] && [ -n "$(in_bucket pending)" ]; then
+  watch_error=$(github_read pr checks "$pr" --watch --interval 15 2>&1 >/dev/null) || {
+    if [ -n "$watch_error" ]; then
+      echo "wait-for-checks: gh pr checks --watch failed: $watch_error"
+      exit 3
+    fi
+  }
   read_checks
-  [ -z "$(in_bucket pending)" ] && break
-done
-
-# A workflow that fails at startup (invalid, or blocked by an Actions policy) reports no check, so gh pr checks
-# cannot show it: read the head commit's workflow runs, and take each workflow's newest run.
-head=$(github_read pr view "$pr" --json headRefOid --jq .headRefOid) &&
-  runs=$(github_read api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
-    --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv') ||
-  { echo "wait-for-checks: gh could not read the workflow runs of pull request $pr (its error is above)."; exit 3; }
-unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
-  awk -F '\t' '!seen[$1]++ && $3 == "startup_failure" { print $4 "\t" $5 }')
+  read_workflows
+fi
 
 failed=$(printf '%s\n' "$checks" | awk -F '\t' '$1 == "fail" || $1 == "cancel"')
 pending=$(in_bucket pending)
@@ -104,7 +110,6 @@ if [ -z "$checks" ]; then
 fi
 
 if [ -n "$pending" ]; then
-  [ -z "$watch_error" ] || echo "gh pr checks --watch said: $watch_error"
   echo "wait-for-checks: $(printf '%s\n' "$pending" | count) of $total checks still pending: $(printf '%s\n' "$pending" | join)"
   exit 3
 fi
