@@ -56,7 +56,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Start both sub-agents
 
-Start both in parallel, in the foreground, and wait for both reports. Where your agent cannot run two sub-agents at once, run them one after the other, each with its own fresh context.
+Start both in parallel, in the foreground, and wait for both reports. Where your agent cannot run two sub-agents at once, run them one after the other.
 
 When a sub-agent cannot be started with a fresh context, or ends without a report, stop and tell the user which axis did not run. Your own context has seen the change being made, so a review written there is not independent.
 

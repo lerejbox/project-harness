@@ -27,10 +27,10 @@ answer=$(mktemp)
 log=$(mktemp)
 trap 'rm -f "$output" "$answer" "$log"' EXIT
 
-# Runs a reviewer command in the background with a 15-minute limit, kept by hand because stock macOS has no
-# timeout(1). The timer is stopped when the review ends, and checks the review once a second, so it also ends by
-# itself if the stop is lost (a process still starting can miss a signal on Windows). Either way nothing outlives
-# the script by more than a second to hold its caller open.
+# Runs a reviewer command in the background, and stops unless it exits 0 within 15 minutes. The limit is kept by
+# hand because stock macOS has no timeout(1). The timer is stopped when the review ends, and checks the review once
+# a second, so it also ends by itself if the stop is lost (a process still starting can miss a signal on Windows).
+# Either way nothing outlives the script by more than a second to hold its caller open.
 run_limited() {
   "$@" < /dev/null > "$output" 2> "$log" &
   local review=$!
@@ -43,68 +43,67 @@ run_limited() {
   ) >/dev/null 2>&1 &
   local timer=$!
   wait "$review"
-  status=$?
+  local status=$?
   kill "$timer" 2>/dev/null
   wait "$timer"
+  [ "$status" -eq 0 ] || stop "$1 exited $status (143 means it ran past 15 minutes and was stopped):
+$(tail -n 20 "$log")"
 }
 
-state() { git rev-parse HEAD; git status --porcelain; }
-before=$(state)
+# Each reviewer runs, then sets $reviewer (its name and version) and $out (its answer as text).
+claude_review() {
+  # On Windows, Claude Code looks for Git Bash only where Git usually installs; where it finds none, the review
+  # gets no Bash tool and the git guardrail hook blocks every git command. Hand it the Git Bash running this script.
+  if [ -z "${CLAUDE_CODE_GIT_BASH_PATH:-}" ] && command -v cygpath >/dev/null 2>&1; then
+    CLAUDE_CODE_GIT_BASH_PATH=$(cygpath -w "$BASH")
+    export CLAUDE_CODE_GIT_BASH_PATH
+  fi
+  # MSYS_NO_PATHCONV=1: Git Bash on Windows otherwise turns /code-review into a path, and Claude Code runs a free-form prompt.
+  # --permission-mode default: a worker's own or a bypass mode does not carry over; in -p, edits are denied, not asked.
+  # --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
+  # The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
+  MSYS_NO_PATHCONV=1 run_limited claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config --output-format json
+  reviewer="Claude Code $(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')"
+  local json
+  json=$(cat "$output")
+  # Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
+  case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
+$json" ;; esac
+  # The answer is the JSON string "result", with its escapes undone well enough to read; \\ goes first, as
+  # \001, so an escaped backslash before an n stays a backslash.
+  out=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
+    awk '{gsub(/\\\\/, "\001"); gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print}')
+}
 
-case $agent in
-  claude)
-    # On Windows, Claude Code looks for Git Bash only where Git usually installs; where it finds none, the review
-    # gets no Bash tool and the git guardrail hook blocks every git command. Hand it the Git Bash running this script.
-    if [ -z "${CLAUDE_CODE_GIT_BASH_PATH:-}" ] && command -v cygpath >/dev/null 2>&1; then
-      CLAUDE_CODE_GIT_BASH_PATH=$(cygpath -w "$BASH")
-      export CLAUDE_CODE_GIT_BASH_PATH
-    fi
-    # MSYS_NO_PATHCONV=1: Git Bash on Windows otherwise turns /code-review into a path, and Claude Code runs a free-form prompt.
-    # --permission-mode default: a worker's own or a bypass mode does not carry over; in -p, edits are denied, not asked.
-    # --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
-    # The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
-    MSYS_NO_PATHCONV=1 run_limited claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config --output-format json
-    reviewer="Claude Code $(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')"
-    ;;
-  codex)
-    # Codex has no built-in review that takes both a range and a brief, so it gets the built-in's objective in full:
-    # the range, REVIEW.md, and the built-in's answer format, which the checks below read for both reviewers.
-    brief="Review the commits since $base for bugs. Read them with \`git diff $base...HEAD\`; read any other file you need. Change no files.
+codex_review() {
+  # Codex has no built-in review that takes both a range and a brief, so it gets the built-in's objective in full:
+  # the range, REVIEW.md, and the built-in's answer format, which the checks below read for both reviewers.
+  local brief="Review the commits since $base for bugs. Read them with \`git diff $base...HEAD\`; read any other file you need. Change no files.
 
-$(cat "$(git rev-parse --show-toplevel)/REVIEW.md" 2>/dev/null)
+$(cat "$review_md")
 
 Answer with one line per finding, in this form, and nothing else:
 <file>:<line> — <severity> — <what is wrong, and the input or state that shows it>
 <severity> is important (a bug the change adds or makes worse), pre_existing (a bug that was there before the change) or nit (a minor issue).
 When you find nothing, answer exactly: (none)"
-    # --ephemeral and --ignore-user-config: a fresh session that the user's config, MCP servers and model choice stay out of.
-    # --sandbox read-only: its commands can read the repo but change nothing and reach no network; in exec nothing is asked.
-    # --disable: no connectors or plugins, no sub-agents, no memories of earlier sessions, no browser or computer use.
-    run_limited codex exec --ephemeral --ignore-user-config --sandbox read-only --color never \
-      --disable apps --disable plugins --disable multi_agent --disable memories \
-      --disable browser_use --disable in_app_browser --disable computer_use \
-      -o "$answer" "$brief"
-    reviewer="Codex $(codex --version | sed -n '1s/^[^0-9]*\([0-9][0-9.]*\).*/\1/p')"
-    ;;
-esac
+  # --ephemeral and --ignore-user-config: a fresh session that the user's config, MCP servers and model choice stay out of.
+  # --sandbox read-only: its commands can read the repo but change nothing and reach no network; exec asks nothing.
+  # --disable: no connectors or plugins, no sub-agents, no memories of earlier sessions, no browser or computer use.
+  run_limited codex exec --ephemeral --ignore-user-config --sandbox read-only --color never \
+    --disable apps --disable plugins --disable multi_agent --disable memories \
+    --disable browser_use --disable in_app_browser --disable computer_use \
+    -o "$answer" "$brief"
+  reviewer="Codex $(codex --version | sed -n '1s/^[^0-9]*\([0-9][0-9.]*\).*/\1/p')"
+  out=$(tr -d '\r' < "$answer")
+}
 
-[ "$status" -eq 0 ] || stop "$agent exited $status (143 means it ran past 15 minutes and was stopped):
-$(tail -n 20 "$log")"
+# REVIEW.md sets what the review reports: Claude Code reads it from the default branch, Codex from its brief.
+review_md="$(git rev-parse --show-toplevel)/REVIEW.md"
+[ -f "$review_md" ] || stop "REVIEW.md is missing from the repository root, so the review has no scope. Restore it from the template."
+state() { git rev-parse HEAD; git status --porcelain; }
+before=$(state)
+"${agent}_review"
 [ "$(state)" = "$before" ] || stop "the review changed files or HEAD. See git status."
-
-case $agent in
-  claude)
-    json=$(cat "$output")
-    # Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
-    case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
-$json" ;; esac
-    # The answer is the JSON string "result", with its escapes undone well enough to read; \\ goes first, as
-    # \001, so an escaped backslash before an n stays a backslash.
-    out=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
-      awk '{gsub(/\\\\/, "\001"); gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print}')
-    ;;
-  codex) out=$(tr -d '\r' < "$answer") ;;
-esac
 [ -n "$out" ] || stop "the review returned nothing."
 # Each finding is "<file>:<line> — <severity> — <text>", at times as a list item with the location in backticks.
 count=$(printf '%s\n' "$out" | grep -Ec '^(- )?`?[^[:space:]`]+:[0-9]+`? — (important|pre_existing|nit) — ')

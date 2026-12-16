@@ -171,6 +171,9 @@ done
 rm -f "$work/args.claude" "$work/args.codex"
 expect 'claude codex' 0 none 'Claude Code 2.1.345'
 [ -f "$work/args.codex" ] && problem "with both installed, codex ran instead of Claude Code"
+# REVIEW.md sets the scope of both reviewers, so a review without it stops.
+rm "$repo/REVIEW.md"
+expect claude nonzero none 'REVIEW.md is missing'
 expect 'claude codex' 0 none 'Codex 0.177.4' --agent codex
 expect codex nonzero none 'claude is not installed' --agent claude
 expect none nonzero none 'neither Claude Code nor Codex is installed'

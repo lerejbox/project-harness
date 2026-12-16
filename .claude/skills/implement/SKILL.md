@@ -27,7 +27,7 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 
 1. Run `git fetch origin` and merge `origin/<default branch>` into the issue's branch, keeping what both sides need, and rerun the affected tests.
 2. Review the change with two independent reviews at once, each run once:
-   - Start `bash scripts/bug-review origin/<default branch>` in the background. It looks for bugs in a fresh session that changes nothing: Claude Code's built-in `/code-review`, or Codex where Claude Code is not installed.
+   - Start `bash scripts/bug-review origin/<default branch>` in the background. It looks for bugs.
    - Follow the `standards-review` skill (`.claude/skills/standards-review/SKILL.md`), using `origin/<default branch>` as the fixed point and the issue as its issue.
 
    When either review ends without its report (`scripts/bug-review` exits non-zero, or `standards-review` stops), stop and report what it said to the user: a pull request goes out only with both reviews. Once both have reported, fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. A `pre_existing` finding is a bug the change did not add: file it as a related issue instead.
