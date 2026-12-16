@@ -43,7 +43,6 @@ case "$*" in
     fi
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
-  "pr view 5 --json headRefName"*) echo issue-5 ;;
   "api repos/{owner}/{repo}/pulls/5 --jq"*) printf 'issue-5\t%s\t2026-12-01T12:00:00Z\n' "$(printf '%b\n' "$COMMITS" | grep -c .)" ;;
   "api repos/{owner}/{repo}/pulls/5/commits?per_page=100 --paginate"*) printf '%b\n' "$COMMITS" ;;
   "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -F per_page=100 --paginate"*)
@@ -56,6 +55,9 @@ case "$*" in
       printf '%b' "${HISTORY:-}" | awk -F '\t' 'NF == 2 { print $0 "\t" NR "\t1\tfailure"; next } { print }'
     fi ;;
   "api repos/{owner}/{repo}/actions/runs/7"[12]"/attempts/1 "*) echo failure ;;
+  "api repos/{owner}/{repo}/commits/ccc/check-runs?"*)
+    if [[ $* == *".app.slug"* ]]; then echo https://github.com/o/r/actions/runs/87/job/1; else echo failure; fi ;;
+  "api repos/{owner}/{repo}/actions/runs/87 "*) echo workflow_dispatch ;;
   "api repos/{owner}/{repo}/commits/aaa/check-runs?filter=all&per_page=100 --paginate"*) printf 'failure\nsuccess\n' ;;
   "api repos/{owner}/{repo}/commits/bbb/statuses?per_page=100 --paginate"*) printf 'success\nerror\n' ;;
   "api repos/{owner}/{repo}/commits/"*) echo success ;;
@@ -188,6 +190,9 @@ STUB_CHECKS=$failed_check RERUNS=1 expect_exit 3 '3 distinct failed revisions.*s
 STUB_CHECKS=$failed_check MIXED=1 expect_exit 3 '3 distinct failed revisions.*stop'
 # Two earlier revisions have only push or external results, without a pull_request workflow row.
 STUB_CHECKS=$failed_check HISTORY='1\n5\tabc123\n' COMMITS='aaa\nbbb\nabc123' expect_exit 3 '3 distinct failed revisions.*stop'
+# A manual workflow on the same revision cannot consume a fix.
+STUB_CHECKS=$failed_check HISTORY='3\n5\tccc\t8\t1\tsuccess\n5\tccc\t9\t1\tsuccess\n5\tabc123\n' COMMITS='ccc\nabc123' expect_exit 1 '1 distinct failed'
+[ "$(grep -c 'commits/ccc/check-runs' "$TRACE")" = 1 ] || fail "duplicate history lookup"
 startup='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\turl\n'
 STUB_CHECKS='' STUB_RUNS=$startup expect_exit 3 'failed to start'
 STUB_CHECKS='pending\tCheck\turl\tCheck\n' STUB_RUNS=$startup expect_exit 3 'failed to start'
