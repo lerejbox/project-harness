@@ -29,7 +29,7 @@ if [ "$1 $2" = "$TEMP_READ" ]; then
   fi
 fi
 case "$*" in
-  "pr checks 5 --watch"*) exit "${STUB_WATCH_EXIT:-0}" ;;
+  "pr checks 5 --watch"*) if [ "$WATCH_ERROR" ]; then echo 'HTTP 502' >&2; exit 1; fi; exit "${STUB_WATCH_EXIT:-0}" ;;
   "pr checks 5 --json"*)
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
@@ -66,6 +66,10 @@ out=$(TEMP_READ='pr view' STUB_CHECKS='pass\tCheck\turl\tCheck\n' run) || fail "
 out=$(TEMP_READ='pr checks' ALWAYS=yes run)
 [ "$?" = 3 ] && [ "$(cat "$TRACE")" = $'pr checks\nsleep 30\npr checks' ] ||
   fail "temporary error did not stop after one retry: $out $(cat "$TRACE")"
+
+out=$(WATCH_ERROR=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
+[ "$?" = 3 ] && [ "$(grep -c '^sleep 30$' "$TRACE")" = 1 ] ||
+  fail "a failing watch received more than one retry: $out $(cat "$TRACE")"
 
 # Shorten the real deadline. A stuck read must leave room for exactly one final snapshot.
 out=$(WAIT_FOR_CHECKS_TIMEOUT_SECONDS=3 STALL=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
