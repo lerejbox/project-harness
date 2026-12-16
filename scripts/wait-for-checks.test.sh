@@ -44,6 +44,8 @@ case "$*" in
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
   "pr view 5 --json headRefName"*) echo issue-5 ;;
+  "api repos/{owner}/{repo}/pulls/5 --jq"*) printf 'issue-5\t%s\t2026-12-01T12:00:00Z\n' "$(printf '%b\n' "$COMMITS" | grep -c .)" ;;
+  "api repos/{owner}/{repo}/pulls/5/commits?per_page=100 --paginate"*) printf '%b\n' "$COMMITS" ;;
   "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -F per_page=100 --paginate"*)
     [ -z "${HISTORY_ERROR:-}" ] || exit 1
     if [ -n "${RERUNS:-}" ]; then
@@ -66,6 +68,7 @@ STUB
 printf '#!/usr/bin/env bash\necho "sleep $1" >> "$TRACE"\n' > "$stub/sleep"
 chmod +x "$stub/gh" "$stub/sleep"
 
+export COMMITS=abc123
 export TRACE="$stub/trace"
 run() { : > "$TRACE"; rm -f "$TRACE.once" "$TRACE.read"; PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
 
@@ -183,6 +186,8 @@ STUB_CHECKS=$failed_check HISTORY='2\n?\taaa\n5\tabc123\n' expect_exit 3 'histor
 STUB_CHECKS=$failed_check RERUNS=1 expect_exit 3 '3 distinct failed revisions.*stop'
 # A push check and an external commit status failed on two otherwise successful heads.
 STUB_CHECKS=$failed_check MIXED=1 expect_exit 3 '3 distinct failed revisions.*stop'
+# Two earlier revisions have only push or external results, without a pull_request workflow row.
+STUB_CHECKS=$failed_check HISTORY='1\n5\tabc123\n' COMMITS='aaa\nbbb\nabc123' expect_exit 3 '3 distinct failed revisions.*stop'
 startup='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\turl\n'
 STUB_CHECKS='' STUB_RUNS=$startup expect_exit 3 'failed to start'
 STUB_CHECKS='pending\tCheck\turl\tCheck\n' STUB_RUNS=$startup expect_exit 3 'failed to start'
