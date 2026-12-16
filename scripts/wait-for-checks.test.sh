@@ -20,21 +20,8 @@ if [ "$STALL" = yes ] && [ "$1 $2" = 'pr checks' ] && [ ! -e "$TRACE.once" ]; th
   /bin/sleep 5
   echo 'stalled read completed' >> "$TRACE"
 fi
-if [ "$1 $2" = "$TEMP_READ" ]; then
-  if [ "$ALWAYS" = yes ] || [ ! -e "$TRACE.once" ]; then
-    touch "$TRACE.once"
-    echo 'partial response'
-    echo 'HTTP 503: Service Unavailable' >&2
-    exit 1
-  fi
-fi
 case "$*" in
   "pr checks 5 --watch"*)
-    if [ "$WATCH_ERROR" ] && { [ "$WATCH_ERROR" = yes ] || [ ! -e "$TRACE.once" ]; }; then
-      touch "$TRACE.once"
-      echo 'HTTP 502' >&2
-      exit 1
-    fi
     exit "${STUB_WATCH_EXIT:-0}" ;;
   "pr checks 5 --json"*)
     if [ "$SECOND_CHECKS" ]; then
@@ -74,22 +61,14 @@ export COMMITS=abc123
 export TRACE="$stub/trace"
 run() { : > "$TRACE"; rm -f "$TRACE.once" "$TRACE.read"; PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
 
-# Only the failed read repeats, once, after 30 seconds. Discard the partial first response.
-out=$(TEMP_READ='pr view' STUB_CHECKS='pass\tCheck\turl\tCheck\n' run) || fail "temporary read failed: $out"
-[ "$(grep -c '^pr view$' "$TRACE")" = 2 ] && [ "$(grep -c '^sleep 30$' "$TRACE")" = 1 ] &&
-  [ "$(tail -4 "$TRACE" | head -3)" = $'pr view\nsleep 30\npr view' ] || fail "unexpected retry sequence: $(cat "$TRACE")"
-out=$(TEMP_READ='pr checks' ALWAYS=yes run)
-[ "$?" = 3 ] && [ "$(cat "$TRACE")" = $'pr checks\nsleep 30\npr checks' ] ||
-  fail "temporary error did not stop after one retry: $out $(cat "$TRACE")"
+# A temporary read error stops immediately.
+out=$(STUB_ERROR='HTTP 503: Service Unavailable' run)
+[ "$?" = 3 ] && [ "$(cat "$TRACE")" = 'pr checks' ] || fail "unexpected retry: $out $(cat "$TRACE")"
 
-out=$(WATCH_ERROR=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
-[ "$?" = 3 ] && [ "$(grep -c '^sleep 30$' "$TRACE")" = 1 ] ||
-  fail "a failing watch received more than one retry: $out $(cat "$TRACE")"
-
-# A recovered watch can report a failed check. A cancelled watch cannot certify success.
-out=$(WATCH_ERROR=once STUB_WATCH_EXIT=1 STUB_CHECKS='pending\tCheck\turl\tCheck\n' \
+# A failed watch requires a confirmed failure. A cancelled watch cannot certify success.
+out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='pending\tCheck\turl\tCheck\n' \
   SECOND_CHECKS='fail\tCheck\turl\tCheck\n' HISTORY='1\n5\tabc123\n' run)
-[ "$?" = 1 ] && echo "$out" | grep -q '1 distinct failed' || fail "retry masked verified failure: $out"
+[ "$?" = 1 ] && echo "$out" | grep -q '1 distinct failed' || fail "watch masked verified failure: $out"
 out=$(STUB_WATCH_EXIT=2 STUB_CHECKS='pending\tCheck\turl\tCheck\n' SECOND_CHECKS='pass\tCheck\turl\tCheck\n' run)
 [ "$?" = 3 ] || fail "unexplained watch cancellation passed: $out"
 
