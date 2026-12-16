@@ -5,7 +5,7 @@ set -u
 script="$(cd "$(dirname "$0")" && pwd)/bug-review"
 # A git hook exports GIT_DIR and its kin; inherited, the temporary repository's git commands would change this one.
 for name in $(env | sed -n 's/^\(GIT_[A-Za-z_]*\)=.*/\1/p'); do unset "$name"; done
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 fail=0
 problem() { echo "FAIL: $*" >&2; fail=1; }
@@ -43,6 +43,7 @@ case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
   # The built-in can put a notice before its findings.
   clear) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\n(none)' ;;
+  nested) echo '{"is_error":true,"local_command":"code_review","metadata":{"is_error":false},"result":"(none)"}' ;;
   failed) echo '{"type":"result","is_error":true,"local_command":"code_review","result":"(none)"}' ;;
   notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
   # It also writes findings as a list with the location in backticks, and a JSON-escaped backslash stays one.
@@ -105,6 +106,7 @@ expect() {
 expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
 expect claude 0 clear 'no findings'
+expect claude nonzero nested 'failed result'
 expect claude nonzero failed 'failed result'
 expect claude 0 notice 'Claude Code 2.1.345, 1 finding.'
 expect claude 0 listed 'open C:\new.txt, not C:\n.'
