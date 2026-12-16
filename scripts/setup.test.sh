@@ -86,7 +86,16 @@ case "$1" in
         [ "${GH_STUB_POLICY:-0}" = 0 ] || exit 1
         touch "$project.event"; exit 0 ;;
       *actions/policies/42*) echo "${GH_STUB_EVENT:-exact}"; exit 0 ;;
-      *actions/policies*) [ ! -f "$project.event" ] || echo 42; exit 0 ;;
+      *actions/policies/43*)
+        # Run the actual gh filter against a second policy, alongside Harness.
+        jq -r "$4" <<JSON
+{"enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/$GH_STUB_WORKFLOW"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["push"]}}]}
+JSON
+        exit $? ;;
+      *actions/policies*)
+        [ ! -f "$project.event" ] || echo 42
+        [ -z "${GH_STUB_WORKFLOW:-}" ] || echo 43
+        exit 0 ;;
     esac
     # A free plan refuses rulesets on a private repo, reading them as well as adding one.
     [ "${GH_STUB_RULESET:-ok}" = ok ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
@@ -161,6 +170,13 @@ echo "$out" | grep -q 'Settings > Actions' && echo "$out" | grep -q 'add Harness
 : > "$GH_LOG"
 out=$(cd "$work/publicdemo" && bash scripts/setup --yes 2>&1) || fail "existing policy: $out"
 grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "duplicated existing event policy"
+if command -v jq >/dev/null 2>&1; then
+  out=$(cd "$work/publicdemo" && GH_STUB_WORKFLOW=deploy.yml bash scripts/setup --yes 2>&1) || fail "unrelated policy blocked Harness: $out"
+  grep -q 'actions/policies/43' "$GH_LOG" || fail "second policy was not inspected"
+  out=$(cd "$work/publicdemo" && GH_STUB_WORKFLOW='*.yml' bash scripts/setup --yes 2>&1) && fail "ignored ambiguous workflow scope"
+  echo "$out" | grep -q 'Review existing event policy 43' || fail "missing overlap diagnostic"
+  grep -qE '(POST|PUT|PATCH|DELETE) .*/actions/policies' "$GH_LOG" && fail "changed existing policies"
+fi
 out=$(cd "$work/publicdemo" && GH_STUB_EVENT=review bash scripts/setup --yes 2>&1) && fail "accepted conflicting policy"
 grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "overrode conflicting policy"
 out=$(GH_STUB_POST=refused new_project norules) && fail "ruleset refusal returned success"
