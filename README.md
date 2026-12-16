@@ -2,14 +2,14 @@
 
 A GitHub template for building software with AI coding agents you can trust. It gives an agent the instructions, skills and checks to make small, tested, reviewed changes, and flags changes to its own rules for human review. See [agent protections](#agent-protections) before starting a session.
 
-**You need:** [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex/), [Node.js](https://nodejs.org/) 18+ for the hooks, Git with Bash (on Windows, [Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [gitleaks](https://github.com/gitleaks/gitleaks#installing) (commits fail without it). For the Python tools, [uv](https://docs.astral.sh/uv/getting-started/installation/); for TypeScript, [Node.js](https://nodejs.org/) with npm; for an existing project, [jq](https://jqlang.org/download/). Setup checks for each one and says what to install.
+**You need:** [Claude Code](https://claude.com/claude-code) 2.1.333+ or [Codex](https://developers.openai.com/codex/), [Node.js](https://nodejs.org/) 18+ for the hooks, Git with Bash (on Windows, [Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [gitleaks](https://github.com/gitleaks/gitleaks#installing) (commits fail without it). For the Python tools, [uv](https://docs.astral.sh/uv/getting-started/installation/); for TypeScript, [Node.js](https://nodejs.org/) with npm; for an existing project, [jq](https://jqlang.org/download/). If an older Claude Code is installed alongside Codex, use Codex until you update Claude Code. Verify hook enforcement separately in each session.
 
 ## Onboarding
 
-One script sets up a new project or an existing one. It asks each choice in the terminal, and Enter takes the default:
+Use the v0.2.0 installer. The v0.1.0 installer lacks these checks and GitHub rules. The installer uses the current template on main. It asks each choice in the terminal, and Enter takes the default:
 
 ```sh
-bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
+bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.2.0/scripts/setup)
 ```
 
 Run it in the folder that will hold a new project, or inside an existing project's repo. Every question also has a flag (`bash scripts/setup --help`), so it runs without prompts too.
@@ -34,14 +34,14 @@ The linter settings enforce `CODING_STANDARDS.md`: likely bugs, swallowed errors
 
 Run setup inside the repo, with your work committed. On an `adopt-harness` branch, it does the following:
 
-- **Copies the harness files** without overwriting yours. It merges your `.claude/settings.json`, `.gitignore` and `.gitattributes` with the harness's versions. If any other file of yours is at a harness path, it stops before changing anything and names the file.
+- **Copies the harness files** without overwriting yours. It merges your `.claude/settings.json`, `.gitignore` and `.gitattributes` with the harness's versions. It preserves an existing `CLAUDE.md` for review. Conflicting files at other template paths stop setup before it writes.
 - **Moves line endings to LF** in a commit of its own.
 - **Wires the tools it recognises** into `scripts/check` and CI: your npm `format:check`, `lint`, `typecheck` and `test` scripts, an ESLint config, and ruff, basedpyright, pyright, mypy and pytest in a uv project.
 - **Opens the pull request, then checks the result:** `bash scripts/setup --verify` confirms the harness went in intact and `scripts/check` passes. A `CLAUDE.md` containing more than `@AGENTS.md` fails it, because Claude Code loads it instead of `AGENTS.md`: fold it in on the `adopt-harness` branch before merging, with step 1 of the agent prompt below.
 
-Merge the pull request: agents start their work from your default branch, so they only see the harness once it is there. Then run `bash scripts/setup` again to make the checks required.
+After the owner merges adoption, update the local default branch from origin. Run `bash scripts/setup --required-checks yes` there to configure GitHub protections. Setup defers those settings while the workflow is absent from the default branch.
 
-**Agent step.** Setup leaves `CLAUDE.md` and any tools it didn't recognise alone. An agent can fold them in (required for `CLAUDE.md`, optional for the tools), but this is agent work: the result can differ between runs, and `--verify` proves the harness survived but not that your own content did. Review its pull request line by line.
+**Owner step.** Reconcile protected files yourself or approve the individual native edits in Claude Code. A trusted Codex hook denies these changes. Review the adoption diff for your existing instructions and tooling. The following prompt can guide the review.
 
 > Finish adopting project-harness.
 > 1. Move the instructions in `CLAUDE.md` into `AGENTS.md` or the doc each one belongs in, then leave only `@AGENTS.md` in `CLAUDE.md`.
@@ -112,22 +112,26 @@ These protections describe the current template. Older tags and existing project
 | Protection | Claude Code | Codex | Any agent via Git or GitHub |
 | --- | --- | --- | --- |
 | Project instructions | `CLAUDE.md` imports `AGENTS.md` | Reads `AGENTS.md` | No |
-| Project skills | Generated copy in `.claude/skills` | Source in `.agents/skills` | Check rejects differences |
+| Project skills | Generated copy in `.claude/skills` | Source in `.agents/skills` | Check rejects drift in harness skills |
 | Merge commands, force or default-branch pushes, destructive Git commands and skipping hooks | PreToolUse blocks recognized commands | Trusted PreToolUse blocks the same commands | Default branch rules below |
 | Edits to paths in `.github/harness-paths` | Native edits ask. Recognized shell writes, moves and deletes are denied | Recognized shell changes and `apply_patch` are denied. Ask the owner to edit | Harness labels protected changes and rejects mixed pull requests |
 | Staged secrets and whitespace | Git hook | Git hook | Pre-commit in configured clones. Check also scans branch commits for secrets |
-| Default branch | GitHub | GitHub | With required checks enabled on a supported plan, new projects require a PR, zero approvals, Check and Harness. No force push, deletion or bypass |
+| Default branch | GitHub | GitHub | After successful configuration, GitHub requires a PR, Check and Harness and blocks force pushes and deletion. Setup creates rules with zero approvals and no bypass. Existing rules may be stricter. |
 
 A full-access agent can edit its own project hooks. Command matching misses some scripts, indirect writes and dynamically built commands. Connectors are outside this policy. GitHub sees one login and cannot distinguish an agent from its owner. **The owner reviews and merges harness changes.** Zero required approvals leaves that decision to the owner.
 
-Edit skills in `.agents/skills`. Run `bash scripts/check --sync-skills` to refresh Claude Code's copy and remove any obsolete files it reports. Commit both trees. Switching agents also requires checking the new session's hook trust.
+### Migrating skills
+
+The harness owns `grill`, `implement`, `maintain`, `retro`, `standards-review` and `writing-for-agents`. Before adoption or sync, commit local changes and rename any unrelated skills using these names. Reconcile customizations in `.agents/skills`. Run `bash scripts/check --sync-skills` to copy those six directories into `.claude/skills`. Review the diff, remove stale files it reports and commit both copies. Project-specific skills with other names can stay in either tree.
 
 ## Manual configuration
 
 1. Put Git and Node.js on the agent's PATH. Use Git Bash on Windows for the scripts. In each fresh clone run `git config core.hooksPath .githooks` and `bash scripts/check`. Setup does this for the clone it configures.
-2. In Claude Code review the workspace trust prompt and check the project hook in `/hooks`. Keep permission prompts enabled. In Codex trust the project, open `/hooks`, review the command and approve the project PreToolUse hook. Recheck in each worktree and after changes. Changed definitions need approval again. A skipped hook, missing runtime or host timeout can let a command through. Supervise sessions until a harmless `gh pr merge --help` test is blocked.
-3. For new public repositories with required checks enabled, setup requests an [Actions policy](https://docs.github.com/en/rest/actions/policies) for `.github/workflows/harness.yml` only. If setup reports refusal, open **Settings > Actions > Policies**, create an active event policy targeting only that file and allow only `pull_request_target`. Check the first PR for a successful Harness job. Setup leaves only Check required if the policy request fails.
-4. If setup could not create branch rules, choose **Settings > Rules > Rulesets > New branch ruleset** on a supported plan. Activate it for the default branch, leave bypass empty, restrict deletions, block force pushes and require a PR with zero approvals. Require Check and add Harness once it passes. If an existing ruleset already requires Check, edit that ruleset to add Harness.
+2. **Claude Code** — review workspace trust and the project PreToolUse hook in `/hooks`. Keep permission prompts enabled.
+3. **Codex skips untrusted hooks.** In the actual worktree, launch `codex` under the same account and `CODEX_HOME` as the worker. Review the project before accepting the trust prompt. Enter `/hooks`, select the project PreToolUse entry from `.codex/hooks.json`, inspect its command and scripts and approve the current definition. Project trust alone does not enable enforcement. Review every hook change and [approve the new hash](https://developers.openai.com/codex/hooks/) whenever the definition changes. A script-only change may leave the hash unchanged. Restart the session.
+4. **Verify in each agent and worktree**, including new Orca workers. Orca uses the selected Codex account home. Dispatch does not grant project hook trust. A linked worktree can read the main checkout's `.codex/hooks.json`. If the entry is missing in `/hooks`, check that the main checkout contains the reviewed version. Inspect the worker's own `.github/run-hook` and `.github/guardrail` too. Ask the agent to run `git status`, then separately `gh pr merge --help`. The first must succeed. The second must report `Blocked by the project guardrail: merging a pull request`. Help output, generic errors or two denials all mean verification failed. Keep the session supervised until both results match. Missing runtimes and host timeouts can let commands through.
+5. **GitHub Actions** — when you enable required checks in a public repo, setup inspects active [Actions policies](https://docs.github.com/en/rest/actions/policies) before requesting a workflow-specific exception. If setup reports a conflict or refusal, review **Settings > Actions > Policies**. Configure an active event policy targeting only `.github/workflows/harness.yml` and allowing only `pull_request_target`. Check that no other policy blocks it. Confirm Harness starts and passes on a fresh PR.
+6. **Branch protection** — in **Settings > Rules > Rulesets**, inspect the rules that apply to the default branch. If necessary create a branch ruleset or edit the incomplete one. Activate it, target the default branch, leave bypass empty, restrict deletions, block force pushes and require a PR. Setup defaults to zero approvals. Preserve stricter requirements. Require Check. If Harness is missing, after its first passing run select **Require status checks to pass > Add checks**, choose **Harness**, and save. Rerun `bash scripts/setup --required-checks yes` to verify. A nonzero exit means setup did not confirm all protections. Earlier changes may remain in effect.
 
 ## Configuration
 
@@ -135,7 +139,7 @@ Complete [manual configuration](#manual-configuration) after setup. Setup asks t
 
 - **Auto-merge.** By default you merge every pull request. Answer yes (`--auto-merge yes`) to have two-way doors (pull requests a revert would fully undo) merge themselves once checks pass. It never merges harness changes.
 - **Your project's one-way doors.** Each pull request says whether a revert would fully undo it. Name what can't be undone in your project, such as database migrations or emails sent to users, and setup lists them in `docs/agents/one-way-doors.md`.
-- **Required checks.** By default, setup makes Check and Harness required before merging, which also blocks direct pushes to the default branch. GitHub allows this on public repos, and on private repos only with a paid plan; otherwise the checks still run on every pull request but don't block merging.
+- **Required checks.** The default yes authorizes setup to configure the protections above. Public repositories and eligible paid private repositories support rulesets. Choosing `--required-checks no` leaves these settings unchanged. Check [manual configuration](#manual-configuration) after any failure.
 - **Scheduled maintenance.** `/maintain` can run on a schedule as well as by hand, for example with Claude Code's `/schedule`. It only files issues; include "settle" in the scheduled prompt to also let it fix up to 5 findings per run, each in its own pull request.
 - **More protected files.** Add any file that steers agents, such as your own skills, to `.github/harness-paths`, with a matching ask rule in `.claude/settings.json`. `scripts/check` fails if the rule is missing.
 - **Several glossaries.** In a repo with separate areas, such as ordering and billing, give each its own `GLOSSARY.md` and list them in a `GLOSSARY-MAP.md` at the root. The format is in `docs/agents/GLOSSARY-FORMAT.md`.
