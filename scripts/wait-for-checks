@@ -9,33 +9,12 @@ set -u
 pr=${1:-}
 [[ $pr =~ ^[1-9][0-9]*$ ]] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
-# Retry just this read. A failed paginated request can have written partial results.
-github_read() {
-  local error output status
-  error=$work/read-error
-  if output=$(gh "$@" 2>"$error"); then
-    rm -f "$error"
-    printf '%s\n' "$output"
-    return 0
-  else
-    status=$?
-  fi
-  if [ "$final" = no ] && grep -Eiq 'HTTP (408|429|5[0-9][0-9])|connection reset|i/o timeout|TLS handshake timeout|temporary failure in name resolution' "$error"; then
-    rm -f "$error"
-    sleep 30 && gh "$@"
-    return
-  fi
-  cat "$error" >&2
-  rm -f "$error"
-  return "$status"
-}
-
 # Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.
 # A pull request with no checks yet gives an empty list; any other gh error ends the script.
 read_checks() {
   local error
   error=$work/check-error
-  if checks=$(github_read pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
+  if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
     rm -f "$error"
     return 0
   fi
@@ -66,8 +45,8 @@ done
 read_workflows() {
   # A workflow that fails at startup (invalid, or blocked by an Actions policy) reports no check, so gh pr checks
   # cannot show it: read the head commit's workflow runs, and take each workflow's newest run.
-  head=$(github_read pr view "$pr" --json headRefOid --jq .headRefOid) &&
-    runs=$(github_read api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
+  head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) &&
+    runs=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
       --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv') ||
     { echo "wait-for-checks: gh could not read the workflow runs of pull request $pr (its error is above)."; exit 3; }
   unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
@@ -79,9 +58,9 @@ if [ -n "$checks" ] && [ -z "$(in_bucket pending)" ] && [ -z "$(in_bucket cancel
 fi
 read_workflows
 watch_status=0
-# One watch, with the same retry policy as other reads. Always verify its result afresh.
+# Verify the watch result with a fresh snapshot.
 if [ -z "$unstarted" ] && [ -z "$(in_bucket cancel)" ] && [ -n "$(in_bucket pending)" ]; then
-  watch_error=$(github_read pr checks "$pr" --watch --interval 15 2>&1 >/dev/null) || watch_status=$?
+  watch_error=$(gh pr checks "$pr" --watch --interval 15 2>&1 >/dev/null) || watch_status=$?
   if [ "$watch_status" -gt 1 ] || { [ "$watch_status" = 1 ] && [ -n "$watch_error" ]; }; then
     echo "wait-for-checks: gh pr checks --watch exited $watch_status. $watch_error"
     exit 3
@@ -142,7 +121,7 @@ if [ -n "$failed" ]; then
   # Branch names can be reused. Validate PR associations and page totals for each event.
   workflow_history() {
     local event=$1 history
-    history=$(github_read api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event="$event" -F per_page=100 --paginate \
+    history=$(gh api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event="$event" -F per_page=100 --paginate \
       --jq '.total_count, (.workflow_runs[] | [(if (.pull_requests | length) == 1 then .pull_requests[0].number
         elif .event == "push" and (.pull_requests | length) == 0 then 0 else "?" end),
         .head_sha, .id, .run_attempt, (.conclusion // "pending")] | @tsv)') || return 1
@@ -158,9 +137,9 @@ if [ -n "$failed" ]; then
   failed_revisions() {
     local branch scoped sha id attempt result check_runs statuses
     local metadata expected created commits pushes revisions check
-    metadata=$(github_read api "repos/{owner}/{repo}/pulls/$pr" --jq '[.head.ref,.commits,.created_at] | @tsv') || return 1
+    metadata=$(gh api "repos/{owner}/{repo}/pulls/$pr" --jq '[.head.ref,.commits,.created_at] | @tsv') || return 1
     read -r branch expected created <<< "$metadata"
-    commits=$(github_read api "repos/{owner}/{repo}/pulls/$pr/commits?per_page=100" --paginate --jq '.[].sha') || return 1
+    commits=$(gh api "repos/{owner}/{repo}/pulls/$pr/commits?per_page=100" --paginate --jq '.[].sha') || return 1
     [ "$(printf '%s\n' "$commits" | sort -u | count)" = "$expected" ] &&
       printf '%s\n' "$commits" | grep -Fxq "$head" || return 1
     scoped=$(workflow_history pull_request) || return 1
@@ -173,7 +152,7 @@ if [ -n "$failed" ]; then
       printf '%s\n' "$revisions" | grep -Fxq "$sha" || continue
       while ! failed_attempt "$result" && [ "$attempt" -gt 1 ]; do
         attempt=$((attempt - 1))
-        result=$(github_read api "repos/{owner}/{repo}/actions/runs/$id/attempts/$attempt" --jq .conclusion) || return 1
+        result=$(gh api "repos/{owner}/{repo}/actions/runs/$id/attempts/$attempt" --jq .conclusion) || return 1
         [ -n "$result" ] || return 1
       done
       if failed_attempt "$result"; then
@@ -184,13 +163,13 @@ if [ -n "$failed" ]; then
     # A head may have no PR workflow. Read other checks once per distinct revision.
     while read -r sha; do
       # Actions history above excludes scheduled and manual runs, even on the same SHA.
-      check_runs=$(github_read api "repos/{owner}/{repo}/commits/$sha/check-runs?filter=all&per_page=100" --paginate \
+      check_runs=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs?filter=all&per_page=100" --paginate \
         --jq '.check_runs[] | select(.app.slug != "github-actions")
           | select((.pull_requests | length) == 0 or any(.pull_requests[]; .number == '"$pr"')) | .conclusion') || return 1
       while read -r check; do
         if failed_attempt "$check"; then echo "$sha"; break; fi
       done <<< "$check_runs"
-      statuses=$(github_read api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" --paginate \
+      statuses=$(gh api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" --paginate \
         --jq ".[] | select(.created_at >= \"$created\") | .state") || return 1
       if printf '%s\n' "$statuses" | grep -Eq '^(failure|error)$'; then echo "$sha"; fi
     done <<< "$revisions"
@@ -223,7 +202,7 @@ verdict="$passed check$([ "$passed" -eq 1 ] || echo s) passed"
 echo "wait-for-checks: $verdict."
 }
 
-# Time the entire process group, including gh, pagination, retry sleeps and the first watch.
+# Time the entire process group, including gh, pagination and the first watch.
 # Stock macOS has no timeout(1). Give the timer its own group so its sleep is reaped too.
 bounded() {
   local seconds=$1 job timer status
@@ -257,10 +236,9 @@ limit_seconds=${WAIT_FOR_CHECKS_TIMEOUT_SECONDS:-1200}
 [[ $limit_seconds =~ ^[1-9][0-9]{0,3}$ ]] && [ "$limit_seconds" -ge 3 ] && [ "$limit_seconds" -le 1200 ] ||
   { echo "wait-for-checks: invalid deadline (3-1200 seconds)."; exit 3; }
 work=$(mktemp -d) || exit 3
-trap 'rm -f "$work/read-error" "$work/check-error" "$work/expired"; rmdir "$work"' EXIT
+trap 'rm -f "$work/check-error" "$work/expired"; rmdir "$work"' EXIT
 reserve=15
 [ "$limit_seconds" -gt 30 ] || reserve=2
-final=no
 SECONDS=0
 bounded "$((limit_seconds - reserve))" wait_for_checks
 status=$?
@@ -268,7 +246,6 @@ if [ ! -f "$work/expired" ]; then
   case $status in 0|1) exit "$status" ;; *) exit 3 ;; esac
 fi
 echo "wait-for-checks: time limit reached. Reading status once."
-final=yes
 remaining=$((limit_seconds - SECONDS))
 [ "$remaining" -gt 0 ] && bounded "$remaining" final_status ||
   echo "wait-for-checks: final status unavailable."
