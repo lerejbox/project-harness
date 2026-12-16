@@ -59,17 +59,19 @@ case "$1" in
     fi ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
-    # Dependabot's settings: one file per repo stands for both being on. GH_STUB_DEPENDABOT=refused is a user without admin rights;
+    # Dependabot's settings: one file per protection. GH_STUB_DEPENDABOT=refused is a user without admin rights;
     # GH_STUB_DEPENDABOT=unreadable refuses only reads, as a network error would.
     case "$*" in *vulnerability-alerts* | *automated-security-fixes*)
       case "${GH_STUB_DEPENDABOT:-ok}:$*" in
+        partial:*"-X PUT"*automated-security-fixes) echo "gh: updates refused (HTTP 403)" >&2; exit 1 ;;
         refused:* | unreadable:api\ repos/*) echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1 ;;
       esac
-      dependabot="$GH_REMOTES/$(basename "$PWD").dependabot"
+      case "$2" in -X) endpoint=$4 ;; *) endpoint=$2 ;; esac
+      dependabot="$GH_REMOTES/$(basename "$PWD").${endpoint##*/}"
       case "$*" in
         *"-X PUT"*) touch "$dependabot" ;;
         *"-X DELETE"*) rm -f "$dependabot" ;;
-        # A read: GitHub answers 404 where alerts are off.
+        *vulnerability-alerts*) [ -f "$dependabot" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
         *) [ -f "$dependabot" ] && echo true || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
       esac
       exit 0 ;;
@@ -149,6 +151,9 @@ grep -q -- "-X PUT" "$GH_LOG" && fail "rerunning setup with --yes turned on the 
 out=$(GH_STUB_DEPENDABOT=refused new_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
 echo "$out" | grep -q "Must have admin rights" || fail "setup did not show GitHub's refusal of Dependabot: $out"
 echo "$out" | grep -q "^Done" || fail "setup did not finish after GitHub refused Dependabot: $out"
+# The first PUT can succeed even if the second fails.
+out=$(GH_STUB_DEPENDABOT=partial new_project alertsonly) || fail "setup failed after enabling alerts: $out"
+echo "$out" | grep -q "Dependabot alerts: on. Security updates: off" || fail "setup misreported partial protection: $out"
 # A refused read is reported as unread with GitHub's error, never as off, and a rerun leaves both settings alone.
 out=$(cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --verify 2>&1)
 echo "$out" | grep -q "could not read the Dependabot settings: gh: Must have admin rights" \
