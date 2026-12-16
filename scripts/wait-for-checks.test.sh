@@ -57,10 +57,11 @@ case "$*" in
   "api repos/{owner}/{repo}/actions/runs/7"[12]"/attempts/1 "*) echo failure ;;
   "api repos/{owner}/{repo}/commits/ccc/check-runs?"*)
     if [[ $* == *".app.slug"* ]]; then echo https://github.com/o/r/actions/runs/87/job/1; else echo failure; fi ;;
-  "api repos/{owner}/{repo}/actions/runs/87 "*) echo workflow_dispatch ;;
-  "api repos/{owner}/{repo}/commits/aaa/check-runs?filter=all&per_page=100 --paginate"*) printf 'failure\nsuccess\n' ;;
+  "api repos/{owner}/{repo}/actions/runs/87 "*) printf 'workflow_dispatch\tissue-5\n' ;;
+  "api repos/{owner}/{repo}/commits/aaa/check-runs?filter=all&per_page=100 --paginate"*) echo https://github.com/o/r/actions/runs/88/job/1 ;;
+  "api repos/{owner}/{repo}/actions/runs/88 "*) printf 'push\tissue-5\n' ;;
   "api repos/{owner}/{repo}/commits/bbb/statuses?per_page=100 --paginate"*) printf 'success\nerror\n' ;;
-  "api repos/{owner}/{repo}/commits/"*) echo success ;;
+  "api repos/{owner}/{repo}/commits/"*) exit 0 ;;
   "pr view 5 --json headRefOid"*) echo abc123 ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_RUNS:-}"
     [ -n "${NO_CHECK_RUN:-}" ] || printf '9\t2026-12-16T10:00:00Z\tsuccess\tCheck\thttps://example.com/1\t.github/workflows/check.yml\tpull_request\n' ;;
