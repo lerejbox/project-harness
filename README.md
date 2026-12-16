@@ -82,7 +82,7 @@ flowchart TD
 
 Reviewers work directly and start no others. Run at most three reviewers at once, including bug review and refuters. When parallel work is unavailable, run them one at a time, starting with bug review.
 
-Start with a resolvable base and a nonempty committed diff. Stop if either is missing, the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and identify the affected review or finding and the reason.
+Start with a clean working tree, a resolvable base and a nonempty committed diff. Stop if any prerequisite is missing, the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and identify the affected review or finding and the reason.
 
 After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report a failed or uncertain start, a repeated failure without a new diagnosis, or a third distinct failed revision on the pull request. Reruns of one commit count once. Only fix confirmed failures traced to this change. Stop and report cancellations, unresolved results and timeouts. On exit 3 or an unverifiable failure count or cause, stop and report failures, attempted fixes and remaining unknowns.
 
