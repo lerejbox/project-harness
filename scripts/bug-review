@@ -62,20 +62,20 @@ $(tail -n 20 "$errors")"
 # Each reviewer runs, then sets $reviewer (its name and version) and $answer (its answer as text).
 claude_review() {
   # The built-in always reads the default branch, even when the diff starts elsewhere.
-  git show origin/HEAD:REVIEW.md | grep -q '[^[:space:]]' || stop "missing or empty origin/HEAD:REVIEW.md. Claude Code cannot run a scoped review."
+  MSYS_NO_PATHCONV=1 git show origin/HEAD:REVIEW.md | grep -q '[^[:space:]]' || stop "missing or empty origin/HEAD:REVIEW.md. Claude Code cannot run a scoped review."
   # On Windows, Claude Code looks for Git Bash only where Git usually installs; where it finds none, the review
   # gets no Bash tool and the git guardrail hook blocks every git command. Hand it the Git Bash running this script.
   if command -v cygpath >/dev/null 2>&1; then
     CLAUDE_CODE_GIT_BASH_PATH=$(cygpath -w "$BASH")
     export CLAUDE_CODE_GIT_BASH_PATH
   fi
-  local version
+  local version minimum=2.1.333
   run_limited claude --version
   version=$(sed -n '1s/^\([0-9][0-9.]*\).*/\1/p' "$raw")
   [ -n "$version" ] || stop "could not determine the Claude Code version."
   reviewer="Claude Code $version"
-  perl -Mversion -e 'exit(version->parse("v$ARGV[0]") < version->parse("v2.1.333"))' "$version" ||
-    stop "$reviewer cannot verify REVIEW.md. Use Claude Code 2.1.333 or later."
+  perl -Mversion -e 'exit(version->parse("v$ARGV[0]") < version->parse("v$ARGV[1]"))' "$version" "$minimum" ||
+    stop "$reviewer cannot verify REVIEW.md. Use Claude Code $minimum or later."
   # MSYS_NO_PATHCONV=1: Git Bash on Windows otherwise turns /code-review into a path, and Claude Code runs a free-form prompt.
   # --permission-mode default: a worker's own or a bypass mode does not carry over; in -p, edits are denied, not asked.
   # --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
@@ -89,7 +89,7 @@ claude_review() {
     binmode STDOUT, ":raw:encoding(UTF-8)";
     print $review->{result};
   ' < "$raw") || stop "could not verify the Claude Code result with Perl JSON::PP."
-  case "$answer" in *"REVIEW.md was not followed:"*) stop "$answer" ;; esac
+  if printf '%s\n' "$answer" | grep -q '^[[:space:]]*REVIEW[.]md was not followed:'; then stop "$answer"; fi
 }
 
 codex_review() {

@@ -13,7 +13,7 @@ pr=${1:-}
 read_checks() {
   local error
   error=$(mktemp)
-  if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | "\(.bucket)\t\(.name)\t\(.link)\t\(.workflow)"' 2> "$error"); then
+  if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
     rm -f "$error"
     return 0
   fi
@@ -57,7 +57,7 @@ done
 # cannot show it: read the head commit's workflow runs, and take each workflow's newest run.
 head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) &&
   runs=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
-    --jq '.workflow_runs[] | "\(.workflow_id)\t\(.created_at)\t\(.conclusion)\t\(.name)\t\(.html_url)"') ||
+    --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv') ||
   { echo "wait-for-checks: gh could not read the workflow runs of pull request $pr (its error is above)."; exit 1; }
 unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
   awk -F '\t' '!seen[$1]++ && $3 == "startup_failure" { print $4 "\t" $5 }')
@@ -103,6 +103,12 @@ if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && $4 == "Check" && ($
 fi
 if [ -n "$failed" ]; then
   echo "wait-for-checks: $(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
+  exit 1
+fi
+# Workflow and job display names are not unique. Verify the workflow file on this head too.
+check_result=$(printf '%s\n' "$runs" | awk -F '\t' '$6 == ".github/workflows/check.yml" && $7 == "pull_request" && $2 > newest { newest=$2; result=$3 } END { print result }')
+if [ "$check_result" != success ]; then
+  echo "wait-for-checks: a successful check.yml run on $head is unavailable. Inspect gh pr checks $pr."
   exit 1
 fi
 passed=$(in_bucket pass | count)
