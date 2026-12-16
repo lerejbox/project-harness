@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for scripts/bug-review, with claude stubbed: each case is what Claude Code returned and whether the script trusts it.
+# Tests for scripts/bug-review, with claude and codex stubbed: each case is what the reviewer returned and whether the script trusts it.
 # scripts/check runs this file.
 set -u
 script="$(cd "$(dirname "$0")" && pwd)/bug-review"
@@ -14,18 +14,27 @@ problem() { echo "FAIL: $*" >&2; fail=1; }
 repo="$work/repo"
 git init -q -b main "$repo"
 git -C "$repo" config core.autocrlf false
-git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base
+printf '# Review instructions\nREVIEW-MD-MARKER: report bugs only.\n' > "$repo/REVIEW.md"
+git -C "$repo" add REVIEW.md
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m base
 git -C "$repo" switch -q -c feature
 printf 'x = 1\n' > "$repo/app.py"
 git -C "$repo" add app.py
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change
 
-# The stub logs its arguments, one per line, and MSYS_NO_PATHCONV; STUB says what it returns.
-mkdir -p "$work/bin"
-cat > "$work/bin/claude" <<'STUB'
+# This PATH without any real claude or codex, so each case sees only the stubs it is given.
+bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
+  for name in claude claude.exe codex codex.exe; do [ -e "$dir/$name" ] && continue 2; done
+  printf '%s:' "$dir"
+done)
+[ -z "$(PATH=$bare_path command -v claude codex)" ] || { echo "FAIL: could not hide this machine's claude and codex from the tests." >&2; exit 1; }
+
+# Each stub logs its arguments, one per line; STUB says what it returns.
+mkdir -p "$work/claude" "$work/codex" "$work/timer"
+cat > "$work/claude/claude" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo "2.1.345 (Claude Code)"; exit 0; }
-{ printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG"
+{ printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG.claude"
 echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
 # Its output is the shape of claude -p --output-format json: one line, with the answer as an escaped string.
 result() { printf '{"type":"result","is_error":false,%s"result":"%s","total_cost_usd":0.13}\n' "$1" "$2"; }
@@ -44,35 +53,59 @@ case "$STUB" in
   refused) result "$ran" 'I could not run this review, so there are no findings.' ;;
   edit) echo 'y = 2' >> app.py; result "$ran" '(none)' ;;
   error) echo 'API error' >&2; exit 1 ;;
+  # A review that takes a few seconds, so the timer is running when it ends.
+  slow) "$REAL_SLEEP" 3; result "$ran" '(none)' ;;
 esac
 STUB
-chmod +x "$work/bin/claude"
-export PATH="$work/bin:$PATH" STUB_LOG="$work/args"
+cat > "$work/codex/codex" <<'STUB'
+#!/usr/bin/env bash
+[ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
+printf '%s\n' "$@" > "$STUB_LOG.codex"
+# Codex writes its last message to the file after -o.
+while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
+case "$STUB" in
+  findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
+  # Codex on Windows can end its lines with CRLF.
+  none) printf '(none)\r\n' > "$answer" ;;
+  refused) printf 'I could not read the diff, so there are no findings.\n' > "$answer" ;;
+  empty) : > "$answer" ;;
+  edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
+  error) echo 'Error: Not logged in.' >&2; exit 1 ;;
+esac
+STUB
+# The 15-minute timer's sleep logs its process ID, so the tests can check it ends with the review.
+printf '#!/usr/bin/env bash\necho $$ >> "$STUB_LOG.sleep"\nexec "%s" "$@"\n' "$(command -v sleep)" > "$work/timer/sleep"
+chmod +x "$work"/claude/claude "$work"/codex/codex "$work"/timer/sleep
+export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
 
-# expect <exit: 0 or nonzero> <STUB> [text the output must contain]
+# expect <agents installed: claude, codex, "claude codex" or none> <exit: 0 or nonzero> <STUB> <text the output must contain> [options before the fixed point]
 expect() {
-  local want=$1 out status
-  out=$(cd "$repo" && STUB=$2 bash "$script" main 2>&1)
+  local agents=$1 want=$2 stub=$3 text=$4 path="$work/timer:$bare_path" agent out status
+  shift 4
+  for agent in $agents; do [ "$agent" = none ] || path="$work/$agent:$path"; done
+  out=$(cd "$repo" && PATH=$path STUB=$stub "$BASH" "$script" "$@" main 2>&1)
   status=$?
-  case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with a $2 run, expected exit $want, got $status. Output: $out" ;; esac
-  [ -z "${3:-}" ] || case "$out" in *"$3"*) ;; *) problem "with a $2 run, the output lacks \"$3\". Output: $out" ;; esac
+  case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
+  case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
 
-expect 0 findings 'app.py:1 — important — x is never "read".'
-expect 0 findings 'Claude Code 2.1.345, 2 findings'
-expect 0 notice 'Claude Code 2.1.345, 1 finding.'
-expect 0 listed 'open C:\new.txt, not C:\n.'
-expect 0 listed '1 finding.'
-expect 0 none 'Claude Code 2.1.345, no findings'
-expect nonzero prose 'did not run the built-in /code-review'
-expect nonzero empty 'returned nothing'
-expect nonzero refused 'neither findings nor "(none)"'
-expect nonzero edit 'changed files'
-expect nonzero error 'exited 1'
+# --- Claude Code: its built-in /code-review ---------------------------------------
+
+expect claude 0 findings 'app.py:1 — important — x is never "read".'
+expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
+expect claude 0 notice 'Claude Code 2.1.345, 1 finding.'
+expect claude 0 listed 'open C:\new.txt, not C:\n.'
+expect claude 0 listed '1 finding.'
+expect claude 0 none 'bug-review: Claude Code 2.1.345, no findings.'
+expect claude nonzero prose 'did not run the built-in /code-review'
+expect claude nonzero empty 'returned nothing'
+expect claude nonzero refused 'neither findings nor "(none)"'
+expect claude nonzero edit 'changed files'
+expect claude nonzero error 'claude exited 1'
 
 # The guards reach Claude Code exactly as approved, and --fix never does.
-STUB=none bash -c "cd '$repo' && bash '$script' main" >/dev/null 2>&1
+expect claude 0 none 'no findings'
 want='-p
 /code-review low main...HEAD
 --permission-mode
@@ -81,8 +114,8 @@ default
 --output-format
 json
 MSYS_NO_PATHCONV=1'
-[ "$(cat "$work/args")" = "$want" ] || problem "claude got these arguments instead of the approved ones:
-$(cat "$work/args")"
+[ "$(cat "$work/args.claude")" = "$want" ] || problem "claude got these arguments instead of the approved ones:
+$(cat "$work/args.claude")"
 
 # On Windows, Claude Code finds Git Bash only where it expects Git to be installed; without it, every hook
 # and git command in the review fails. The script hands it the Git Bash it runs in.
@@ -90,14 +123,79 @@ if command -v cygpath >/dev/null 2>&1; then
   [ "$(cat "$work/args.bash")" = "$(cygpath -w "$BASH")" ] || problem "claude got CLAUDE_CODE_GIT_BASH_PATH=$(cat "$work/args.bash"), not this Git Bash: $(cygpath -w "$BASH")"
 fi
 
+# --- Codex, where Claude Code is not installed ---------------------------------------
+
+expect codex 0 findings 'app.py:1 — important — x is never "read".'
+expect codex 0 findings 'bug-review: Codex 0.177.4, 2 findings.'
+expect codex 0 none 'bug-review: Codex 0.177.4, no findings.'
+expect codex nonzero refused 'neither findings nor "(none)"'
+expect codex nonzero empty 'returned nothing'
+expect codex nonzero edit 'changed files'
+expect codex nonzero error 'codex exited 1'
+
+# A fresh, read-only session with no user config, connectors, sub-agents, memories or browser, and nothing asked.
+rm -f "$work/args.codex"
+expect codex 0 none 'no findings'
+want='exec
+--ephemeral
+--ignore-user-config
+--sandbox
+read-only
+--color
+never
+--disable
+apps
+--disable
+plugins
+--disable
+multi_agent
+--disable
+memories
+--disable
+browser_use
+--disable
+in_app_browser
+--disable
+computer_use
+-o'
+[ "$(sed -n '1,/^-o$/p' "$work/args.codex")" = "$want" ] || problem "codex got these arguments instead of the approved ones:
+$(cat "$work/args.codex")"
+# Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
+for part in 'git diff main...HEAD' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+  grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
+$(cat "$work/args.codex")"
+done
+
+# --- Which agent reviews ---------------------------------------------------------------
+
+rm -f "$work/args.claude" "$work/args.codex"
+expect 'claude codex' 0 none 'Claude Code 2.1.345'
+[ -f "$work/args.codex" ] && problem "with both installed, codex ran instead of Claude Code"
+expect 'claude codex' 0 none 'Codex 0.177.4' --agent codex
+expect codex nonzero none 'claude is not installed' --agent claude
+expect none nonzero none 'neither Claude Code nor Codex is installed'
+expect claude nonzero none 'usage:' --agent gpt
+
+# --- The time limit --------------------------------------------------------------------
+
 # Stock macOS has no timeout(1): stand in one that is not found.
-printf '#!/usr/bin/env bash\necho "timeout: command not found" >&2\nexit 127\n' > "$work/bin/timeout"
-chmod +x "$work/bin/timeout"
-expect 0 findings 'Claude Code 2.1.345, 2 findings'
-rm "$work/bin/timeout"
+printf '#!/usr/bin/env bash\necho "timeout: command not found" >&2\nexit 127\n' > "$work/timer/timeout"
+chmod +x "$work/timer/timeout"
+expect claude 0 findings 'Claude Code 2.1.345, 2 findings'
+rm "$work/timer/timeout"
+
+# The timer's sleep ends within a second of the review; left running, it held the caller (a Codex session) open
+# for 15 minutes.
+: > "$work/args.sleep"
+expect claude 0 slow 'no findings'
+[ -s "$work/args.sleep" ] || problem "the timer never started its sleep during a 3-second review"
+sleep 2
+while read -r pid; do
+  kill -0 "$pid" 2>/dev/null && { problem "the timer's sleep (process $pid) was still running after bug-review exited"; kill "$pid"; }
+done < "$work/args.sleep"
 
 # A fixed point is required: the default target is empty once the branch is pushed.
-out=$(cd "$repo" && STUB=none bash "$script" 2>&1) && problem "with no fixed point, it exited 0: $out"
+out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" 2>&1) && problem "with no fixed point, it exited 0: $out"
 
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
