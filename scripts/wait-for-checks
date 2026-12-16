@@ -71,6 +71,10 @@ read_workflows() {
   unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
     awk -F '\t' '!seen[$1]++ && $3 == "startup_failure" { print $4 "\t" $5 }')
 }
+# Take a fresh snapshot even when the initial checks have already passed.
+if [ -n "$checks" ] && [ -z "$(in_bucket pending)" ] && [ -z "$(in_bucket cancel)" ]; then
+  read_checks
+fi
 read_workflows
 watch_error=
 # One watch, with the same retry policy as other reads. Always verify its result afresh.
