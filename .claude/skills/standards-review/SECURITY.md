@@ -2,7 +2,7 @@
 
 The briefs for the Security axis of `standards-review`: **Find** for the sub-agent that looks for vulnerabilities, **Refute** for each sub-agent that tries to disprove one finding.
 
-Adapted from `.claude/commands/security-review.md` in [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review). Changes: the one prompt is split into these two briefs, which `standards-review` hands to its own sub-agents; the diff comes from the review's fixed point instead of `origin/HEAD`; "PR" reads "branch"; the refuter may read the diff with git, as it no longer inherits it from a parent; exclusion 17 keeps files that instruct agents in scope; the exclusion list is renumbered. The original's license:
+Adapted from `.claude/commands/security-review.md` in [anthropics/claude-code-security-review](https://github.com/anthropics/claude-code-security-review). Both briefs use the branch diff from the review's fixed point. The refuter can read it independently with git. The exclusions account for agent instructions, unsafe operations and concrete impact. The scoring rules distinguish excluded findings from confirmed ones.
 
 > MIT License
 >
@@ -39,7 +39,7 @@ CRITICAL INSTRUCTIONS:
 3. FOCUS ON IMPACT: Prioritize vulnerabilities that could lead to unauthorized access, data breaches, or system compromise.
 4. EXCLUSIONS: Do NOT report the following issue types:
    - Denial of Service (DOS) vulnerabilities, even if they allow service disruption
-   - Secrets or sensitive data stored on disk (these are handled by other processes)
+   - Secrets or sensitive data stored securely on disk
    - Rate limiting or resource exhaustion issues
 
 SECURITY CATEGORIES TO EXAMINE:
@@ -104,7 +104,7 @@ Phase 3 - Vulnerability Assessment:
 
 REQUIRED OUTPUT FORMAT:
 
-Output your findings in markdown, each with the file, line number, severity, category (e.g. `sql_injection` or `xss`), description, exploit scenario, fix recommendation and confidence. For example:
+Output all findings in Markdown, each with the file, line number, severity, category (e.g. `sql_injection` or `xss`), description, concrete exploit scenario, fix recommendation and confidence. End a nonempty list with `Findings: <total>` so the caller can detect truncation. For example:
 
 # Vuln 1: XSS: `foo.py:42`
 
@@ -114,6 +114,8 @@ Output your findings in markdown, each with the file, line number, severity, cat
 * Exploit Scenario: Attacker crafts URL like /bar?q=<script>alert(document.cookie)</script> to execute JavaScript in victim's browser, enabling session hijacking or data theft
 * Recommendation: Use Flask's escape() function or Jinja2 templates with auto-escaping enabled for all user inputs rendered in HTML
 
+Findings: 1
+
 With no findings, output exactly: `No vulnerabilities found.`
 
 SEVERITY GUIDELINES:
@@ -122,7 +124,7 @@ SEVERITY GUIDELINES:
 - **LOW**: Defense-in-depth issues or lower-impact vulnerabilities
 
 CONFIDENCE SCORING:
-- 0.9-1.0: Certain exploit path identified, tested if possible
+- 0.9-1.0: Certain exploit path identified by inspection
 - 0.8-0.9: Clear vulnerability pattern with known exploitation methods
 - 0.7-0.8: Suspicious pattern requiring specific conditions to exploit
 - Below 0.7: Don't report (too speculative)
@@ -146,17 +148,17 @@ HARD EXCLUSIONS - Automatically exclude findings matching these patterns:
 7. A lack of hardening measures. Code is not expected to implement all security best practices, only flag concrete vulnerabilities.
 8. Race conditions or timing attacks that are theoretical rather than practical issues. Only report a race condition if it is concretely problematic.
 9. Vulnerabilities related to outdated third-party libraries. These are managed separately and should not be reported here.
-10. Memory safety issues such as buffer overflows or use-after-free vulnerabilities are impossible in rust. Do not report memory safety issues in rust or any other memory safe languages.
+10. Memory safety claims in memory-safe languages without evidence of an unsafe operation or native boundary.
 11. Files that are only unit tests or only used as part of running tests.
 12. Log spoofing concerns. Outputting un-sanitized user input to logs is not a vulnerability.
 13. SSRF vulnerabilities that only control the path. SSRF is only a concern if it can control the host or protocol.
-14. Including user-controlled content in AI system prompts is not a vulnerability.
+14. User-controlled content in an AI prompt without a concrete path to unauthorized actions or data exposure.
 15. Regex injection. Injecting untrusted content into a regex is not a vulnerability.
 16. Regex DOS concerns.
 17. Insecure documentation. Do not report any findings in documentation files such as markdown files, except files that instruct agents (those listed in `.github/harness-paths`).
 18. A lack of audit logs is not a vulnerability.
 
-PRECEDENTS:
+PRECEDENTS (use as defaults only where the code supports their assumptions):
 1. Logging high value secrets in plaintext is a vulnerability. Logging URLs is assumed to be safe.
 2. UUIDs can be assumed to be unguessable and do not need to be validated.
 3. Environment variables and CLI flags are trusted values. Attackers are generally not able to modify them in a secure environment. Any attack that relies on controlling an environment variable is invalid.
@@ -180,5 +182,7 @@ Assign a confidence score from 1-10:
 - 1-3: Low confidence, likely false positive or noise
 - 4-6: Medium confidence, needs investigation
 - 7-10: High confidence, likely true vulnerability
+
+Reserve 8-10 for findings that meet all four criteria and survive every exclusion. Score excluded findings 1-3.
 
 Output exactly two lines: `Score: <1-10>` and `Reason: <one sentence, naming the exclusion or precedent that applies, if any>`.
