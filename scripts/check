@@ -15,7 +15,20 @@ if [ -f AGENTS.md ]; then
   [ "$lines" -le 200 ] || problem "AGENTS.md has $lines lines (limit 200). Keep only first steps and pointers; move detail into the doc it points to."
 fi
 
-for skill in .claude/skills/*/SKILL.md; do
+# Reserve these names for the harness. Each agent can have other skills of its own.
+for name in grill implement maintain retro standards-review writing-for-agents; do
+  source_dir=".agents/skills/$name"
+  copy_dir=".claude/skills/$name"
+  if [ ! -f "$source_dir/SKILL.md" ]; then
+    problem "Restore $source_dir/SKILL.md before refreshing skills."
+    continue
+  fi
+  if [ "${1:-}" = --sync-skills ]; then
+    mkdir -p "$copy_dir" && cp -R "$source_dir/." "$copy_dir/" || exit 1
+  fi
+  diff -qr "$source_dir" "$copy_dir" || problem "Skill $name differs. Reconcile edits in $source_dir, run bash scripts/check --sync-skills and remove obsolete copies in $copy_dir."
+done
+for skill in .agents/skills/*/SKILL.md; do
   [ -f "$skill" ] || continue
   # A SKILL.md body over 500 lines (Anthropic's guidance) should push reference into files beside it.
   lines=$(wc -l < "$skill")
@@ -49,10 +62,11 @@ fi
 # --- Repo checks: Claude Code loads AGENTS.md ----------------------------------
 
 # Claude Code loads a CLAUDE.md in place of the AGENTS.md in its folder. A CLAUDE.md holding only the line @AGENTS.md imports that AGENTS.md instead.
+[ -f CLAUDE.md ] || problem "Restore the root CLAUDE.md with the single line @AGENTS.md."
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
-  problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete $file."
+  problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete the extra text so $file contains only @AGENTS.md."
 done < <(git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md')
 
 # --- Repo checks: no secret in the branch's commits --------------------------

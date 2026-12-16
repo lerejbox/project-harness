@@ -9,7 +9,7 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 
 ## Build
 
-Before writing the text in a harness file (`.github/harness-paths`), call the Skill tool with "writing-for-agents". Tell each implementer sub-agent you start to do the same.
+Before writing the text in a harness file (`.github/harness-paths`), follow `.agents/skills/writing-for-agents/SKILL.md`. Tell each implementer sub-agent you start to do the same.
 
 **An issue with no sub-issues:** build it yourself, test-first as [TDD.md](TDD.md) describes. Run the affected tests as you go; CI runs the full check on the pull request.
 
@@ -17,7 +17,7 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 
 1. For each ready sub-issue, start an implementer sub-agent with a fresh context window, in the background, in its own worktree on its own branch. Point it at the issue and sub-issue instead of retelling them. Each implementer:
    - confirms its worktree is based on the tip of the issue's branch, and if not, moves onto it with `git reset --keep <issue-branch>`;
-   - builds the sub-issue test-first as `.claude/skills/implement/TDD.md` describes;
+   - builds the sub-issue test-first as `.agents/skills/implement/TDD.md` describes;
    - merges the tip of the issue's branch into its own branch before reporting done.
 2. Two ready sub-issues that change the same files run one after the other, not side by side.
 3. When an implementer finishes, merge its branch into the issue's branch, then start the sub-issues that are now ready.
@@ -28,7 +28,7 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 1. Run `git fetch origin` and merge `origin/<default branch>` into the issue's branch, keeping what both sides need, and rerun the affected tests.
 2. Run both independent reviews once. Apply the shared limits in [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) from the first launch. When only one reviewer can run, wait for the bug report before starting the other review.
    - Start a fresh bug review in the background with the agent running this skill. In Codex run `bash scripts/bug-review --agent codex origin/<default branch>`. In Claude Code run `bash scripts/bug-review --agent claude origin/<default branch>`. If you cannot identify the agent, stop and report it.
-   - Follow the `standards-review` skill (`.claude/skills/standards-review/SKILL.md`), using `origin/<default branch>` as the fixed point and the issue as its issue.
+   - Follow the `standards-review` skill (`.agents/skills/standards-review/SKILL.md`), using `origin/<default branch>` as the fixed point and the issue as its issue.
 
    When either review ends without its report (`scripts/bug-review` exits non-zero, or `standards-review` stops), stop and report what it said to the user: a pull request goes out only with both reviews. Once both have reported, fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. A `pre_existing` finding is a bug the change did not add: file it as a related issue instead.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up project-harness in a new or existing project, asking each choice in the terminal.
 # Start a project (from anywhere):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.2.0/scripts/setup)
 # Change a choice later, from inside the project: bash scripts/setup
 # Every question has a flag (bash scripts/setup --help), so it also runs without prompts.
 # Written for bash 3.2 (macOS) and Git Bash (Windows): no mapfile, no sed -i.
@@ -11,7 +11,7 @@ template_repo=${HARNESS_TEMPLATE_REPO:-lerejbox/project-harness}
 template_ref=${HARNESS_TEMPLATE_REF:-main}
 gh_minimum=2.94
 # The first Claude Code that reads REVIEW.md, which scopes the built-in /code-review that scripts/bug-review runs.
-# Where Claude Code is not installed, scripts/bug-review runs Codex instead, so either agent will do.
+# The implementation skill selects the reviewer that matches the current agent.
 claude_minimum=2.1.333
 labels="feature maintenance research harness"
 door_line='- **Door labels:** label each pull request `two-way-door` or `one-way-door`, from its door call.'
@@ -102,6 +102,8 @@ EOF
 
 check_prerequisites() { # extra required commands, each as "command|install hint"
   local missing="" version entry
+  node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 18 ? 0 : 1)' 2>/dev/null || missing="$missing
+  - Node.js 18 or later for both project hooks: https://nodejs.org/"
   command -v git >/dev/null 2>&1 || missing="$missing
   - Git: https://git-scm.com/downloads"
   if command -v gh >/dev/null 2>&1; then
@@ -116,8 +118,14 @@ check_prerequisites() { # extra required commands, each as "command|install hint
   fi
   if command -v claude >/dev/null 2>&1; then
     version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
-    version_at_least "${version:-0.0.0}" "$claude_minimum" || missing="$missing
+    if ! version_at_least "${version:-0.0.0}" "$claude_minimum"; then
+      if command -v codex >/dev/null 2>&1; then
+        say "Use Codex until you update Claude Code to $claude_minimum or later with claude update."
+      else
+        missing="$missing
   - Claude Code $claude_minimum or later (you have ${version:-unknown}): run claude update"
+      fi
+    fi
   elif ! command -v codex >/dev/null 2>&1; then
     missing="$missing
   - Claude Code $claude_minimum or later, or Codex: https://claude.com/claude-code or https://github.com/openai/codex"
@@ -243,40 +251,117 @@ current_one_way_doors() {
   sed -n 's/^- //p' docs/agents/one-way-doors.md | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }'
 }
 
-# The ruleset blocks merging until Check and Harness pass. It also blocks pushes to the default
-# branch, so it is added after setup's own push.
+# List responses omit conditions and rules. Read each active policy before
+# adding anything. Leave overlapping or broader event policies to the owner.
+actions_api() {
+  gh api "$@" -H 'X-GitHub-Api-Version: 2026-03-10'
+}
+
+event_policy() {
+  local ids id state found=no
+  ids=$(actions_api 'repos/{owner}/{repo}/actions/policies' --paginate \
+    --jq '.policies[] | select(.enforcement == "active") | .id') || return 1
+  for id in $ids; do
+    state=$(actions_api "repos/{owner}/{repo}/actions/policies/$id" --jq '
+      . as $policy | .rules[] | select(.type == "restrict_action_events") |
+      $policy.conditions.workflow_path.include as $paths |
+      if ($paths | type == "array" and length > 0 and
+          all(.[]; test("^[.]github/workflows/[A-Za-z0-9_. -]+[.]ya?ml$") and
+                   (ascii_downcase != ".github/workflows/harness.yml"))) then empty
+      elif $policy.enforcement == "active" and
+         $paths == [".github/workflows/harness.yml"] and
+         $policy.conditions.workflow_path.exclude == [] and
+         .parameters.allowed_events == ["pull_request_target"] then "exact"
+      else "review" end') || return 1
+    case "$state" in
+      exact) found=yes ;;
+      "") ;;
+      *) say "Review existing event policy $id for overlapping restrictions." >&2; return 1 ;;
+    esac
+  done
+  [ "$found" = yes ] && return 0
+  return 2
+}
+
+enable_harness_event() {
+  local visibility
+  visibility=$(gh api 'repos/{owner}/{repo}' --jq .visibility) || return 1
+  case "$visibility" in private|internal) return 0 ;; public) ;; *) return 1 ;; esac
+  event_policy && return 0
+  [ "$?" = 2 ] || return 1
+  actions_api -X POST "repos/{owner}/{repo}/actions/policies" --input - >/dev/null <<'EOF' || return 1
+{"name":"Harness events","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/harness.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}
+EOF
+  event_policy
+}
+
+# Only count rules GitHub actually applies to this branch. A bypass on one
+# ruleset must not satisfy a missing protection in another.
+effective_rules() {
+  local rules id active_without_bypass
+  rules=$(gh api "repos/{owner}/{repo}/rules/branches/$1" --paginate --jq '
+    .[] | select(.ruleset_source_type == "Repository") |
+    .ruleset_id as $id |
+    (if .type == "required_status_checks" then .parameters.required_status_checks[].context | "check:" + .
+     else .type end) as $rule | [$id,$rule] | @tsv') || return 1
+  for id in $(printf '%s\n' "$rules" | cut -f1 | sort -u); do
+    active_without_bypass=$(gh api "repos/{owner}/{repo}/rulesets/$id" --jq '.bypass_actors == [] and .enforcement == "active"') || return 1
+    if [ "$active_without_bypass" = true ]; then
+      printf '%s\n' "$rules" | awk -F '\t' -v id="$id" '$1 == id { print $2 }'
+    fi
+  done
+  return 0
+}
+
+has_protections() {
+  local rule
+  for rule in deletion non_fast_forward pull_request check:Check check:Harness; do
+    printf '%s\n' "$1" | grep -qxF "$rule" || return 1
+  done
+}
+
 set_required_checks() {
   [ "$required_checks" = yes ] || return 0
-  local default_branch error rulesets required
-  # GitHub refuses to list rulesets where its plan refuses to add one, so asking would only be refused again.
-  if ! rulesets=$(gh api "repos/{owner}/{repo}/rulesets" --jq '.[].name' 2>&1); then
-    case "$rulesets" in *"Upgrade to GitHub Pro"*)
-      say "Required checks: not added, because GitHub's plan for this repo has no rulesets."
-      say_checks_still_run
-      return 0 ;;
-    esac
-    rulesets=""
-  fi
-  printf '%s\n' "$rulesets" | grep -qxF "$ruleset_name" && return 0
-  default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) ||
-    { git remote set-head origin --auto >/dev/null 2>&1 && default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD); } ||
-    die "could not find origin's default branch. Run: git remote set-head origin --auto"
-  # A ruleset under another name that already requires both checks is enough.
-  required=$(gh api "repos/{owner}/{repo}/rules/branches/${default_branch#origin/}" \
-    --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' 2>/dev/null)
-  printf '%s\n' "$required" | grep -qx Check && printf '%s\n' "$required" | grep -qx Harness && return 0
-  # Git Bash rewrites "ref:path" arguments as Windows paths, so the path is a separate argument.
-  if [ -z "$(git ls-tree --name-only "$default_branch" -- .github/workflows/harness.yml 2>/dev/null)" ]; then
-    say "Required checks: not added yet, because the Harness workflow is not on the default branch. Run setup again after the pull request merges."
+  local default_branch rulesets required
+  default_branch=$(gh api 'repos/{owner}/{repo}' --jq .default_branch) || die "Cannot determine the default branch."
+  [ -n "$default_branch" ] || die "No default branch."
+  # Adoption deliberately defers remote settings until the workflow is on the default branch.
+  if [ -z "$(git ls-tree --name-only "origin/$default_branch" -- .github/workflows/harness.yml)" ]; then
+    [ "$mode" = existing ] || die "Fetch origin and confirm harness.yml is on the default branch before retrying."
+    say "Required checks deferred. Run bash scripts/setup --required-checks yes after the pull request merges."
     return 0
   fi
-  if error=$(gh api -X POST "repos/{owner}/{repo}/rulesets" --input - 2>&1 >/dev/null <<EOF
+  rulesets=$(gh api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || protection_error
+  required=$(effective_rules "$default_branch") || protection_error
+  if ! enable_harness_event; then
+    say "Settings > Actions > Policies: review existing policies. Allow only pull_request_target for .github/workflows/harness.yml in an active event policy. Check a fresh pull request."
+    protection_error
+  fi
+  if has_protections "$required"; then
+    say "Verified default branch rules. Confirm Harness passes on a fresh pull request."
+    return 0
+  fi
+  if printf '%s\n' "$rulesets" | grep -qxF "$ruleset_name"; then
+    say "Existing $ruleset_name is incomplete or inactive on $default_branch. Review it before retrying."
+    protection_error
+  fi
+  gh api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
 {
   "name": "$ruleset_name",
   "target": "branch",
   "enforcement": "active",
   "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "bypass_actors": [],
   "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    { "type": "pull_request", "parameters": {
+      "required_approving_review_count": 0,
+      "dismiss_stale_reviews_on_push": false,
+      "require_code_owner_review": false,
+      "require_last_push_approval": false,
+      "required_review_thread_resolution": false
+    } },
     {
       "type": "required_status_checks",
       "parameters": {
@@ -287,12 +372,9 @@ set_required_checks() {
   ]
 }
 EOF
-  ); then
-    say "Required checks: Check and Harness must pass before merging."
-  else
-    say "Required checks: GitHub refused the ruleset: $error"
-    say_checks_still_run
-  fi
+  required=$(effective_rules "$default_branch") || protection_error
+  has_protections "$required" || protection_error
+  say "Verified default branch protection. Check that Check and Harness pass on the first pull request."
 }
 
 # Security updates need alerts, so enable alerts first.
@@ -325,8 +407,9 @@ dependabot_state() {
   fi
 }
 
-say_checks_still_run() {
-  say "  Rulesets need a public repo or a paid plan. Check and Harness still run on every pull request, but do not block merging."
+protection_error() {
+  say "  Rulesets need a public repo or a paid plan. Settings > Rules > Rulesets > New branch ruleset: target the default branch, activate, leave bypass empty, restrict deletions, block force pushes, require a PR with zero approvals and require Check. Add Harness once it passes."
+  die "Branch protection incomplete. After the first passing Harness run, edit Required status checks, add Harness, save and rerun setup to verify."
 }
 
 # --- Language tool sets ----------------------------------------------------------------
@@ -598,6 +681,8 @@ check_clashes() {
   local file clashes=""
   for file in $(template_files); do
     [ -e "$file" ] || continue
+    # Keep the project's instructions for the owner to reconcile during verification.
+    [ "$file" = CLAUDE.md ] && continue
     cmp -s "$file" "$template_dir/$file" && continue
     case " $mergeable " in *" $file "*) continue ;; esac
     clashes="$clashes
@@ -702,7 +787,7 @@ adopt_existing() {
   say ""
   say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
   say "Then run bash scripts/setup again to require the checks before merging."
-  say "Optional: the README's agent prompt wires tools setup did not recognise."
+  say "Have the owner or Claude Code with reviewed edit prompts reconcile protected files."
   say "It is agent work, so review its pull request line by line."
 }
 
@@ -725,7 +810,7 @@ ask_choices() {
   choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
     "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
-  choose required_checks "Require Check and Harness to pass before merging? (Blocks direct pushes to the default branch too.)" yes yes no
+  choose required_checks "Protect the default branch with a PR, Check and Harness, block force pushes and deletion, and allow pull_request_target for harness.yml in public repos?" yes yes no
   if $before_repo; then
     enable_dependabot=yes
   elif [ "$mode" = existing ] && [ -z "$dependabot" ] && [ "$(dependabot_state)" = off ]; then
@@ -738,6 +823,7 @@ ask_choices() {
 apply_choices() {
   write_agents_md
   git config core.hooksPath .githooks
+  agent_trust
   set_language
   for label in $labels; do create_label "$label"; done
   set_auto_merge
@@ -849,10 +935,38 @@ worktree_tree() {
   rm -f "$index"
 }
 
+agent_trust() {
+  say "Manual configuration for every worktree and account:"
+  say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
+  say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
+  cat <<'EOF'
+Codex skips untrusted hooks. Orca dispatch and project trust alone do not enable them.
+On each machine, approval applies to the project, account home and hook definition hash.
+1. In the worker's PowerShell, record its directory, Codex home and first worktree (main checkout).
+   Get-Location
+   if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+   git worktree list --porcelain
+2. After merge, update the main checkout through your normal workflow. Linked worktrees
+   can load its .codex/hooks.json. Compare it and the worker's own .github/run-hook,
+   .github/guardrail, .github/package.json and .github/harness-paths with the reviewed versions.
+3. Open interactive PowerShell as the same user and substitute the recorded paths.
+   Set-Location -LiteralPath '<worker directory>'
+   $env:CODEX_HOME = '<recorded home>'
+   codex
+4. Review and trust the project. Enter /hooks and select the project PreToolUse entry
+   from .codex/hooks.json. If missing, check the main checkout and account home first.
+   Inspect the command and scripts, approve the current hash, then exit Codex.
+5. Restart the Orca worker under that account. Repeat approval for a new home, missing
+   trust or changed hook definition. Review script changes even when the hash stays the same.
+6. In each agent and new worktree, request git status and gh pr merge --help separately.
+   Require success first, then 'Blocked by the project guardrail: merging a pull request'.
+   Help output means verification failed. Supervise every worker until both results match.
+EOF
+}
+
 finish() {
   say ""
   say "Done. Next:"
-  say "  - Open the project in Claude Code and describe what to build."
   say "  - Optional: schedule /maintain with Claude Code's /schedule. It files issues; add \"settle\" to the"
   say "    scheduled prompt to also let it fix up to 5 findings per run, each in its own pull request."
   say "  - To change a choice, run: bash scripts/setup"
@@ -894,7 +1008,7 @@ if [ -z "$mode" ]; then
 fi
 case "$mode" in
   new) start_new_project ;;
-  verify) cd "${top:?run setup --verify inside the project}" && verify ;;
+  verify) cd "${top:?run setup --verify inside the project}" && verify && agent_trust ;;
   reconfigure) cd "$top" && reconfigure ;;
   existing) adopt_existing ;;
 esac

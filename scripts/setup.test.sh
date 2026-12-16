@@ -54,6 +54,7 @@ case "$1" in
   auth) exit "${GH_STUB_AUTH:-0}" ;;
   repo)
     if [ "$2" = create ]; then
+      [ "$6" != --public ] || touch "$GH_REMOTES/$3.public"
       git clone -q --bare "$HARNESS_TEMPLATE_DIR" "$GH_REMOTES/$3.git"
       git clone -q "$GH_REMOTES/$3.git" "$3"
     fi ;;
@@ -76,14 +77,41 @@ case "$1" in
       esac
       exit 0 ;;
     esac
+    project="$GH_REMOTES/$(basename "$PWD")"
+    case "$*" in
+      *".default_branch"*) echo main; exit 0 ;;
+      *".visibility"*) if [ -f "$project.public" ]; then echo public; else echo private; fi; exit 0 ;;
+      *"POST"*"actions/policies"*)
+        cat > "$GH_LOG.policy"
+        [ "${GH_STUB_POLICY:-0}" = 0 ] || exit 1
+        touch "$project.event"; exit 0 ;;
+      *actions/policies/42*) echo "${GH_STUB_EVENT:-exact}"; exit 0 ;;
+      *actions/policies/43*)
+        # Run the actual gh filter against a second policy, alongside Harness.
+        jq -r "$4" <<JSON
+{"enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/$GH_STUB_WORKFLOW"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["push"]}}]}
+JSON
+        exit $? ;;
+      *actions/policies*)
+        [ ! -f "$project.event" ] || echo 42
+        [ -z "${GH_STUB_WORKFLOW:-}" ] || echo 43
+        exit 0 ;;
+    esac
     # A free plan refuses rulesets on a private repo, reading them as well as adding one.
     [ "${GH_STUB_RULESET:-ok}" = ok ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
     case "$*" in
       *POST*)
+        cat > "$GH_LOG.rules"
+        [ "${GH_STUB_POST:-ok}" = ok ] || exit 1
         basename "$PWD" >> "$GH_REMOTES/rulesets"
         [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] && echo "ruleset added after the push" >> "$GH_LOG" ;;
-      # The status checks a branch's rules require: GH_STUB_RULES holds those of a ruleset under another name.
-      *rules/branches/*) [ -z "${GH_STUB_RULES:-}" ] || printf '%s\n' $GH_STUB_RULES ;;
+      *rules/branches/*)
+        if [ -n "${GH_STUB_RULES:-}" ]; then
+          for rule in $GH_STUB_RULES; do printf '7\t%s\n' "$rule"; done
+        elif grep -qx "$(basename "$PWD")" "$GH_REMOTES/rulesets" 2>/dev/null; then
+          printf '7\t%s\n' deletion non_fast_forward pull_request check:Check check:Harness
+        fi ;;
+      *rulesets/7*) echo "${GH_STUB_ACTIVE:-true}" ;;
       *rulesets*) grep -qx "$(basename "$PWD")" "$GH_REMOTES/rulesets" 2>/dev/null && echo "project-harness checks" ;;
     esac ;;
 esac
@@ -106,8 +134,15 @@ new_project() { # name, then any extra flags
 
 : > "$GH_LOG"
 out=$(new_project demo) || fail "setup --new exited non-zero: $out"
+echo "$out" | grep -q '/hooks' && echo "$out" | grep -q 'git status and gh pr merge --help' || fail "missing trust and verification instructions"
+for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Set-Location -LiteralPath' '$env:CODEX_HOME =' 'Blocked by the project guardrail: merging a pull request'; do
+  grep -qF "$step" <<< "$out" || fail "missing Orca owner step: $step"
+done
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
+for rule in pull_request non_fast_forward deletion required_status_checks; do
+  grep -q "\"type\": \"$rule\"" "$GH_LOG.rules" || fail "missing default branch rule $rule"
+done
 grep -qx "repo create demo --template lerejbox/project-harness --private --clone" "$GH_LOG" \
   || fail "setup --new did not create a private repo from the template; gh calls: $(cat "$GH_LOG")"
 [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Demo" ] || fail "AGENTS.md title is not the project name: $(sed -n 1p "$repo/AGENTS.md")"
@@ -125,6 +160,50 @@ grep -q "^api -X POST repos/{owner}/{repo}/rulesets" "$GH_LOG" || fail "setup di
 [ "$(git -C "$repo" log -1 --format=%s)" = "Configure project-harness" ] || fail "setup's commit is not \"Configure project-harness\""
 # Once on, the ruleset blocks pushes to the default branch, so the push must come first.
 grep -qx "ruleset added after the push" "$GH_LOG" || fail "setup added the ruleset before pushing its commit"
+
+[ ! -e "$GH_LOG.policy" ] || fail "setup changed Actions policy in a private repo"
+out=$(new_project publicdemo --visibility public) || fail "public setup failed: $out"
+grep -qF '"include":[".github/workflows/harness.yml"],"exclude":[]' "$GH_LOG.policy" &&
+  grep -qF '"allowed_events":["pull_request_target"]' "$GH_LOG.policy" &&
+  grep -q Harness "$GH_LOG.rules" || fail "public repo needs scoped Harness policy and both checks"
+: > "$GH_LOG"
+out=$(GH_STUB_POLICY=1 new_project refusedpolicy --visibility public) && fail "policy refusal returned success: $out"
+echo "$out" | grep -q 'Settings > Actions' && echo "$out" | grep -q 'add Harness' &&
+  ! grep -q 'POST .*/rulesets' "$GH_LOG" || fail "policy refused without safe manual recovery: $out"
+: > "$GH_LOG"
+out=$(cd "$work/publicdemo" && bash scripts/setup --yes 2>&1) || fail "existing policy: $out"
+grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "duplicated existing event policy"
+if command -v jq >/dev/null 2>&1; then
+  out=$(cd "$work/publicdemo" && GH_STUB_WORKFLOW=deploy.yml bash scripts/setup --yes 2>&1) || fail "unrelated policy blocked Harness: $out"
+  grep -q 'actions/policies/43' "$GH_LOG" || fail "second policy was not inspected"
+  out=$(cd "$work/publicdemo" && GH_STUB_WORKFLOW='*.yml' bash scripts/setup --yes 2>&1) && fail "ignored ambiguous workflow scope"
+  echo "$out" | grep -q 'Review existing event policy 43' || fail "missing overlap diagnostic"
+  grep -qE '(POST|PUT|PATCH|DELETE) .*/actions/policies' "$GH_LOG" && fail "changed existing policies"
+fi
+out=$(cd "$work/publicdemo" && GH_STUB_EVENT=review bash scripts/setup --yes 2>&1) && fail "accepted conflicting policy"
+grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "overrode conflicting policy"
+out=$(GH_STUB_POST=refused new_project norules) && fail "ruleset refusal returned success"
+out=$(GH_STUB_ACTIVE=false new_project inactive) && fail "accepted inactive ruleset after creation"
+: > "$GH_LOG"
+out=$(new_project later --visibility public --required-checks no) || fail "opt-out: $out"
+grep -qE 'actions/policies|rulesets' "$GH_LOG" && fail "changed protections without consent"
+out=$(cd "$work/later" && bash scripts/setup --required-checks yes --yes 2>&1) || fail "later adoption: $out"
+grep -q 'POST .*/actions/policies' "$GH_LOG" || fail "later adoption skipped public policy"
+out=$(cd "$repo" && GH_STUB_RULES="check:Check check:Harness" bash scripts/setup --yes 2>&1) && fail "accepted incomplete same-name ruleset"
+echo "$out" | grep -q 'incomplete' || fail "did not explain incomplete protection: $out"
+
+# Agent-specific skills must survive verification and a refresh of harness skills.
+mkdir -p "$repo/.claude/skills/local-claude" "$repo/.agents/skills/local-codex"
+echo 'Claude only' > "$repo/.claude/skills/local-claude/SKILL.md"
+echo 'Codex only' > "$repo/.agents/skills/local-codex/SKILL.md"
+echo 'drift' >> "$repo/.claude/skills/implement/SKILL.md"
+out=$(cd "$repo" && bash scripts/check 2>&1) && fail "check accepted drift in a harness skill"
+echo "$out" | grep -q 'implement' || fail "missing drift diagnosis: $out"
+out=$(cd "$repo" && bash scripts/check --sync-skills 2>&1) || fail "cannot refresh owned skills: $out"
+grep -qx 'Claude only' "$repo/.claude/skills/local-claude/SKILL.md" &&
+  grep -qx 'Codex only' "$repo/.agents/skills/local-codex/SKILL.md" &&
+  [ ! -e "$repo/.claude/skills/local-codex" ] && [ ! -e "$repo/.agents/skills/local-claude" ] ||
+  fail "sync modified project-specific skills"
 
 # The same answers give the same files.
 out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
@@ -180,10 +259,8 @@ grep -q "^repo create" "$GH_LOG" && fail "setup created a repo with a prerequisi
 out=$(GH_STUB_VERSION=2.80.0 new_project oldgh) && fail "setup went ahead with gh 2.80.0"
 echo "$out" | grep -q "2.94" || fail "setup did not name the gh version it needs: $out"
 # The built-in review reads REVIEW.md from Claude Code 2.1.333; the patch number counts.
-out=$(CLAUDE_STUB_VERSION=2.1.332 new_project oldclaude) && fail "setup went ahead with Claude Code 2.1.332"
-echo "$out" | grep -q "Claude Code 2.1.333 or later (you have 2.1.332)" || fail "setup did not name the Claude Code version it needs: $out"
 out=$(CLAUDE_STUB_VERSION=2.2.0 new_project newclaude) || fail "setup refused Claude Code 2.2.0: $out"
-# scripts/bug-review runs Codex where Claude Code is absent, so either agent will do; with neither, setup names both.
+# Either supported agent is sufficient. With neither, setup names both.
 # Each case runs on this PATH with the real claude and codex hidden, and the stubs it is given.
 bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   [ "$dir" = "$bin" ] && continue
@@ -197,12 +274,15 @@ chmod +x "$work/codex/codex"
 out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project codexonly) || fail "setup refused Codex without Claude Code: $out"
 out=$(PATH="$work/no-agent:$bare_path" new_project noagent) && fail "setup went ahead with neither Claude Code nor Codex"
 echo "$out" | grep -q "Claude Code 2.1.333 or later, or Codex" || fail "setup did not name both agents when neither is installed: $out"
-# With both, Claude Code reviews, so its version still counts.
-out=$(PATH="$bin:$work/codex:$bare_path" CLAUDE_STUB_VERSION=2.1.332 new_project oldclaudecodex) && fail "setup went ahead with Claude Code 2.1.332 beside Codex"
+out=$(PATH="$bin:$bare_path" CLAUDE_STUB_VERSION=2.1.332 new_project oldclaude) && fail "setup went ahead with Claude Code 2.1.332"
+echo "$out" | grep -q "Claude Code 2.1.333 or later (you have 2.1.332)" || fail "setup did not name the Claude Code version it needs: $out"
+# An eligible Codex can run reviews even if an outdated Claude is also installed.
+out=$(PATH="$bin:$work/codex:$bare_path" CLAUDE_STUB_VERSION=2.1.332 new_project oldclaudecodex) || fail "old Claude hid usable Codex: $out"
+echo "$out" | grep -q 'Use Codex' || fail "setup did not warn about outdated Claude"
 
-# A refused ruleset (a private repo on a free plan) is reported, not fatal, and not asked for once refused.
+# A refused ruleset (a private repo on a free plan) fails setup without a write.
 : > "$GH_LOG"
-out=$(GH_STUB_RULESET=refused new_project freeplan) || fail "setup failed when GitHub refused the ruleset: $out"
+out=$(GH_STUB_RULESET=refused new_project freeplan) && fail "reported success after refused ruleset: $out"
 echo "$out" | grep -qi "paid plan" || fail "setup did not explain the refused ruleset: $out"
 grep -q "^api -X POST" "$GH_LOG" && fail "setup asked for a ruleset after GitHub refused to list them"
 
@@ -230,14 +310,14 @@ grep -q "^api -X POST" "$GH_LOG" && fail "rerunning setup asked again for the ru
 # A ruleset under another name that already requires Check and Harness is enough.
 grep -vx "demo-again" "$GH_REMOTES/rulesets" > "$work/rulesets"; cp "$work/rulesets" "$GH_REMOTES/rulesets"
 : > "$GH_LOG"
-out=$(cd "$work/demo-again" && GH_STUB_RULES="Check Harness" bash scripts/setup --yes 2>&1 </dev/null) \
+out=$(cd "$work/demo-again" && GH_STUB_RULES="deletion non_fast_forward pull_request check:Check check:Harness" bash scripts/setup --yes 2>&1 </dev/null) \
   || fail "rerunning setup with an equivalent ruleset failed: $out"
 grep -q "^api -X POST" "$GH_LOG" && fail "setup asked for a ruleset when one under another name already requires Check and Harness"
 # Rerunning on a free plan does not ask again for the refused ruleset.
 : > "$GH_LOG"
-out=$(cd "$work/freeplan" && GH_STUB_RULESET=refused bash scripts/setup --yes 2>&1 </dev/null) || fail "rerunning setup on a free plan failed: $out"
+out=$(cd "$work/freeplan" && GH_STUB_RULESET=refused bash scripts/setup --yes 2>&1 </dev/null) && fail "reported success on free plan: $out"
 grep -q "^api -X POST" "$GH_LOG" && fail "rerunning setup on a free plan asked again for the refused ruleset"
-echo "$out" | grep -q "HTTP 403" && fail "rerunning setup on a free plan repeated GitHub's 403: $out"
+echo "$out" | grep -q "paid plan" || fail "missing manual recovery guidance: $out"
 
 out=$(cd "$repo" && bash scripts/setup --auto-merge yes --one-way-doors "Database migrations; Emails sent to users" --yes 2>&1 </dev/null) \
   || fail "rerunning setup to turn auto-merge on failed: $out"
@@ -275,7 +355,7 @@ out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify pa
 says_fold_claude_md "$out" || fail "setup --verify did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
 printf '@AGENTS.md\n' > "$repo/CLAUDE.md"
 out=$(cd "$repo" && bash scripts/check 2>&1) || fail "scripts/check failed on a CLAUDE.md that only imports AGENTS.md: $out"
-rm "$repo/CLAUDE.md"
+git -C "$repo" checkout -- CLAUDE.md
 mkdir -p "$repo/packages/web"
 printf '# Web notes\n' > "$repo/packages/web/CLAUDE.md"
 out=$(cd "$repo" && bash scripts/check 2>&1) && fail "scripts/check passed with a CLAUDE.md in a subfolder"

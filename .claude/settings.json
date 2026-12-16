@@ -1,6 +1,8 @@
 {
   "permissions": {
     "ask": [
+      "Edit(**/.agents/skills/**)",
+      "Edit(**/.codex/**)",
       "Edit(**/.claude/.gitignore)",
       "Edit(**/.claude/agents/**)",
       "Edit(**/.claude/commands/**)",
@@ -38,7 +40,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/git-guardrail.sh\""
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}/.claude/hooks/git-guardrail.sh\" || exit 2",
+            "timeout": 10
           }
         ]
       }
