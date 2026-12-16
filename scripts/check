@@ -28,15 +28,22 @@ done
 
 # --- Repo checks: links in Markdown ----------------------------------------
 
-if command -v lychee >/dev/null 2>&1; then
+# Missing tools block CI. Local runs say which check was skipped.
+have_tool() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  if [ -n "${CI:-}" ]; then
+    problem "$1 is not installed in CI. Check the install step in .github/workflows/check.yml."
+  else
+    echo "note: $1 is not installed here, so $2. CI runs this check." >&2
+  fi
+  return 1
+}
+
+if have_tool lychee "links were not checked"; then
   # Only the repo's own files: installed dependencies (.venv, node_modules) carry Markdown with broken links.
   git ls-files -z --cached --others --exclude-standard -- '*.md' |
     while IFS= read -r -d '' file; do [ -f "$file" ] && printf '%s\0' "$file"; done |
     xargs -0 lychee --offline --include-fragments --no-progress || problem "broken links above. Fix the path or heading they point to."
-elif [ -n "${CI:-}" ]; then
-  problem "lychee is not installed in CI. Check the install step in .github/workflows/check.yml."
-else
-  echo "note: lychee is not installed here, so links were not checked. CI checks them." >&2
 fi
 
 # --- Repo checks: Claude Code loads AGENTS.md ----------------------------------
@@ -47,6 +54,18 @@ while IFS= read -r -d '' file; do
   [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
   problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete $file."
 done < <(git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md')
+
+# --- Repo checks: no secret in the branch's commits --------------------------
+
+if have_tool gitleaks "the branch's commits were not scanned for secrets"; then
+  bash scripts/scan-secrets || problem "the secret scan failed. See the error above."
+fi
+
+# --- Repo checks: no security flaw the branch adds --------------------------
+
+if have_tool semgrep "the code was not scanned for security flaws"; then
+  bash scripts/scan-code || problem "Semgrep found a security flaw the branch adds, or could not run. The lines above say which and how to fix it."
+fi
 
 # --- Repo checks: commit hooks are on ---------------------------------------
 

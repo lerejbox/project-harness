@@ -10,6 +10,9 @@ set -u
 template_repo=${HARNESS_TEMPLATE_REPO:-lerejbox/project-harness}
 template_ref=${HARNESS_TEMPLATE_REF:-main}
 gh_minimum=2.94
+# The first Claude Code that reads REVIEW.md, which scopes the built-in /code-review that scripts/bug-review runs.
+# Where Claude Code is not installed, scripts/bug-review runs Codex instead, so either agent will do.
+claude_minimum=2.1.333
 labels="feature maintenance research harness"
 door_line='- **Door labels:** label each pull request `two-way-door` or `one-way-door`, from its door call.'
 ruleset_name="project-harness checks"
@@ -29,6 +32,7 @@ Asks each choice in the terminal. A flag answers its question; --yes takes the d
   --auto-merge yes|no     merge two-way-door pull requests once checks pass (default: no)
   --one-way-doors TEXT    what a revert can't undo here, separated by ";" (or "none")
   --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
+  --dependabot yes|no     enable alerts and security updates (default yes on first setup if both are off, no keeps current settings)
   --push yes|no           existing project: push the branch and open the pull request (default: yes)
   --yes                   take the default for every question not answered by a flag
   --verify                only check that the harness is installed intact and working
@@ -83,15 +87,17 @@ choose() {
 
 # --- Prerequisites -------------------------------------------------------------------
 
-version_at_least() { # have, need: true if have >= need (major.minor)
-  local have_major have_minor need_major need_minor
-  IFS=. read -r have_major have_minor _ <<EOF
+version_at_least() { # have, need: true if have >= need (major.minor[.patch])
+  local have_major have_minor have_patch need_major need_minor need_patch
+  IFS=. read -r have_major have_minor have_patch _ <<EOF
 $1
 EOF
-  IFS=. read -r need_major need_minor _ <<EOF
+  IFS=. read -r need_major need_minor need_patch _ <<EOF
 $2
 EOF
-  [ "$have_major" -gt "$need_major" ] || { [ "$have_major" -eq "$need_major" ] && [ "$have_minor" -ge "$need_minor" ]; }
+  [ "$have_major" -ne "$need_major" ] && { [ "$have_major" -gt "$need_major" ]; return; }
+  [ "$have_minor" -ne "$need_minor" ] && { [ "$have_minor" -gt "$need_minor" ]; return; }
+  [ "${have_patch:-0}" -ge "${need_patch:-0}" ]
 }
 
 check_prerequisites() { # extra required commands, each as "command|install hint"
@@ -107,6 +113,14 @@ check_prerequisites() { # extra required commands, each as "command|install hint
   else
     missing="$missing
   - GitHub CLI $gh_minimum or later: https://cli.github.com/"
+  fi
+  if command -v claude >/dev/null 2>&1; then
+    version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
+    version_at_least "${version:-0.0.0}" "$claude_minimum" || missing="$missing
+  - Claude Code $claude_minimum or later (you have ${version:-unknown}): run claude update"
+  elif ! command -v codex >/dev/null 2>&1; then
+    missing="$missing
+  - Claude Code $claude_minimum or later, or Codex: https://claude.com/claude-code or https://github.com/openai/codex"
   fi
   command -v gitleaks >/dev/null 2>&1 || missing="$missing
   - gitleaks (the commit hook scans for secrets with it): https://github.com/gitleaks/gitleaks#installing"
@@ -278,6 +292,36 @@ EOF
   else
     say "Required checks: GitHub refused the ruleset: $error"
     say_checks_still_run
+  fi
+}
+
+# Security updates need alerts, so enable alerts first.
+set_dependabot() {
+  local endpoint error
+  if [ "$dependabot" = no ]; then
+    say "Dependabot settings unchanged. To disable an existing protection, get approval first, then turn it off in the repository's Settings under Code security."
+    return 0
+  fi
+  for endpoint in vulnerability-alerts automated-security-fixes; do
+    error=$(gh api -X PUT "repos/{owner}/{repo}/$endpoint" 2>&1 >/dev/null) ||
+      { say "Dependabot: GitHub refused to change $endpoint: $error"; return 0; }
+  done
+}
+
+# Security updates require alerts, but alerts can stay on by themselves.
+dependabot_state() {
+  local enabled error
+  enabled=$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>&1) ||
+    case $enabled in *"(HTTP 404)"*) enabled=false ;; *) say "$enabled"; return 1 ;; esac
+  case $enabled in
+    true) say on; return ;;
+    false) ;;
+    *) say "unexpected security updates response: $enabled"; return 1 ;;
+  esac
+  if error=$(gh api "repos/{owner}/{repo}/vulnerability-alerts" 2>&1); then
+    say alerts
+  else
+    case $error in *"(HTTP 404)"*) say off ;; *) say "$error"; return 1 ;; esac
   fi
 }
 
@@ -666,7 +710,7 @@ adopt_existing() {
 
 # Asks every choice, defaulting to what the project has now.
 ask_choices() {
-  local wired
+  local wired enable_dependabot=no
   ask name "Project name" "$(current_name || { $before_repo && say "${repo##*/}"; } || basename "$(pwd)")"
   ask description "One sentence: what is this project?" "$(current_description || true)"
   wired=$(current_language)
@@ -682,6 +726,13 @@ ask_choices() {
     "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
   choose required_checks "Require Check and Harness to pass before merging? (Blocks direct pushes to the default branch too.)" yes yes no
+  if $before_repo; then
+    enable_dependabot=yes
+  elif [ "$mode" = existing ] && [ -z "$dependabot" ] && [ "$(dependabot_state)" = off ]; then
+    enable_dependabot=yes
+  fi
+  choose dependabot "Enable Dependabot alerts and security updates? Choose no to keep the current settings." \
+    "$enable_dependabot" yes no
 }
 
 apply_choices() {
@@ -691,13 +742,14 @@ apply_choices() {
   for label in $labels; do create_label "$label"; done
   set_auto_merge
   set_one_way_doors
+  set_dependabot
 }
 
 # --- Verify ---------------------------------------------------------------------------
 
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
-  local problems="" file target lost label placeholder check_output
+  local problems="" file target lost label placeholder check_output state
   fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   for file in $(template_files); do
     target=$file
@@ -731,6 +783,10 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
+  if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings: $state"
+  elif [ "$state" = on ]; then say "Dependabot alerts and security updates: on."
+  elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
+  else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   [ -z "$problems" ] || die "the harness check found problems:$problems"
   say "Verified: the harness is installed intact, and bash scripts/check passes."
 }
@@ -804,7 +860,7 @@ finish() {
 
 # --- Main ------------------------------------------------------------------------------
 
-mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" push=""
+mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new; repo=${2:-}; shift ;;
@@ -816,6 +872,7 @@ while [ $# -gt 0 ]; do
     --auto-merge) auto_merge=${2:-}; shift ;;
     --one-way-doors) one_way_doors=${2:-}; shift ;;
     --required-checks) required_checks=${2:-}; shift ;;
+    --dependabot) dependabot=${2:-}; shift ;;
     --push) push=${2:-}; shift ;;
     --yes) assume_yes=true ;;
     --verify) mode=verify ;;
