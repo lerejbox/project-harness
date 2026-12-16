@@ -12,14 +12,14 @@ pr=${1:-}
 # Retry just this read. A failed paginated request can have written partial results.
 github_read() {
   local error output
-  error=$(mktemp) || return 1
+  error=$work/read-error
   if output=$(gh "$@" 2>"$error"); then
     rm -f "$error"
     printf '%s\n' "$output"
     return 0
   fi
   cat "$error" >&2
-  if grep -Eiq 'HTTP (408|429|5[0-9][0-9])|connection reset|i/o timeout|TLS handshake timeout|temporary failure in name resolution' "$error"; then
+  if [ "$final" = no ] && grep -Eiq 'HTTP (408|429|5[0-9][0-9])|connection reset|i/o timeout|TLS handshake timeout|temporary failure in name resolution' "$error"; then
     rm -f "$error"
     sleep 30 && gh "$@"
     return
@@ -32,7 +32,7 @@ github_read() {
 # A pull request with no checks yet gives an empty list; any other gh error ends the script.
 read_checks() {
   local error
-  error=$(mktemp)
+  error=$work/check-error
   if checks=$(github_read pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
     rm -f "$error"
     return 0
@@ -53,6 +53,7 @@ in_bucket() { printf '%s\n' "$checks" | awk -F '\t' -v b="$1" '$1 == b { print $
 join() { awk 'NR > 1 { printf ", " } { printf "%s", $0 } END { print "" }'; }
 count() { grep -c . || true; }
 
+wait_for_checks() {
 # GitHub can take a moment to register a new pull request's checks.
 attempts=12 pause=10
 for _ in $(seq "$attempts"); do
@@ -181,3 +182,55 @@ skipped=$(in_bucket skipping | count)
 verdict="$passed check$([ "$passed" -eq 1 ] || echo s) passed"
 [ "$skipped" -eq 0 ] || verdict="$verdict, $skipped skipped"
 echo "wait-for-checks: $verdict."
+}
+
+# Time the entire process group, including gh, pagination, retry sleeps and the first watch.
+# Stock macOS has no timeout(1). Give the timer its own group so its sleep is reaped too.
+bounded() {
+  local seconds=$1 job timer status
+  set -m
+  (set +m; "$2") &
+  job=$!
+  (set +m; command -p sleep "$seconds" && { touch "$work/expired"; kill -KILL -- "-$job"; }) 2>/dev/null &
+  timer=$!
+  set +m
+  trap 'kill -KILL -- "-$job" "-$timer" 2>/dev/null; exit 3' HUP INT TERM
+  wait "$job" 2>/dev/null
+  status=$?
+  kill -KILL -- "-$timer" 2>/dev/null
+  wait "$timer" 2>/dev/null
+  trap - HUP INT TERM
+  return "$status"
+}
+
+final_status() {
+  read_checks
+  pending=$(in_bucket pending)
+  if [ -n "$pending" ]; then
+    echo "wait-for-checks: checks still pending: $(in_bucket pending | join)"
+  else
+    printf 'wait-for-checks: final status (unverified):\n%s\n' "$checks"
+  fi
+}
+
+# Tests may shorten the deadline. Reserve the last 15 seconds for one bounded status read.
+limit_seconds=${WAIT_FOR_CHECKS_TIMEOUT_SECONDS:-1200}
+[[ $limit_seconds =~ ^[1-9][0-9]{0,3}$ ]] && [ "$limit_seconds" -ge 3 ] && [ "$limit_seconds" -le 1200 ] ||
+  { echo "wait-for-checks: invalid deadline (3-1200 seconds)."; exit 3; }
+work=$(mktemp -d) || exit 3
+trap 'rm -f "$work/read-error" "$work/check-error" "$work/expired"; rmdir "$work"' EXIT
+reserve=15
+[ "$limit_seconds" -gt 30 ] || reserve=2
+final=no
+SECONDS=0
+bounded "$((limit_seconds - reserve))" wait_for_checks
+status=$?
+if [ ! -f "$work/expired" ]; then
+  case $status in 0|1) exit "$status" ;; *) exit 3 ;; esac
+fi
+echo "wait-for-checks: time limit reached. Reading status once."
+final=yes
+remaining=$((limit_seconds - SECONDS))
+[ "$remaining" -gt 0 ] && bounded "$remaining" final_status ||
+  echo "wait-for-checks: final status unavailable."
+exit 3
