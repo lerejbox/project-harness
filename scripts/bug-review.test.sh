@@ -87,7 +87,7 @@ case "$STUB" in
   error) echo 'Error: Not logged in.' >&2; exit 1 ;;
 esac
 STUB
-# The 15-minute timer's sleep logs its process ID, so the tests can check it ends with the review.
+# The timer's sleep logs its process ID, so the tests can check it ends with the review.
 printf '#!/usr/bin/env bash\necho $$ >> "$STUB_LOG.sleep"\nexec "%s" "$@"\n' "$(command -v sleep)" > "$work/timer/sleep"
 chmod +x "$work"/claude/claude "$work"/codex/codex "$work"/timer/sleep
 export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
@@ -104,6 +104,9 @@ expect() {
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
+
+BUG_REVIEW_TIMEOUT_SECONDS=2700 expect claude 0 none 'no findings'
+BUG_REVIEW_TIMEOUT_SECONDS=2701 expect claude nonzero none 'invalid timeout'
 
 # --- Claude Code: its built-in /code-review ---------------------------------------
 
