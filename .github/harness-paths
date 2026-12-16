@@ -21,6 +21,12 @@ docs/agents/
 scripts/bug-review
 scripts/bug-review.test.sh
 scripts/check
+scripts/scan-base.sh
+scripts/scan-code
+scripts/scan-code.test.sh
+scripts/scan-fixture.sh
+scripts/scan-secrets
+scripts/scan-secrets.test.sh
 scripts/setup
 scripts/setup.test.sh
 scripts/wait-for-checks

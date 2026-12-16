@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for scripts/setup. Run: bash scripts/setup.test.sh
-# gh, gitleaks, uv, npm and npx are stubbed and nothing is installed, so it runs offline.
+# gh, gitleaks, semgrep, uv, npm and npx are stubbed and nothing is installed, so it runs offline.
 # Proving each preset check catches a planted violation needs the real tools: run setup for real.
 set -u
 # setup --verify runs scripts/check, which runs this file: stop there instead of recursing.
@@ -59,6 +59,23 @@ case "$1" in
     fi ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
+    # Dependabot's settings: one file per protection. GH_STUB_DEPENDABOT=refused is a user without admin rights;
+    # GH_STUB_DEPENDABOT=unreadable refuses only reads, as a network error would.
+    case "$*" in *vulnerability-alerts* | *automated-security-fixes*)
+      case "${GH_STUB_DEPENDABOT:-ok}:$*" in
+        partial:*"-X PUT"*automated-security-fixes) echo "gh: updates refused (HTTP 403)" >&2; exit 1 ;;
+        refused:* | unreadable:api\ repos/*) echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1 ;;
+      esac
+      case "$2" in -X) endpoint=$4 ;; *) endpoint=$2 ;; esac
+      dependabot="$GH_REMOTES/$(basename "$PWD").${endpoint##*/}"
+      case "$*" in
+        *"-X PUT"*) touch "$dependabot" ;;
+        *"-X DELETE"*) rm -f "$dependabot" ;;
+        *vulnerability-alerts*) [ -f "$dependabot" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+        *) [ -f "$dependabot" ] && echo true || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+      esac
+      exit 0 ;;
+    esac
     # A free plan refuses rulesets on a private repo, reading them as well as adding one.
     [ "${GH_STUB_RULESET:-ok}" = ok ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
     case "$*" in
@@ -72,7 +89,7 @@ case "$1" in
 esac
 exit 0
 STUB
-for tool in gitleaks uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
+for tool in gitleaks semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
 printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude"
 chmod +x "$bin"/*
 export PATH="$bin:$PATH"
@@ -89,6 +106,7 @@ new_project() { # name, then any extra flags
 
 : > "$GH_LOG"
 out=$(new_project demo) || fail "setup --new exited non-zero: $out"
+cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
 grep -qx "repo create demo --template lerejbox/project-harness --private --clone" "$GH_LOG" \
   || fail "setup --new did not create a private repo from the template; gh calls: $(cat "$GH_LOG")"
@@ -112,6 +130,47 @@ grep -qx "ruleset added after the push" "$GH_LOG" || fail "setup added the rules
 out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
 [ "$(git -C "$work/demo-again" rev-parse "HEAD^{tree}")" = "$(git -C "$repo" rev-parse "HEAD^{tree}")" ] \
   || fail "two projects set up with the same answers differ: $(git -C "$work" diff --no-index --stat demo demo-again 2>&1 | tail -3)"
+
+# Dependabot alerts and security updates are turned on once the repo exists, and --verify reports them.
+grep -qx "api -X PUT repos/{owner}/{repo}/vulnerability-alerts" "$work/gh.dependabot.log" \
+  && grep -qx "api -X PUT repos/{owner}/{repo}/automated-security-fixes" "$work/gh.dependabot.log" \
+  || fail "setup did not turn on Dependabot alerts and security updates; gh calls: $(cat "$work/gh.dependabot.log")"
+[ "$(grep -n "^repo create" "$work/gh.dependabot.log" | cut -d: -f1)" -lt "$(grep -n "vulnerability-alerts" "$work/gh.dependabot.log" | head -1 | cut -d: -f1)" ] \
+  || fail "setup turned on Dependabot before creating the repo"
+out=$(cd "$repo" && bash scripts/setup --verify 2>&1) || fail "setup --verify failed with Dependabot on: $out"
+echo "$out" | grep -q "Dependabot alerts and security updates: on" || fail "setup --verify did not report Dependabot on: $out"
+: > "$GH_LOG"
+out=$(new_project nodependabot --dependabot no) || fail "setup --dependabot no exited non-zero: $out"
+grep -q -- "-X PUT" "$GH_LOG" && fail "setup --dependabot no turned Dependabot on"
+echo "$out" | grep -q "Dependabot alerts and security updates: off" || fail "setup --dependabot no did not report Dependabot off: $out"
+# A rerun keeps what the repo has now.
+: > "$GH_LOG"
+(cd "$work/nodependabot" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "rerunning setup with Dependabot off failed"
+grep -q -- "-X PUT" "$GH_LOG" && fail "rerunning setup with --yes turned on the Dependabot the repo has off"
+# A refusal (no admin rights) shows GitHub's error, and setup still finishes.
+out=$(GH_STUB_DEPENDABOT=refused new_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
+echo "$out" | grep -q "Must have admin rights" || fail "setup did not show GitHub's refusal of Dependabot: $out"
+echo "$out" | grep -q "^Done" || fail "setup did not finish after GitHub refused Dependabot: $out"
+# The first PUT can succeed even if the second fails.
+out=$(GH_STUB_DEPENDABOT=partial new_project alertsonly) || fail "setup failed after enabling alerts: $out"
+echo "$out" | grep -q "Dependabot alerts: on. Security updates: off" || fail "setup misreported partial protection: $out"
+# A refused read is reported as unread with GitHub's error, never as off, and a rerun leaves both settings alone.
+out=$(cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --verify 2>&1)
+echo "$out" | grep -q "could not read the Dependabot settings: gh: Must have admin rights" \
+  || fail "setup --verify did not say it could not read the Dependabot settings, with GitHub's error: $out"
+echo "$out" | grep -q "Dependabot alerts and security updates: off" && fail "setup --verify reported a refused read as Dependabot off: $out"
+: > "$GH_LOG"
+(cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --yes >/dev/null 2>&1 </dev/null) \
+  || fail "rerunning setup when GitHub refused the Dependabot read failed"
+grep -Eq 'api -X (PUT|DELETE) .*/(vulnerability-alerts|automated-security-fixes)' "$GH_LOG" && fail "setup changed unreadable Dependabot settings"
+
+# Declining setup leaves existing protections in place.
+: > "$GH_LOG"
+out=$(cd "$repo" && bash scripts/setup --yes --dependabot no 2>&1) || fail "declining Dependabot failed: $out"
+grep -Eq 'api -X (PUT|DELETE) .*/(vulnerability-alerts|automated-security-fixes)' "$GH_LOG" && fail "declining Dependabot changed existing protections"
+echo "$out" | grep -q "Dependabot alerts and security updates: on" || fail "declining Dependabot disabled protection"
+echo "$out" | grep -q "Settings" || fail "setup did not show where to disable Dependabot with approval"
+bash "$setup" --help | grep -q -- "--dependabot yes|no" || fail "setup --help does not list --dependabot"
 
 # A missing prerequisite stops setup before it creates anything.
 : > "$GH_LOG"
@@ -155,7 +214,7 @@ echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name th
 
 # Answers typed at the prompts; Enter takes the default.
 : > "$GH_LOG"
-out=$(cd "$work" && printf 'typed\n\nTyped Project\nTyped at the prompt.\n3\n\n\n\n' | bash "$setup" 2>&1) \
+out=$(cd "$work" && printf 'typed\n\nTyped Project\nTyped at the prompt.\n3\n\n\n\n\n' | bash "$setup" 2>&1) \
   || fail "setup with typed answers exited non-zero: $out"
 grep -qx "repo create typed --template lerejbox/project-harness --private --clone" "$GH_LOG" \
   || fail "typed answers did not create a private repo named typed"
@@ -298,6 +357,9 @@ else
   repo="$work/proj"
   : > "$GH_LOG"
   out=$(adopt proj) || fail "setup --existing exited non-zero: $out"
+  grep -qx "api -X PUT repos/{owner}/{repo}/vulnerability-alerts" "$GH_LOG" &&
+    grep -qx "api -X PUT repos/{owner}/{repo}/automated-security-fixes" "$GH_LOG" ||
+    fail "first adoption did not enable Dependabot when both controls were off"
   [ "$(git -C "$repo" branch --show-current)" = adopt-harness ] || fail "setup --existing did not work on an adopt-harness branch"
   [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
@@ -324,6 +386,11 @@ else
   grep -q "^pr create" "$GH_LOG" || fail "existing: setup did not open the pull request"
   grep -q "^api -X POST" "$GH_LOG" && fail "existing: setup added the ruleset before the Harness workflow is on the default branch"
   echo "$out" | grep -q "after the pull request merges" || fail "existing: setup did not say when to add the required checks"
+
+  existing_project unknown
+  : > "$GH_LOG"
+  out=$(GH_STUB_DEPENDABOT=unreadable adopt unknown) || fail "adoption with unreadable settings failed: $out"
+  grep -Eq 'api -X (PUT|DELETE) .*/(vulnerability-alerts|automated-security-fixes)' "$GH_LOG" && fail "adoption changed unreadable settings"
 
   # A file of the project's own at a harness path stops setup before it changes anything.
   existing_project clash
