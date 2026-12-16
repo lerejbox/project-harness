@@ -1,5 +1,5 @@
 ---
-name: code-review
+name: standards-review
 description: "Review changes since a fixed point against this repo's standards and the issue they serve. Use when reviewing a branch, a pull request or work in progress, or asked to \"review since X\"."
 ---
 
@@ -8,7 +8,7 @@ Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Issue**: does the code faithfully implement the originating issue?
 
-Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
+Both axes run as **sub-agents** so they don't pollute each other's context, then this skill aggregates their findings. Start every sub-agent with a fresh context window.
 
 ## Process
 
@@ -54,9 +54,11 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Middle Man**: a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest**: a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
-### 4. Spawn both sub-agents in parallel
+### 4. Start both sub-agents
 
-Issue both sub-agent calls together, in the foreground, and aggregate the reports they return.
+Start both in parallel, in the foreground, and wait for both reports. Where your agent cannot run two sub-agents at once, run them one after the other.
+
+When a sub-agent cannot be started with a fresh context, or ends without a report, stop and tell the user which axis did not run. Your own context has seen the change being made, so a review written there is not independent.
 
 **Standards sub-agent prompt** should include:
 

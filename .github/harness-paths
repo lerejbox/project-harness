@@ -14,9 +14,12 @@
 .githooks/
 .github/
 AGENTS.md
+REVIEW.md
 CLAUDE.md
 CODING_STANDARDS.md
 docs/agents/
+scripts/bug-review
+scripts/bug-review.test.sh
 scripts/check
 scripts/setup
 scripts/setup.test.sh
