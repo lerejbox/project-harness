@@ -57,13 +57,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
-**Shared limits.** Keep one count and clock for the pull request throughout this implementation, across Standards, Issue, Security, each refuter, the bug review and independent checks of fixes. Count every launch attempt, including failed starts and retries. Allow eight starts in total and at most three running at once. Run independent assignments in parallel up to available capacity, one at a time when parallelism is unavailable. Finishing frees a slot only.
+**Shared limits.** Allow 45 minutes of review time per pull request across all rounds, including bug review, refuters and fix checks. Record time used at each handoff. Count time with reviewers running once, even when they overlap. Run up to three in parallel, serially when necessary. Set `BUG_REVIEW_TIMEOUT_SECONDS` to the remaining whole seconds before running `scripts/bug-review`.
 
-Allow 15 minutes per reviewer and 45 minutes of review time in total. Time each round from first launch through last report, including retry waits and serial runs. Count overlapping time once. Carry the count and elapsed time into all fixes and retries. Only a new implementation explicitly requested by the user for changed scope starts a new budget. Set each deadline to the earlier of the two limits. Cancel and stop on timeout or when the remaining starts cannot cover the required reviews.
-
-**Failed launch.** Only when the launcher confirms the reviewer never started, wait 30 seconds and retry that assignment once in a fresh context. Stop if the retry would exceed either budget, the start is uncertain or the second launch fails. Cancellation or missing evidence always stops the review.
-
-**Stop** if the provider is unknown, the provider cannot supply fresh contexts, a running reviewer fails or its report is missing, incomplete, malformed or truncated. Launch nothing further, cancel outstanding work where possible and name the affected axis or finding and reason to the user. A partial review cannot pass.
+**Stop** when time runs out, the remaining budget is unknown, the provider or a fresh context is unavailable, a reviewer fails to start, fails or is cancelled, or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews and report the affected assignment and reason immediately.
 
 Start one sub-agent per applicable axis and wait for all their reports. Append this instruction to every sub-agent brief, including refuters and independent checks of fixes:
 
@@ -90,7 +86,7 @@ If there is no issue, skip the Issue sub-agent and note this in the final report
 
 ### 5. Check each security finding
 
-Apply step 4's limits and stop rules throughout. Validate the reply against Find's output format. Only its exact empty result skips refutation. Otherwise check every field and match the final count to the nonempty list. If the remaining attempts cannot cover them all, stop before launching any refuter and report the finding count and remaining attempts.
+Apply step 4's limits and stop rules throughout. Validate the reply against Find's output format. Only its exact empty result skips refutation. Otherwise check every field and match the final count to the nonempty list.
 
 Assign each finding to a separate fresh sub-agent. Give it the diff command, that finding alone and the complete `## Refute` section of [SECURITY.md](SECURITY.md). Match each reply to its assignment and validate the score and reason against Refute's output format. Wait for every reply.
 
