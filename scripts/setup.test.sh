@@ -135,6 +135,9 @@ new_project() { # name, then any extra flags
 : > "$GH_LOG"
 out=$(new_project demo) || fail "setup --new exited non-zero: $out"
 echo "$out" | grep -q '/hooks' && echo "$out" | grep -q 'git status and gh pr merge --help' || fail "missing trust and verification instructions"
+for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Set-Location -LiteralPath' '$env:CODEX_HOME =' 'Blocked by the project guardrail: merging a pull request'; do
+  grep -qF "$step" <<< "$out" || fail "missing Orca owner step: $step"
+done
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
 for rule in pull_request non_fast_forward deletion required_status_checks; do
