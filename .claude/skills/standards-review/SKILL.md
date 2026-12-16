@@ -57,9 +57,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
-**Shared limits.** Keep one count and clock per pull request across Standards, Issue, Security, each refuter, the bug review and independent checks of fixes. Count every launch attempt, including failed starts and retries. Allow eight starts in total and at most three running at once. Run independent assignments in parallel up to available capacity, one at a time when parallelism is unavailable. Finishing frees a slot only.
+**Shared limits.** Keep one count and clock for the pull request throughout this implementation, across Standards, Issue, Security, each refuter, the bug review and independent checks of fixes. Count every launch attempt, including failed starts and retries. Allow eight starts in total and at most three running at once. Run independent assignments in parallel up to available capacity, one at a time when parallelism is unavailable. Finishing frees a slot only.
 
-Allow 15 minutes per reviewer and 45 minutes of review time in total. Time each round from first launch through last report, including retry waits and serial runs. Count overlapping time once. Carry the count and elapsed time into later rounds. Set each deadline to the earlier of the two limits. Cancel and stop on timeout or when the remaining starts cannot cover the required reviews.
+Allow 15 minutes per reviewer and 45 minutes of review time in total. Time each round from first launch through last report, including retry waits and serial runs. Count overlapping time once. Carry the count and elapsed time into all fixes and retries. Only a new implementation explicitly requested by the user for changed scope starts a new budget. Set each deadline to the earlier of the two limits. Cancel and stop on timeout or when the remaining starts cannot cover the required reviews.
 
 **Failed launch.** Only when the launcher confirms the reviewer never started, wait 30 seconds and retry that assignment once in a fresh context. Stop if the retry would exceed either budget, the start is uncertain or the second launch fails. Cancellation or missing evidence always stops the review.
 
