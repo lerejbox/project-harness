@@ -52,6 +52,8 @@ case "$STUB" in
   # The built-in ran but could not review, for example when a hook blocked its git commands.
   refused) result "$ran" 'I could not run this review, so there are no findings.' ;;
   edit) echo 'y = 2' >> app.py; result "$ran" '(none)' ;;
+  # A commit moves HEAD and leaves the tree clean.
+  commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review; result "$ran" '(none)' ;;
   error) echo 'API error' >&2; exit 1 ;;
   # A review that takes a few seconds, so the timer is running when it ends.
   slow) "$REAL_SLEEP" 3; result "$ran" '(none)' ;;
@@ -102,6 +104,8 @@ expect claude nonzero prose 'did not run the built-in /code-review'
 expect claude nonzero empty 'returned nothing'
 expect claude nonzero refused 'neither findings nor "(none)"'
 expect claude nonzero edit 'changed files'
+expect claude nonzero commit 'changed files or HEAD'
+git -C "$repo" reset -q --keep HEAD~1
 expect claude nonzero error 'claude exited 1'
 
 # The guards reach Claude Code exactly as approved, and --fix never does.
