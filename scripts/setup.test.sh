@@ -357,6 +357,9 @@ else
   repo="$work/proj"
   : > "$GH_LOG"
   out=$(adopt proj) || fail "setup --existing exited non-zero: $out"
+  grep -qx "api -X PUT repos/{owner}/{repo}/vulnerability-alerts" "$GH_LOG" &&
+    grep -qx "api -X PUT repos/{owner}/{repo}/automated-security-fixes" "$GH_LOG" ||
+    fail "first adoption did not enable Dependabot when both controls were off"
   [ "$(git -C "$repo" branch --show-current)" = adopt-harness ] || fail "setup --existing did not work on an adopt-harness branch"
   [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
@@ -383,6 +386,11 @@ else
   grep -q "^pr create" "$GH_LOG" || fail "existing: setup did not open the pull request"
   grep -q "^api -X POST" "$GH_LOG" && fail "existing: setup added the ruleset before the Harness workflow is on the default branch"
   echo "$out" | grep -q "after the pull request merges" || fail "existing: setup did not say when to add the required checks"
+
+  existing_project unknown
+  : > "$GH_LOG"
+  out=$(GH_STUB_DEPENDABOT=unreadable adopt unknown) || fail "adoption with unreadable settings failed: $out"
+  grep -Eq 'api -X (PUT|DELETE) .*/(vulnerability-alerts|automated-security-fixes)' "$GH_LOG" && fail "adoption changed unreadable settings"
 
   # A file of the project's own at a harness path stops setup before it changes anything.
   existing_project clash

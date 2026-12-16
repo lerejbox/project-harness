@@ -67,6 +67,12 @@ out=$(BASE_REF=main run_stub 0) || fail "with BASE_REF=main it failed: $out"
 out=$(run_stub 0) && fail "no base to compare with, yet it exited 0: $out"
 echo "$out" | grep -q "git remote set-head origin --auto" || fail "no base: it did not say how to set one: $out"
 
+# Both refs exist, but a shallow clone may have no common ancestor.
+git -C "$tmp/work" switch -q --orphan unrelated || exit 1
+commit unrelated.py "pass"
+out=$(BASE_REF=main run_stub 0) && fail "unrelated histories passed"
+echo "$out" | grep -q "common ancestor" || fail "the scan misdiagnosed unrelated histories: $out"
+
 # --- With the real semgrep ---
 
 if command -v semgrep >/dev/null 2>&1; then

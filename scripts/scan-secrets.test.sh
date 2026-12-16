@@ -37,6 +37,14 @@ out=$(run) && fail "a commit added a secret, yet it exited 0: $out"
 echo "$out" | grep -q "config.txt" || fail "it did not name the file holding the secret: $out"
 echo "$out" | grep -qF "$token" && fail "it printed the secret unredacted: $out"
 
+# A scanner failure gives no evidence that a secret needs revoking.
+mkdir "$tmp/stub"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/stub/gitleaks"
+chmod +x "$tmp/stub/gitleaks"
+out=$(PATH="$tmp/stub:$PATH" run) && fail "a failed scanner passed"
+echo "$out" | grep -q "could not finish" || fail "scanner failure was not reported: $out"
+echo "$out" | grep -qi "revoke" && fail "scanner failure prompted credential revocation"
+
 # A secret added, then removed by a later commit, still fails: it stays in the history.
 new_branch
 commit config.txt "token = $token"
