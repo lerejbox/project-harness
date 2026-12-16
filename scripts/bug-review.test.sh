@@ -63,6 +63,7 @@ cat > "$work/codex/codex" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
+cat >> "$STUB_LOG.codex"
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
@@ -166,7 +167,7 @@ computer_use
 [ "$(sed -n '1,/^-o$/p' "$work/args.codex")" = "$want" ] || problem "codex got these arguments instead of the approved ones:
 $(cat "$work/args.codex")"
 # Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
-for part in 'git diff main...HEAD' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+for part in 'git diff main...HEAD' 'diff --git a/app.py b/app.py' '+x = 1' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
 $(cat "$work/args.codex")"
 done
