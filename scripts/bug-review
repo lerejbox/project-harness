@@ -1,23 +1,18 @@
 #!/usr/bin/env bash
 # Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
-# Usage: bash scripts/bug-review [--agent claude|codex] <fixed point>    for example: bash scripts/bug-review origin/main
-# The reviewer is Claude Code's built-in /code-review; where Claude Code is not installed, Codex with the same brief.
-# --agent picks one when both are installed. Each run is one attempt, stopped after 15 minutes.
+# Usage: bash scripts/bug-review --agent claude|codex <fixed point>    for example: bash scripts/bug-review --agent codex origin/main
+# Choose the agent running implement. Each run is one attempt, stopped after 15 minutes.
 # Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
 # The last line names the reviewer, its version and the finding count, for the pull request body.
 set -u
-usage="usage: bash scripts/bug-review [--agent claude|codex] <fixed point>"
-agent=
-if [ "${1:-}" = --agent ]; then agent=${2:-}; shift $(($# < 2 ? $# : 2)); fi
-base=${1:-}
-[ -n "$base" ] || { echo "$usage" >&2; exit 2; }
+usage="usage: bash scripts/bug-review --agent claude|codex <fixed point>"
+[ "$#" -eq 3 ] && [ "$1" = --agent ] && [ -n "$3" ] || { echo "$usage" >&2; exit 2; }
+agent=$2
+base=$3
 
 stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
 
 case $agent in
-  '') if command -v claude >/dev/null 2>&1; then agent=claude
-      elif command -v codex >/dev/null 2>&1; then agent=codex
-      else stop "neither Claude Code nor Codex is installed, so no review ran. Install either one."; fi ;;
   claude | codex) command -v "$agent" >/dev/null 2>&1 || stop "$agent is not installed, so no review ran." ;;
   *) echo "$usage" >&2; exit 2 ;;
 esac
