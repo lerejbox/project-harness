@@ -124,6 +124,22 @@ echo "$out" | grep -q "2.94" || fail "setup did not name the gh version it needs
 out=$(CLAUDE_STUB_VERSION=2.1.332 new_project oldclaude) && fail "setup went ahead with Claude Code 2.1.332"
 echo "$out" | grep -q "Claude Code 2.1.333 or later (you have 2.1.332)" || fail "setup did not name the Claude Code version it needs: $out"
 out=$(CLAUDE_STUB_VERSION=2.2.0 new_project newclaude) || fail "setup refused Claude Code 2.2.0: $out"
+# scripts/bug-review runs Codex where Claude Code is absent, so either agent will do; with neither, setup names both.
+# Each case runs on this PATH with the real claude and codex hidden, and the stubs it is given.
+bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
+  [ "$dir" = "$bin" ] && continue
+  for name in claude claude.exe codex codex.exe; do [ -e "$dir/$name" ] && continue 2; done
+  printf '%s:' "$dir"
+done)
+mkdir -p "$work/no-agent" "$work/codex"
+for tool in gh gitleaks uv npm npx; do cp "$bin/$tool" "$work/no-agent/$tool"; done
+printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/codex/codex"
+chmod +x "$work/codex/codex"
+out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project codexonly) || fail "setup refused Codex without Claude Code: $out"
+out=$(PATH="$work/no-agent:$bare_path" new_project noagent) && fail "setup went ahead with neither Claude Code nor Codex"
+echo "$out" | grep -q "Claude Code 2.1.333 or later, or Codex" || fail "setup did not name both agents when neither is installed: $out"
+# With both, Claude Code reviews, so its version still counts.
+out=$(PATH="$bin:$work/codex:$bare_path" CLAUDE_STUB_VERSION=2.1.332 new_project oldclaudecodex) && fail "setup went ahead with Claude Code 2.1.332 beside Codex"
 
 # A refused ruleset (a private repo on a free plan) is reported, not fatal, and not asked for once refused.
 : > "$GH_LOG"
