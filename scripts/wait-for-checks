@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Waits for every check on a pull request to finish, then prints the verdict as its last line.
 # Usage: bash scripts/wait-for-checks <pull request number>
-# Exits 0 only when no check failed, was cancelled or is still pending, and at least one was reported.
+# Exits 0 only when no check failed, was cancelled or is still pending, at least one was reported,
+# and no workflow on the head commit failed to start.
 # The verdict is the last line, so output trimmed with tail still shows a failure.
 set -u
 pr=${1:-}
 [ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
-# Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link.
+# Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.
 # A pull request with no checks yet gives an empty list; any other gh error ends the script.
 read_checks() {
   local error
   error=$(mktemp)
-  if checks=$(gh pr checks "$pr" --json bucket,name,link --jq '.[] | "\(.bucket)\t\(.name)\t\(.link)"' 2> "$error"); then
+  if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
     rm -f "$error"
     return 0
   fi
@@ -52,23 +53,62 @@ for _ in 1 2 3; do
   [ -z "$(in_bucket pending)" ] && break
 done
 
+# A workflow that fails at startup (invalid, or blocked by an Actions policy) reports no check, so gh pr checks
+# cannot show it: read the head commit's workflow runs, and take each workflow's newest run.
+head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid) &&
+  runs=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
+    --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv') ||
+  { echo "wait-for-checks: gh could not read the workflow runs of pull request $pr (its error is above)."; exit 1; }
+unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
+  awk -F '\t' '!seen[$1]++ && $3 == "startup_failure" { print $4 "\t" $5 }')
+
 failed=$(printf '%s\n' "$checks" | awk -F '\t' '$1 == "fail" || $1 == "cancel"')
 pending=$(in_bucket pending)
 total=$(printf '%s\n' "$checks" | count)
 if [ -n "$failed" ]; then
-  printf '%s\n' "$failed" | while IFS="$(printf '\t')" read -r _ name link; do
+  printf '%s\n' "$failed" | while IFS="$(printf '\t')" read -r _ name link workflow; do
     echo "FAILED: $name: $link"
     run_id=$(printf '%s\n' "$link" | sed -n 's#.*/actions/runs/\([0-9]*\).*#\1#p')
     [ -z "$run_id" ] || echo "  Its log: gh run view $run_id --log-failed"
   done
+fi
+if [ -n "$unstarted" ]; then
+  printf '%s\n' "$unstarted" | while IFS="$(printf '\t')" read -r name link; do
+    echo "FAILED TO START: $name: $link"
+  done
+  echo "  Each run page above says why it did not start."
 fi
 if [ -n "$pending" ]; then
   [ -z "$watch_error" ] || echo "gh pr checks --watch said: $watch_error"
   echo "wait-for-checks: $(printf '%s\n' "$pending" | count) of $total checks still pending: $(printf '%s\n' "$pending" | join)"
   exit 1
 fi
+if [ -n "$unstarted" ]; then
+  n=$(printf '%s\n' "$unstarted" | count)
+  echo "wait-for-checks: $n workflow$([ "$n" -eq 1 ] || echo s) failed to start: $(printf '%s\n' "$unstarted" | cut -f1 | join)"
+  exit 1
+fi
+# Only a completed Check can certify the change. Other checks can report first.
+if printf '%s\n' "$checks" | awk -F '\t' '$1 !~ /^(pass|fail|cancel|skipping)$/ || $2 == "" { bad=1 } END { exit !bad }'; then
+  echo "wait-for-checks: unknown check result. Inspect gh pr checks $pr."
+  exit 1
+fi
+if [ -n "$(in_bucket cancel)" ]; then
+  echo "wait-for-checks: cancelled checks: $(in_bucket cancel | join)"
+  exit 1
+fi
+if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && $4 == "Check" && ($1 == "pass" || $1 == "fail") { found=1 } END { exit !found }'; then
+  echo "wait-for-checks: Check is unavailable. Inspect gh pr checks $pr."
+  exit 1
+fi
 if [ -n "$failed" ]; then
   echo "wait-for-checks: $(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
+  exit 1
+fi
+# Workflow and job display names are not unique. Verify the workflow file on this head too.
+check_result=$(printf '%s\n' "$runs" | awk -F '\t' '$6 == ".github/workflows/check.yml" && $7 == "pull_request" && $2 > newest { newest=$2; result=$3 } END { print result }')
+if [ "$check_result" != success ]; then
+  echo "wait-for-checks: a successful check.yml run on $head is unavailable. Inspect gh pr checks $pr."
   exit 1
 fi
 passed=$(in_bucket pass | count)
