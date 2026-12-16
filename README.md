@@ -44,7 +44,7 @@ Check which npm scripts and uv tools setup detected. It can miss ESLint even whe
 
 > Finish adopting project-harness. If setup stopped on a path conflict, show me how to preserve both versions before proceeding. Move any instructions from a conflicting `CLAUDE.md` into `AGENTS.md` or the relevant guide and remove the conflict. Add missing formatter, lint, type and test commands under "Project checks" in `scripts/check`, install their dependencies in CI and protect their settings. Keep unrelated changes separate.
 
-Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. After adoption, rerun setup on the updated default branch to confirm required checks.
+Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. After adoption, rerun setup on the updated default branch to request required checks and inspect the resulting ruleset on GitHub.
 
 ## Project workflow
 
@@ -60,7 +60,7 @@ flowchart TD
     SR --> F[Independent security review]
     F --> R[Challenge each finding]
     IM --> B[Bug review with the session agent]
-    S --> P[Collect reports and fix findings]
+    S --> P[Collect reports and fix agreed issues]
     R --> P
     B --> P
     P --> PR[Open a pull request]
@@ -71,7 +71,7 @@ flowchart TD
     M -.->|enabled and eligible| AM[Auto-merge]
 ```
 
-[implement](.claude/skills/implement/SKILL.md) can divide independent sub-issues among agents. It requires both review reports before opening the pull request.
+[implement](.claude/skills/implement/SKILL.md) can divide independent sub-issues among agents. It requires both review reports before opening the pull request. File pre-existing bugs as separate issues.
 
 - [standards-review](.claude/skills/standards-review/SKILL.md) assigns separate reviewers to standards, issue coverage and security. Its [security brief](.claude/skills/standards-review/SECURITY.md) adapts Anthropic's review. A fresh reviewer tries to refute each finding. Only findings with a concrete exploit scenario and a refuter score of at least 8/10 survive.
 - [scripts/bug-review](scripts/bug-review) runs a bounded, headless review with the session's agent. Claude Code uses its built-in `/code-review` and Codex uses a fresh read-only `codex exec`. [REVIEW.md](REVIEW.md) scopes both.
@@ -80,7 +80,7 @@ Reviewers work directly and start no others. Run at most three reviewers at once
 
 Stop if the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and report the reason.
 
-After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report a failed or uncertain start, a repeated failure without a new diagnosis, or a third distinct failed revision on the pull request. Reruns of one commit count once. Only fix confirmed failures traced to this change. Report cancellations, unresolved results and timeouts. Stop if the failure count or cause cannot be verified.
+After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report a failed or uncertain start, a repeated failure without a new diagnosis, or a third distinct failed revision on the pull request. Reruns of one commit count once. Only fix confirmed failures traced to this change. Stop and report cancellations, unresolved results and timeouts. On exit 3 or an unverifiable failure count or cause, stop and report failures, attempted fixes and remaining unknowns.
 
 ## Why use this harness
 
@@ -123,5 +123,5 @@ After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 min
 
 - **Dependabot.** Run `bash scripts/setup --dependabot yes` to enable alerts and security updates. Use `--dependabot no` to preserve existing protections. Setup on `main` suggests yes for new repositories and on first adoption when both protections are off. Reruns default to keeping current settings. Review update pull requests yourself unless they qualify for automatic merging.
 - **One-way doors.** Tell setup what a revert cannot undo, such as sending email or migrating data. It records these cases in `docs/agents/one-way-doors.md`.
-- **Automatic merging.** With `--auto-merge yes`, the agent labels pull requests by risk. The workflow requires the latest default branch, a passing Check on the head commit, `two-way-door` without `one-way-door` and no harness changes.
+- **Automatic merging.** With `--auto-merge yes`, the agent labels pull requests by risk. The pull request must target the default branch and include its latest commits. The workflow also requires a passing Check on the head commit, `two-way-door` without `one-way-door` and no harness changes.
 - **Extra protected files.** Add each path to `.github/harness-paths` and a matching ask rule to `.claude/settings.json`. Run `bash scripts/check` to catch missing rules.
