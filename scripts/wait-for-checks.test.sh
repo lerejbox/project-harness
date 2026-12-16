@@ -31,6 +31,10 @@ fi
 case "$*" in
   "pr checks 5 --watch"*) if [ "$WATCH_ERROR" ]; then echo 'HTTP 502' >&2; exit 1; fi; exit "${STUB_WATCH_EXIT:-0}" ;;
   "pr checks 5 --json"*)
+    if [ "$SECOND_CHECKS" ]; then
+      if [ -e "$TRACE.read" ]; then printf '%b' "$SECOND_CHECKS"; exit 0; fi
+      touch "$TRACE.read"
+    fi
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
   "pr view 5 --json headRefName"*) echo issue-5 ;;
@@ -57,7 +61,7 @@ printf '#!/usr/bin/env bash\necho "sleep $1" >> "$TRACE"\n' > "$stub/sleep"
 chmod +x "$stub/gh" "$stub/sleep"
 
 export TRACE="$stub/trace"
-run() { : > "$TRACE"; rm -f "$TRACE.once"; PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
+run() { : > "$TRACE"; rm -f "$TRACE.once" "$TRACE.read"; PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
 
 # Only the failed read repeats, once, after 30 seconds. Discard the partial first response.
 out=$(TEMP_READ='pr view' STUB_CHECKS='pass\tCheck\turl\tCheck\n' run) || fail "temporary read failed: $out"
@@ -75,6 +79,10 @@ out=$(WATCH_ERROR=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
 out=$(WAIT_FOR_CHECKS_TIMEOUT_SECONDS=3 STALL=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
 [ "$?" = 3 ] && [ "$(cat "$TRACE")" = $'pr checks\npr checks' ] &&
   echo "$out" | grep -q 'pending: Lint' || fail "deadline did not bound the read and report pending checks: $out $(cat "$TRACE")"
+
+# A second check can register after Check passes. Include it in the verdict.
+out=$(STUB_CHECKS='pass\tCheck\turl\tCheck\n' SECOND_CHECKS='pass\tCheck\turl\tCheck\npending\tLint\turl\tLint\n' run)
+[ "$?" = 3 ] && echo "$out" | grep -q 'pending: Lint' || fail "late check missed: $out"
 
 # Every check passed.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thttps://example.com/2\n' run) \
