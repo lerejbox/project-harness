@@ -1,56 +1,116 @@
 #!/usr/bin/env bash
-# Runs Claude Code's built-in /code-review headless on the commits since a fixed point, and checks the run.
-# Usage: bash scripts/bug-review <fixed point>    for example: bash scripts/bug-review origin/main
-# Prints the review. Exits 0 only when the built-in itself ran, changed nothing and returned an answer.
-# The last line names the Claude Code version and the finding count, for the pull request body.
+# Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
+# Usage: bash scripts/bug-review [--agent claude|codex] <fixed point>    for example: bash scripts/bug-review origin/main
+# The reviewer is Claude Code's built-in /code-review; where Claude Code is not installed, Codex with the same brief.
+# --agent picks one when both are installed. Each run is one attempt, stopped after 15 minutes.
+# Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
+# The last line names the reviewer, its version and the finding count, for the pull request body.
 set -u
+usage="usage: bash scripts/bug-review [--agent claude|codex] <fixed point>"
+agent=
+if [ "${1:-}" = --agent ]; then agent=${2:-}; shift $(($# < 2 ? $# : 2)); fi
 base=${1:-}
-[ -n "$base" ] || { echo "usage: bash scripts/bug-review <fixed point>" >&2; exit 2; }
+[ -n "$base" ] || { echo "$usage" >&2; exit 2; }
 
 stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
 
-# On Windows, Claude Code looks for Git Bash only where Git usually installs; where it finds none, the review
-# gets no Bash tool and the git guardrail hook blocks every git command. Hand it the Git Bash running this script.
-if [ -z "${CLAUDE_CODE_GIT_BASH_PATH:-}" ] && command -v cygpath >/dev/null 2>&1; then
-  CLAUDE_CODE_GIT_BASH_PATH=$(cygpath -w "$BASH")
-  export CLAUDE_CODE_GIT_BASH_PATH
-fi
+case $agent in
+  '') if command -v claude >/dev/null 2>&1; then agent=claude
+      elif command -v codex >/dev/null 2>&1; then agent=codex
+      else stop "neither Claude Code nor Codex is installed, so no review ran. Install either one."; fi ;;
+  claude | codex) command -v "$agent" >/dev/null 2>&1 || stop "$agent is not installed, so no review ran." ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+
+output=$(mktemp)
+answer=$(mktemp)
+log=$(mktemp)
+trap 'rm -f "$output" "$answer" "$log"' EXIT
+
+# Runs a reviewer command in the background with a 15-minute limit, kept by hand because stock macOS has no
+# timeout(1). The timer is stopped when the review ends, and checks the review once a second, so it also ends by
+# itself if the stop is lost (a process still starting can miss a signal on Windows). Either way nothing outlives
+# the script by more than a second to hold its caller open.
+run_limited() {
+  "$@" < /dev/null > "$output" 2> "$log" &
+  local review=$!
+  (
+    SECONDS=0
+    while kill -0 "$review" 2>/dev/null; do
+      [ "$SECONDS" -lt 900 ] || { kill "$review"; break; }
+      sleep 1
+    done
+  ) >/dev/null 2>&1 &
+  local timer=$!
+  wait "$review"
+  status=$?
+  kill "$timer" 2>/dev/null
+  wait "$timer"
+}
 
 state() { git rev-parse HEAD; git status --porcelain; }
 before=$(state)
-# MSYS_NO_PATHCONV=1: Git Bash on Windows otherwise turns /code-review into a path, and Claude Code runs a free-form prompt.
-# --permission-mode default: a worker's own or a bypass mode does not carry over; in -p, edits are denied, not asked.
-# --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
-# The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
-output=$(mktemp)
-trap 'rm -f "$output"' EXIT
-MSYS_NO_PATHCONV=1 claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config --output-format json < /dev/null > "$output" &
-review=$!
-# A 15-minute limit, kept by hand because stock macOS has no timeout(1). Its output goes nowhere, so its
-# sleep, left running after the review ends, holds no pipe open for the caller.
-( sleep 900 && kill "$review" ) >/dev/null 2>&1 &
-timer=$!
-wait "$review"
-status=$?
-kill "$timer" 2>/dev/null
-[ "$status" -eq 0 ] || stop "claude exited $status (143 means it ran past 15 minutes and was stopped)."
+
+case $agent in
+  claude)
+    # On Windows, Claude Code looks for Git Bash only where Git usually installs; where it finds none, the review
+    # gets no Bash tool and the git guardrail hook blocks every git command. Hand it the Git Bash running this script.
+    if [ -z "${CLAUDE_CODE_GIT_BASH_PATH:-}" ] && command -v cygpath >/dev/null 2>&1; then
+      CLAUDE_CODE_GIT_BASH_PATH=$(cygpath -w "$BASH")
+      export CLAUDE_CODE_GIT_BASH_PATH
+    fi
+    # MSYS_NO_PATHCONV=1: Git Bash on Windows otherwise turns /code-review into a path, and Claude Code runs a free-form prompt.
+    # --permission-mode default: a worker's own or a bypass mode does not carry over; in -p, edits are denied, not asked.
+    # --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
+    # The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
+    MSYS_NO_PATHCONV=1 run_limited claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config --output-format json
+    reviewer="Claude Code $(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')"
+    ;;
+  codex)
+    # Codex has no built-in review that takes both a range and a brief, so it gets the built-in's objective in full:
+    # the range, REVIEW.md, and the built-in's answer format, which the checks below read for both reviewers.
+    brief="Review the commits since $base for bugs. Read them with \`git diff $base...HEAD\`; read any other file you need. Change no files.
+
+$(cat "$(git rev-parse --show-toplevel)/REVIEW.md" 2>/dev/null)
+
+Answer with one line per finding, in this form, and nothing else:
+<file>:<line> — <severity> — <what is wrong, and the input or state that shows it>
+<severity> is important (a bug the change adds or makes worse), pre_existing (a bug that was there before the change) or nit (a minor issue).
+When you find nothing, answer exactly: (none)"
+    # --ephemeral and --ignore-user-config: a fresh session that the user's config, MCP servers and model choice stay out of.
+    # --sandbox read-only: its commands can read the repo but change nothing and reach no network; in exec nothing is asked.
+    # --disable: no connectors or plugins, no sub-agents, no memories of earlier sessions, no browser or computer use.
+    run_limited codex exec --ephemeral --ignore-user-config --sandbox read-only --color never \
+      --disable apps --disable plugins --disable multi_agent --disable memories \
+      --disable browser_use --disable in_app_browser --disable computer_use \
+      -o "$answer" "$brief"
+    reviewer="Codex $(codex --version | sed -n '1s/^[^0-9]*\([0-9][0-9.]*\).*/\1/p')"
+    ;;
+esac
+
+[ "$status" -eq 0 ] || stop "$agent exited $status (143 means it ran past 15 minutes and was stopped):
+$(tail -n 20 "$log")"
 [ "$(state)" = "$before" ] || stop "the review changed files or HEAD. See git status."
 
-version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
-json=$(cat "$output")
-# Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
-case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
+case $agent in
+  claude)
+    json=$(cat "$output")
+    # Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
+    case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
 $json" ;; esac
-# The answer is the JSON string "result", with its escapes undone well enough to read; \\ goes first, as
-# \001, so an escaped backslash before an n stays a backslash.
-out=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
-  awk '{gsub(/\\\\/, "\001"); gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print}')
+    # The answer is the JSON string "result", with its escapes undone well enough to read; \\ goes first, as
+    # \001, so an escaped backslash before an n stays a backslash.
+    out=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
+      awk '{gsub(/\\\\/, "\001"); gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print}')
+    ;;
+  codex) out=$(tr -d '\r' < "$answer") ;;
+esac
 [ -n "$out" ] || stop "the review returned nothing."
 # Each finding is "<file>:<line> — <severity> — <text>", at times as a list item with the location in backticks.
 count=$(printf '%s\n' "$out" | grep -Ec '^(- )?`?[^[:space:]`]+:[0-9]+`? — (important|pre_existing|nit) — ')
-# The built-in says "(none)" when it finds nothing; any other answer without findings means it could not review.
+# The answer is "(none)" when there is nothing; any other answer without findings means it could not review.
 [ "$count" -gt 0 ] || printf '%s\n' "$out" | grep -qx '(none)' || stop "the review returned neither findings nor \"(none)\":
 $out"
 printf '%s\n' "$out"
 case $count in 0) found="no findings" ;; 1) found="1 finding" ;; *) found="$count findings" ;; esac
-echo "bug-review: Claude Code $version, $found."
+echo "bug-review: $reviewer, $found."
