@@ -55,7 +55,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
-Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below. Never switch providers or review in the author's context.
+Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
 **Shared limits.** Count every launch attempt, including failed starts, across Standards, Issue, Security, each refuter and the bug review when called by `implement`. Allow eight attempts in total, one per assignment, with at most three reviewers running at once. Run independent assignments in parallel up to available capacity, one at a time when parallelism is unavailable. Closing a finished context frees a slot but never restores an attempt.
 
@@ -82,13 +82,13 @@ Require findings or an explicit statement of no findings from Standards and Issu
 
 If there is no issue, skip the Issue sub-agent and note this in the final report.
 
-**Security sub-agent prompt** includes the diff command, commit list and the complete `## Find` section of [SECURITY.md](SECURITY.md).
+**Security sub-agent prompt** includes the diff command, commit list and the complete `## Find` section of [SECURITY.md](SECURITY.md). Include its `## Shared exclusions` in both the finder and every refuter prompt.
 
 ### 5. Check each security finding
 
-Apply step 4's limits and stop rules throughout. Only the exact response `No vulnerabilities found.` skips refutation. Otherwise require a nonempty list with every field in Find and a matching final count. If the remaining attempts cannot cover them all, stop before launching any refuter and report the finding count and remaining attempts.
+Apply step 4's limits and stop rules throughout. Validate the reply against Find's output format. Only its exact empty result skips refutation. Otherwise check every field and match the final count to the nonempty list. If the remaining attempts cannot cover them all, stop before launching any refuter and report the finding count and remaining attempts.
 
-Assign each finding to a separate fresh sub-agent. Give it the diff command, that finding alone and the complete `## Refute` section of [SECURITY.md](SECURITY.md). Match each reply to its assignment. Require both lines in Refute's format, with an integer from 1 through 10 and a reason. Wait for every reply.
+Assign each finding to a separate fresh sub-agent. Give it the diff command, that finding alone and the complete `## Refute` section of [SECURITY.md](SECURITY.md). Match each reply to its assignment and validate the score and reason against Refute's output format. Wait for every reply.
 
 ### 6. Aggregate
 
