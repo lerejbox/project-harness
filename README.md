@@ -6,7 +6,7 @@ A GitHub template for taking a change from an issue to a tested, reviewed pull r
 
 Use Bash with Git and curl ([Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [Gitleaks](https://github.com/gitleaks/gitleaks) for the commit hook. Add [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python, [Node.js](https://nodejs.org/) with npm for TypeScript and [jq](https://jqlang.org/download/) for adoption.
 
-For the review workflow, install [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code) 2.1.333+. Setup on `main` checks Claude Code first if installed, even alongside Codex. Other agents can read `AGENTS.md`. The bundled skills live under `.claude/skills/` and the command hook and edit prompts apply only to Claude Code.
+For the review workflow, install [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code) 2.1.333+. Claude Code review also uses Perl with `version` and `JSON::PP`. Setup on `main` checks Claude Code first if installed, even alongside Codex. Other agents can read `AGENTS.md`. The bundled skills live under `.claude/skills/` and the command hook and edit prompts apply only to Claude Code.
 
 Run this in the parent folder for a new project or inside an existing GitHub repository.
 
@@ -78,7 +78,7 @@ flowchart TD
 
 Reviewers work directly and start no others. Run at most three reviewers at once, including bug review and refuters. When parallel work is unavailable, run them one at a time, starting with bug review.
 
-Stop if the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and report the reason.
+Start with a resolvable base and a nonempty committed diff. Stop if either is missing, the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and identify the affected review or finding and the reason.
 
 After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report a failed or uncertain start, a repeated failure without a new diagnosis, or a third distinct failed revision on the pull request. Reruns of one commit count once. Only fix confirmed failures traced to this change. Stop and report cancellations, unresolved results and timeouts. On exit 3 or an unverifiable failure count or cause, stop and report failures, attempted fixes and remaining unknowns.
 
