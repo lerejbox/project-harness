@@ -29,7 +29,13 @@ if [ "$1 $2" = "$TEMP_READ" ]; then
   fi
 fi
 case "$*" in
-  "pr checks 5 --watch"*) if [ "$WATCH_ERROR" ]; then echo 'HTTP 502' >&2; exit 1; fi; exit "${STUB_WATCH_EXIT:-0}" ;;
+  "pr checks 5 --watch"*)
+    if [ "$WATCH_ERROR" ] && { [ "$WATCH_ERROR" = yes ] || [ ! -e "$TRACE.once" ]; }; then
+      touch "$TRACE.once"
+      echo 'HTTP 502' >&2
+      exit 1
+    fi
+    exit "${STUB_WATCH_EXIT:-0}" ;;
   "pr checks 5 --json"*)
     if [ "$SECOND_CHECKS" ]; then
       if [ -e "$TRACE.read" ]; then printf '%b' "$SECOND_CHECKS"; exit 0; fi
@@ -74,6 +80,13 @@ out=$(TEMP_READ='pr checks' ALWAYS=yes run)
 out=$(WATCH_ERROR=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
 [ "$?" = 3 ] && [ "$(grep -c '^sleep 30$' "$TRACE")" = 1 ] ||
   fail "a failing watch received more than one retry: $out $(cat "$TRACE")"
+
+# A recovered watch can report a failed check. A cancelled watch cannot certify success.
+out=$(WATCH_ERROR=once STUB_WATCH_EXIT=1 STUB_CHECKS='pending\tCheck\turl\tCheck\n' \
+  SECOND_CHECKS='fail\tCheck\turl\tCheck\n' HISTORY='1\n5\tabc123\n' run)
+[ "$?" = 1 ] && echo "$out" | grep -q '1 distinct failed' || fail "retry masked verified failure: $out"
+out=$(STUB_WATCH_EXIT=2 STUB_CHECKS='pending\tCheck\turl\tCheck\n' SECOND_CHECKS='pass\tCheck\turl\tCheck\n' run)
+[ "$?" = 3 ] || fail "unexplained watch cancellation passed: $out"
 
 # Shorten the real deadline. A stuck read must leave room for exactly one final snapshot.
 out=$(WAIT_FOR_CHECKS_TIMEOUT_SECONDS=3 STALL=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
