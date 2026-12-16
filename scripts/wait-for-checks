@@ -133,34 +133,44 @@ if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && $4 == "Check" && ($
 fi
 if [ -n "$failed" ]; then
   verdict="$(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
-  # A branch name can be reused. Verify PR associations and page totals before allowing a fix.
   failed_attempt() {
     case "$1" in
       failure|timed_out|action_required|cancelled|startup_failure) return 0 ;;
       *) return 1 ;;
     esac
   }
+  # Branch names can be reused. Validate PR associations and page totals for each event.
+  workflow_history() {
+    local event=$1 history
+    history=$(github_read api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event="$event" -F per_page=100 --paginate \
+      --jq '.total_count, (.workflow_runs[] | [(if (.pull_requests | length) == 1 then .pull_requests[0].number
+        elif .event == "push" and (.pull_requests | length) == 0 then 0 else "?" end),
+        .head_sha, .id, .run_attempt, (.conclusion // "pending")] | @tsv)') || return 1
+    printf '%s\n' "$history" | awk -F '\t' -v pr="$pr" -v head="$head" -v event="$event" '
+      NR == 1 { total=$1 }
+      NF == 1 && $1 ~ /^[0-9]+$/ && $1 == total { next }
+      NF != 5 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9a-f]+$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[1-9][0-9]*$/ || !$5 { bad=1 }
+      { runs++ }
+      $1 == pr || (event == "push" && $1 == 0) { print $2, $3, $4, $5; if ($2 == head) current=1 }
+      END { if (bad || runs != total || (event == "pull_request" && !current)) exit 1 }
+    '
+  }
   failed_revisions() {
-    local branch history scoped sha id attempt result check_runs statuses
-    local metadata expected created commits check run_id event
+    local branch scoped sha id attempt result check_runs statuses
+    local metadata expected created commits pushes revisions check
     metadata=$(github_read api "repos/{owner}/{repo}/pulls/$pr" --jq '[.head.ref,.commits,.created_at] | @tsv') || return 1
     read -r branch expected created <<< "$metadata"
     commits=$(github_read api "repos/{owner}/{repo}/pulls/$pr/commits?per_page=100" --paginate --jq '.[].sha') || return 1
     [ "$(printf '%s\n' "$commits" | sort -u | count)" = "$expected" ] &&
       printf '%s\n' "$commits" | grep -Fxq "$head" || return 1
-    history=$(github_read api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event=pull_request -F per_page=100 --paginate \
-      --jq '.total_count, (.workflow_runs[] | [(if (.pull_requests | length) == 1 then .pull_requests[0].number else "?" end), .head_sha, .id, .run_attempt, (.conclusion // "pending")] | @tsv)') || return 1
-    scoped=$(printf '%s\n' "$history" | awk -F '\t' -v pr="$pr" -v head="$head" '
-      NR == 1 { total=$1 }
-      NF == 1 && $1 ~ /^[0-9]+$/ && $1 == total { next }
-      NF != 5 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9a-f]+$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[1-9][0-9]*$/ || !$5 { bad=1 }
-      { runs++ }
-      $1 == pr { print $2, $3, $4, $5; if ($2 == head) current=1 }
-      END { if (bad || runs != total || !current) exit 1 }
-    ') || return 1
+    scoped=$(workflow_history pull_request) || return 1
+    revisions=$({ printf '%s\n' "$commits"; printf '%s\n' "$scoped" | cut -d' ' -f1; } | sort -u) || return 1
+    pushes=$(workflow_history push) || return 1
 
     # The run list reports only the latest attempt. A later success cannot erase a failed revision.
     while read -r sha id attempt result; do
+      [ -n "$sha" ] || continue
+      printf '%s\n' "$revisions" | grep -Fxq "$sha" || continue
       while ! failed_attempt "$result" && [ "$attempt" -gt 1 ]; do
         attempt=$((attempt - 1))
         result=$(github_read api "repos/{owner}/{repo}/actions/runs/$id/attempts/$attempt" --jq .conclusion) || return 1
@@ -169,32 +179,21 @@ if [ -n "$failed" ]; then
       if failed_attempt "$result"; then
         echo "$sha"
       fi
-    done <<< "$scoped"
+    done <<< "$scoped"$'\n'"$pushes"
 
     # A head may have no PR workflow. Read other checks once per distinct revision.
     while read -r sha; do
-      # Only push runs on this branch supplement the PR workflows counted above.
+      # Actions history above excludes scheduled and manual runs, even on the same SHA.
       check_runs=$(github_read api "repos/{owner}/{repo}/commits/$sha/check-runs?filter=all&per_page=100" --paginate \
-        --jq '.check_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "action_required")
-          | if .app.slug == "github-actions" then .details_url
-            elif (.pull_requests | length) == 0 or any(.pull_requests[]; .number == '"$pr"') then "failure" else empty end') || return 1
+        --jq '.check_runs[] | select(.app.slug != "github-actions")
+          | select((.pull_requests | length) == 0 or any(.pull_requests[]; .number == '"$pr"')) | .conclusion') || return 1
       while read -r check; do
-        case "$check" in
-          '') continue ;;
-          failure) echo "$sha"; break ;;
-          */actions/runs/*)
-            run_id=$(printf '%s\n' "$check" | sed -n 's#.*/actions/runs/\([0-9]*\).*#\1#p')
-            [ -n "$run_id" ] || return 1
-            event=$(github_read api "repos/{owner}/{repo}/actions/runs/$run_id" --jq '[.event,.head_branch] | @tsv') || return 1
-            [ -n "$event" ] || return 1
-            if [ "$event" = "push"$'\t'"$branch" ]; then echo "$sha"; break; fi ;;
-          *) return 1 ;;
-        esac
+        if failed_attempt "$check"; then echo "$sha"; break; fi
       done <<< "$check_runs"
       statuses=$(github_read api "repos/{owner}/{repo}/commits/$sha/statuses?per_page=100" --paginate \
         --jq ".[] | select(.created_at >= \"$created\") | .state") || return 1
       if printf '%s\n' "$statuses" | grep -Eq '^(failure|error)$'; then echo "$sha"; fi
-    done < <({ printf '%s\n' "$commits"; printf '%s\n' "$scoped" | cut -d' ' -f1; } | sort -u)
+    done <<< "$revisions"
   }
   failed_shas=$(failed_revisions) && printf '%s\n' "$failed_shas" | grep -Fxq "$head" ||
     { echo "wait-for-checks: $verdict. Cannot verify failed revision history. Stop and report."; exit 3; }

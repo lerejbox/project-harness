@@ -58,10 +58,7 @@ case "$*" in
     fi ;;
   "api repos/{owner}/{repo}/actions/runs/7"[12]"/attempts/1 "*) echo failure ;;
   "api repos/{owner}/{repo}/commits/ccc/check-runs?"*)
-    if [[ $* == *".app.slug"* ]]; then echo https://github.com/o/r/actions/runs/87/job/1; else echo failure; fi ;;
-  "api repos/{owner}/{repo}/actions/runs/87 "*) printf 'workflow_dispatch\tissue-5\n' ;;
-  "api repos/{owner}/{repo}/commits/aaa/check-runs?filter=all&per_page=100 --paginate"*) echo https://github.com/o/r/actions/runs/88/job/1 ;;
-  "api repos/{owner}/{repo}/actions/runs/88 "*) printf 'push\tissue-5\n' ;;
+    if [[ $* != *'.app.slug != "github-actions"'* ]]; then echo failure; fi ;;
   "api repos/{owner}/{repo}/commits/bbb/statuses?per_page=100 --paginate"*) printf 'success\nerror\n' ;;
   "api repos/{owner}/{repo}/commits/"*) exit 0 ;;
   "pr view 5 --json headRefOid"*) echo abc123 ;;
@@ -201,9 +198,9 @@ done
 # Both earlier failures passed on rerun. Their first attempts still consume the budget.
 STUB_CHECKS=$failed_check RERUNS=1 expect_exit 3 '3 distinct failed revisions.*stop'
 # A push check and an external commit status failed on two otherwise successful heads.
-STUB_CHECKS=$failed_check MIXED=1 expect_exit 3 '3 distinct failed revisions.*stop'
+STUB_CHECKS=$failed_check MIXED=1 PUSHES='1\n0\taaa\t88\t1\tfailure\n' expect_exit 3 '3 distinct failed revisions.*stop'
 # Two earlier revisions have only push or external results, without a pull_request workflow row.
-STUB_CHECKS=$failed_check HISTORY='1\n5\tabc123\n' COMMITS='aaa\nbbb\nabc123' expect_exit 3 '3 distinct failed revisions.*stop'
+STUB_CHECKS=$failed_check HISTORY='1\n5\tabc123\n' COMMITS='aaa\nbbb\nabc123' PUSHES='1\n0\taaa\t88\t1\tfailure\n' expect_exit 3 '3 distinct failed revisions.*stop'
 # A manual workflow on the same revision cannot consume a fix.
 STUB_CHECKS=$failed_check HISTORY='3\n5\tccc\t8\t1\tsuccess\n5\tccc\t9\t1\tsuccess\n5\tabc123\n' COMMITS='ccc\nabc123' expect_exit 1 '1 distinct failed'
 [ "$(grep -c 'commits/ccc/check-runs' "$TRACE")" = 1 ] || fail "duplicate history lookup"
