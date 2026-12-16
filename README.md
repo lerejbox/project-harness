@@ -12,13 +12,13 @@ One script sets up a new project or an existing one. It asks each choice in the 
 bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
 ```
 
-Run it in the folder that will hold a new project, or inside an existing project's repo. Every question also has a flag (`bash scripts/setup --help`), so it runs without prompts too.
+Run it in the folder that will hold a new project, or inside an existing project's repo. Every question also has a flag (`bash scripts/setup --help`), so it runs without prompts too. To change a choice later, run `bash scripts/setup` again inside the project. It leaves its changes for you to commit.
 
 Don't run `/init` in a harness project. Claude Code's `/init` writes a `CLAUDE.md`, and Claude Code loads that file instead of `AGENTS.md`, so its sessions lose the harness's rules; Codex's `/init` rewrites `AGENTS.md` itself.
 
 ### From scratch
 
-Setup asks for the repo name and visibility, the project name and a one-line description, the language, and the [configuration](#configuration) choices. It then creates your repo from the template, fills in `AGENTS.md`, turns the commit hooks on, creates the issue labels, commits and pushes. No agent is involved, so the same answers always give the same repo.
+Setup asks for the repo name and visibility, the project name and a one-line description, the language, whether to merge two-way doors automatically, your project's [one-way doors](#advanced-configuration) and whether to require checks. The [feature tables](#why-use-this-harness) give each default. It then creates your repo from the template, fills in `AGENTS.md`, turns the commit hooks on, creates the issue labels, commits and pushes. No agent is involved, so the same answers always give the same repo.
 
 The language decides which checks it installs and wires into `scripts/check`, CI and the commit hook:
 
@@ -89,7 +89,7 @@ What a project gets. **Today** says what `main` does now. **Planned** names the 
 | Feature | What you get | Today |
 | --- | --- | --- |
 | **Agent instructions** | Every agent session gets the same rules and engineering standards (`AGENTS.md`, `CODING_STANDARDS.md`). | On |
-| **Project knowledge** | Agents use one meaning per project term and keep past decisions (`GLOSSARY.md`, ADRs in `docs/adr/`). | On |
+| **Project knowledge** | Agents use one meaning per project term and keep past decisions (`GLOSSARY.md`, ADRs in `docs/adr/`). | On. A repo with separate areas can have [several glossaries](docs/agents/GLOSSARY-FORMAT.md) |
 | **Implementation workflow** | Each change goes from an issue to a pull request, in its own worktree and branch (`implement`). | On |
 | **Test-driven development** | Each requirement gets a test that is seen to fail before the code is written. | On |
 | **Code review** | Each change is checked against the coding standards and its issue before its pull request opens. | On, as `code-review`. Planned: renamed `standards-review` ([#42](https://github.com/lerejbox/project-harness/issues/42)) |
@@ -113,18 +113,22 @@ What a project gets. **Today** says what `main` does now. **Planned** names the 
 | **Pre-commit checks** | Each commit is scanned for secrets, conflict markers and whitespace errors. | Always on |
 | **Agent guardrails** | A hook blocks agent commands that merge, force push, push to the default branch, discard work or skip hooks. | Always on, Claude Code only. Planned: other agents ([#59](https://github.com/lerejbox/project-harness/issues/59)) |
 | **Protected file permissions** | You're asked before an agent edits a harness file. | Always on, Claude Code only. Planned: other agents ([#59](https://github.com/lerejbox/project-harness/issues/59)) |
-| **Required checks** | Check and Harness must pass before merging. | Setup asks. Default on (public repos, or private on a paid plan) |
+| **Required checks** | Check and Harness must pass before merging, and direct pushes to the default branch are blocked. | Setup asks. Default on (public repos, or private on a paid plan) |
 | **Automatic merging** | A pull request labelled as a two-way door merges itself once Check passes. Harness changes wait for you. | Setup asks. Default off |
 
-`grill`, `/retro` and `/maintain` are available in every project and run when you ask. A separate skill picker in setup, with all three unchecked by default, is planned. To change a setting or add your own one-way doors and protected files, see [Configuration](#configuration).
+`grill`, `/retro` and `/maintain` are available in every project and run when you ask. A separate skill picker in setup, with all three unchecked by default, is planned. To add your own one-way doors and protected files, see [Advanced configuration](#advanced-configuration).
 
-## Configuration
+## Advanced configuration
 
-Everything works with the defaults. Setup asks the first three; to change them later, run `bash scripts/setup` inside the project, which leaves its changes for you to commit.
+Setup handles the routine choices. These go further.
 
-- **Auto-merge.** By default you merge every pull request. Answer yes (`--auto-merge yes`) to have two-way doors (pull requests a revert would fully undo) merge themselves once checks pass. It never merges harness changes.
-- **Your project's one-way doors.** Each pull request says whether a revert would fully undo it. Name what can't be undone in your project, such as database migrations or emails sent to users, and setup lists them in `docs/agents/one-way-doors.md`.
-- **Required checks.** By default, setup makes Check and Harness required before merging, which also blocks direct pushes to the default branch. GitHub allows this on public repos, and on private repos only with a paid plan; otherwise the checks still run on every pull request but don't block merging.
-- **Dependabot** (planned, [#40](https://github.com/lerejbox/project-harness/issues/40)). Setup will turn on Dependabot alerts and security updates by default, so a vulnerable dependency gets a fix pull request. Answer no (`--dependabot no`) to leave them off. Its pull requests always wait for you.
-- **More protected files.** Add any file that steers agents, such as your own skills, to `.github/harness-paths`, with a matching ask rule in `.claude/settings.json`. `scripts/check` fails if the rule is missing.
-- **Several glossaries.** In a repo with separate areas, such as ordering and billing, give each its own `GLOSSARY.md` and list them in a `GLOSSARY-MAP.md` at the root. The format is in `docs/agents/GLOSSARY-FORMAT.md`.
+- **Your project's one-way doors.** Setup asks what a revert can't undo in your project, such as database migrations or emails sent to users. It lists them in `docs/agents/one-way-doors.md`, and agents use that list when they say whether a pull request is a one-way door.
+- **Extra protected files.** A file of your own that steers agents, such as your own skill, can be protected like the harness files. Setup has no choice for this yet. List it in [`.github/harness-paths`](.github/harness-paths), whose header gives the rules, and `scripts/check` names any ask rule still missing.
+- **Planned setup choices.** Setup will ask which coding agents the project uses and set each one up ([#59](https://github.com/lerejbox/project-harness/issues/59)). A skill picker for `grill`, `/retro` and `/maintain` is also planned.
+
+Some prompts come from outside setup, and setup can't answer them for you:
+
+- Claude Code asks you before an agent edits a protected file.
+- GitHub needs `gh auth login`, and required checks on a private repo need a paid plan.
+- On a public repo, the Harness check fails to start until [#49](https://github.com/lerejbox/project-harness/issues/49) is resolved, likely with a GitHub Actions policy that you allow.
+- With other agents ([#59](https://github.com/lerejbox/project-harness/issues/59)), Codex will ask you to trust the project and its hook once, and again when the hook changes.
