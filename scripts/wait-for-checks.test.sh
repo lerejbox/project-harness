@@ -23,6 +23,14 @@ case "$*" in
   "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -f status=failure -F per_page=100 --paginate"*)
     [ -z "${HISTORY_ERROR:-}" ] || exit 1
     printf '%b' "${HISTORY:-}" ;;
+  "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -F per_page=100 --paginate"*)
+    [ -z "${HISTORY_ERROR:-}" ] || exit 1
+    if [ -n "${RERUNS:-}" ]; then
+      printf '3\n5\taaa\t71\t2\tsuccess\n5\tbbb\t72\t2\tsuccess\n5\tabc123\t73\t1\tfailure\n'
+    else
+      printf '%b' "${HISTORY:-}" | awk -F '\t' 'NF == 2 { print $0 "\t" NR "\t1\tfailure"; next } { print }'
+    fi ;;
+  "api repos/{owner}/{repo}/actions/runs/7"[12]"/attempts/1 "*) echo failure ;;
   "pr view 5 --json headRefOid"*) echo abc123 ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_RUNS:-}"
     [ -n "${NO_CHECK_RUN:-}" ] || printf '9\t2026-12-16T10:00:00Z\tsuccess\tCheck\thttps://example.com/1\t.github/workflows/check.yml\tpull_request\n' ;;
@@ -116,6 +124,8 @@ STUB_CHECKS=$failed_check HISTORY_ERROR=1 expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='2\n5\tabc123\n' expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='1\n5\taaa\n' expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='2\n?\taaa\n5\tabc123\n' expect_exit 3 'history'
+# Both earlier failures passed on rerun. Their first attempts still consume the budget.
+STUB_CHECKS=$failed_check RERUNS=1 HISTORY='1\n5\tabc123\n' expect_exit 3 '3 distinct failed revisions.*stop'
 startup='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\turl\n'
 STUB_CHECKS='' STUB_RUNS=$startup expect_exit 3 'failed to start'
 STUB_CHECKS='pending\tCheck\turl\tCheck\n' STUB_RUNS=$startup expect_exit 3 'failed to start'
