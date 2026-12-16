@@ -3,6 +3,7 @@
 # The rules for changing them are under "Harness issue" in docs/agents/issue-tracker.md.
 # Add the project's own check configuration (linter, formatter, test settings), and any other file that steers agents.
 # Each line needs its ask rule in .claude/settings.json; scripts/check names a missing one.
+.agents/
 .claude/.gitignore
 .claude/agents/
 .claude/commands/
@@ -11,6 +12,7 @@
 .claude/settings.json
 .claude/settings.local.json
 .claude/skills/
+.codex/
 .githooks/
 .github/
 AGENTS.md

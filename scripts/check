@@ -15,7 +15,7 @@ if [ -f AGENTS.md ]; then
   [ "$lines" -le 200 ] || problem "AGENTS.md has $lines lines (limit 200). Keep only first steps and pointers; move detail into the doc it points to."
 fi
 
-for skill in .claude/skills/*/SKILL.md; do
+for skill in .agents/skills/*/SKILL.md; do
   [ -f "$skill" ] || continue
   # A SKILL.md body over 500 lines (Anthropic's guidance) should push reference into files beside it.
   lines=$(wc -l < "$skill")
@@ -25,6 +25,13 @@ for skill in .claude/skills/*/SKILL.md; do
   chars=${#desc}
   [ "$chars" -le 1024 ] || problem "$skill description has $chars characters (limit 1024). Keep what the skill is and when to use it; cut the rest."
 done
+
+# --- Repo checks: Claude Code's copy of the skills ------------------------
+
+# Skills live in .agents/skills, where Codex reads them. Claude Code reads only .claude/skills, so that is a copy.
+if [ -d .claude/skills ] && ! diff -r .agents/skills .claude/skills >/dev/null 2>&1; then
+  problem ".claude/skills differs from .agents/skills, the skills' one source. Make the change in .agents/skills, then copy it over: rm -rf .claude/skills && cp -R .agents/skills .claude/skills"
+fi
 
 # --- Repo checks: links in Markdown ----------------------------------------
 

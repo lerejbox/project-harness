@@ -9,7 +9,7 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 
 ## Build
 
-Before writing the text in a harness file (`.github/harness-paths`), call the Skill tool with "writing-for-agents". Tell each implementer sub-agent you start to do the same.
+Before writing the text in a harness file (`.github/harness-paths`), use the `writing-for-agents` skill. Tell each implementer sub-agent you start to do the same.
 
 **An issue with no sub-issues:** build it yourself, test-first as [TDD.md](TDD.md) describes. Run the affected tests as you go; CI runs the full check on the pull request.
 
@@ -17,7 +17,7 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 
 1. For each ready sub-issue, start an implementer sub-agent with a fresh context window, in the background, in its own worktree on its own branch. Point it at the issue and sub-issue instead of retelling them. Each implementer:
    - confirms its worktree is based on the tip of the issue's branch, and if not, moves onto it with `git reset --keep <issue-branch>`;
-   - builds the sub-issue test-first as `.claude/skills/implement/TDD.md` describes;
+   - builds the sub-issue test-first as `.agents/skills/implement/TDD.md` describes;
    - merges the tip of the issue's branch into its own branch before reporting done.
 2. Two ready sub-issues that change the same files run one after the other, not side by side.
 3. When an implementer finishes, merge its branch into the issue's branch, then start the sub-issues that are now ready.
@@ -26,6 +26,6 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 ## Finish
 
 1. Run `git fetch origin` and merge `origin/<default branch>` into the issue's branch, keeping what both sides need, and rerun the affected tests.
-2. Call the Skill tool with "code-review", using `origin/<default branch>` as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent.
+2. Use the `code-review` skill, using `origin/<default branch>` as the fixed point and the issue as its issue. Fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent.
 3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
 4. Wait for every check with `bash scripts/wait-for-checks <pull request number>`. When it exits non-zero, fix what it names and push, then wait again. Leave merging to the user.

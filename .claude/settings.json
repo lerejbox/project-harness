@@ -1,6 +1,7 @@
 {
   "permissions": {
     "ask": [
+      "Edit(**/.agents/**)",
       "Edit(**/.claude/.gitignore)",
       "Edit(**/.claude/agents/**)",
       "Edit(**/.claude/commands/**)",
@@ -9,6 +10,7 @@
       "Edit(**/.claude/settings.json)",
       "Edit(**/.claude/settings.local.json)",
       "Edit(**/.claude/skills/**)",
+      "Edit(**/.codex/**)",
       "Edit(**/.githooks/**)",
       "Edit(**/.github/**)",
       "Edit(**/AGENTS.md)",

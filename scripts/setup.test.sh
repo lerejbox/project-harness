@@ -56,12 +56,18 @@ case "$1" in
     if [ "$2" = create ]; then
       git clone -q --bare "$HARNESS_TEMPLATE_DIR" "$GH_REMOTES/$3.git"
       git clone -q "$GH_REMOTES/$3.git" "$3"
-    fi ;;
+    fi
+    # The repo's visibility; set GH_STUB_VISIBILITY empty for a repo whose visibility cannot be read.
+    [ "$2" = view ] && echo "${GH_STUB_VISIBILITY-PRIVATE}" ;;
+  # The conclusion of the newest Harness run, empty when there is none.
+  run) [ "$2" = list ] && echo "${GH_STUB_HARNESS_RUN:-}" ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
     # A free plan refuses rulesets on a private repo, reading them as well as adding one.
     [ "${GH_STUB_RULESET:-ok}" = ok ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
     case "$*" in
+      # How many active Actions policies allow pull_request_target for harness.yml; "error" fails the read.
+      *actions/policies*) [ "${GH_STUB_POLICY:-0}" = error ] && exit 1; echo "${GH_STUB_POLICY:-0}" ;;
       *POST*)
         basename "$PWD" >> "$GH_REMOTES/rulesets"
         [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] && echo "ruleset added after the push" >> "$GH_LOG" ;;
@@ -132,13 +138,167 @@ echo "$out" | grep -q "AGENTS.md line 3" || fail "setup did not warn that AGENTS
 out=$(cd "$work/nodesc" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with the placeholder description in AGENTS.md"
 echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name the placeholder in AGENTS.md: $out"
 
-# Answers typed at the prompts; Enter takes the default.
+# Answers typed at the prompts; Enter takes the default. In order: repo, visibility, name, description,
+# agents (2: codex), language (3: other), grill, retro (yes), maintain, auto-merge, required checks, advanced.
 : > "$GH_LOG"
-out=$(cd "$work" && printf 'typed\n\nTyped Project\nTyped at the prompt.\n3\n\n\n\n' | bash "$setup" 2>&1) \
+out=$(cd "$work" && printf 'typed\n\nTyped Project\nTyped at the prompt.\n2\n3\n\nyes\n\n\n\n\n' | bash "$setup" 2>&1) \
   || fail "setup with typed answers exited non-zero: $out"
 grep -qx "repo create typed --template lerejbox/project-harness --private --clone" "$GH_LOG" \
   || fail "typed answers did not create a private repo named typed"
 [ "$(sed -n 1p "$work/typed/AGENTS.md")" = "# Typed Project" ] || fail "typed project name did not reach AGENTS.md"
+grep -qx "agents=codex" "$work/typed/.github/harness-choices" || fail "typed answer 2 did not choose Codex: $(cat "$work/typed/.github/harness-choices")"
+[ -d "$work/typed/.agents/skills/retro" ] && [ ! -d "$work/typed/.agents/skills/grill" ] \
+  || fail "typed skill answers did not install retro alone: $(ls "$work/typed/.agents/skills")"
+
+# --- Agents and skills -----------------------------------------------------------------
+
+skills_in() { (cd "$1" && ls "$2" 2>/dev/null | tr '\n' ' '); }
+
+# The defaults: Claude Code only, and the required skills only, in .agents/skills with Claude Code's copy.
+[ "$(skills_in "$repo" .agents/skills)" = "code-review implement writing-for-agents " ] \
+  || fail "default skills are not exactly the required three: $(skills_in "$repo" .agents/skills)"
+diff -r "$repo/.agents/skills" "$repo/.claude/skills" >/dev/null || fail "default: .claude/skills is not a copy of .agents/skills"
+grep -qx "agents=claude" "$repo/.github/harness-choices" || fail "default: harness-choices does not record Claude Code"
+out=$(new_project results) || fail "setup --new for the results exited non-zero: $out"
+echo "$out" | grep -q "^Results:" || fail "setup printed no results: $out"
+echo "$out" | grep -q "verified *Git guardrail" || fail "results do not show Claude Code's guardrail verified: $out"
+echo "$out" | grep -q "disabled *Optional skills not installed: grill retro maintain" || fail "results do not list the optional skills left out: $out"
+echo "$out" | grep -q "Codex:" && fail "results show Codex for a Claude Code project: $out"
+echo "$out" | grep -q "unverified *Harness check: no run yet" || fail "results do not show the Harness check unverified on a new private repo: $out"
+echo "$out" | grep -q "maintain skill" && fail "setup's next steps name maintain, which is not installed: $out"
+# The installed harness text never points to a skill that is not installed.
+refs=$(cd "$repo" && grep -rnE '(skills/|`|/)(grill|retro|maintain)([`/ ]|$)' AGENTS.md CODING_STANDARDS.md .agents .claude docs .github 2>/dev/null)
+[ -z "$refs" ] || fail "harness text points to skills left out: $refs"
+out=$(cd "$repo" && bash scripts/check 2>&1) || fail "scripts/check fails on a project with no optional skills: $out"
+
+# Codex only: no Claude Code copy; the results show what Codex lacks.
+out=$(new_project codexonly --agents codex --skills grill) || fail "setup --agents codex exited non-zero: $out"
+[ -d "$work/codexonly/.claude/skills" ] && fail "codex: setup left Claude Code's copy of the skills"
+[ "$(skills_in "$work/codexonly" .agents/skills)" = "code-review grill implement writing-for-agents " ] \
+  || fail "codex: skills are not the required three plus grill: $(skills_in "$work/codexonly" .agents/skills)"
+grep -qx "agents=codex" "$work/codexonly/.github/harness-choices" || fail "codex: harness-choices does not record Codex"
+echo "$out" | grep -q "pending *Git guardrail: not set up for Codex" || fail "codex: results do not show the guardrail pending: $out"
+echo "$out" | grep -q "Supervise Codex" || fail "codex: results do not say to supervise Codex: $out"
+echo "$out" | grep -q "unsupported *Harness files" || fail "codex: results do not show harness-file asks unsupported: $out"
+echo "$out" | grep -q "Claude Code:" && fail "codex: results show a Claude Code section: $out"
+echo "$out" | grep -q "Open the project in Codex" || fail "codex: next steps do not name Codex: $out"
+out=$(cd "$work/codexonly" && bash scripts/setup --verify 2>&1) || fail "codex: setup --verify failed: $out"
+
+# Both agents and every optional skill.
+out=$(new_project bothagents --agents both --skills grill,retro,maintain) || fail "setup --agents both exited non-zero: $out"
+[ "$(skills_in "$work/bothagents" .claude/skills)" = "code-review grill implement maintain retro writing-for-agents " ] \
+  || fail "both: Claude Code's copy lacks skills: $(skills_in "$work/bothagents" .claude/skills)"
+grep -qx "agents=claude codex" "$work/bothagents/.github/harness-choices" || fail "both: harness-choices does not record both agents"
+echo "$out" | grep -q "Claude Code:" && echo "$out" | grep -q "Codex:" || fail "both: results do not show both agents: $out"
+echo "$out" | grep -q "maintain skill" || fail "both: next steps do not mention maintain: $out"
+
+# Wrong answers stop setup before it creates a repo.
+: > "$GH_LOG"
+out=$(new_project badagent --agents gemini) && fail "setup accepted --agents gemini"
+echo "$out" | grep -q "claude codex both" || fail "setup did not list the agents it supports: $out"
+out=$(new_project badskill --skills deploy) && fail "setup accepted --skills deploy"
+echo "$out" | grep -q "grill retro maintain" || fail "setup did not list the optional skills: $out"
+grep -q "^repo create" "$GH_LOG" && fail "setup created a repo for a wrong answer"
+
+# A rerun keeps the saved agents and skills.
+out=$(cd "$work/codexonly" && bash scripts/setup --yes 2>&1 </dev/null) || fail "codex: rerunning setup failed: $out"
+[ -z "$(git -C "$work/codexonly" status --porcelain)" ] || fail "codex: rerunning setup with --yes changed files: $(git -C "$work/codexonly" status --porcelain)"
+# A rerun changes them: Claude Code added, grill dropped, retro copied from the template.
+out=$(cd "$work/codexonly" && bash scripts/setup --agents both --skills retro --yes 2>&1 </dev/null) || fail "codex: rerunning setup to add Claude Code failed: $out"
+[ "$(skills_in "$work/codexonly" .claude/skills)" = "code-review implement retro writing-for-agents " ] \
+  || fail "codex to both: Claude Code's copy is not the new skill set: $(skills_in "$work/codexonly" .claude/skills)"
+diff -r "$work/codexonly/.agents/skills/retro" "$template/.agents/skills/retro" >/dev/null || fail "codex to both: retro is not the template's"
+echo "$out" | grep -q "Changed files" || fail "codex to both: setup did not say to review the changed files: $out"
+
+# A required skill deleted by hand fails --verify, and a rerun puts it back.
+rm -rf "$work/bothagents/.agents/skills/code-review" "$work/bothagents/.claude/skills/code-review"
+out=$(cd "$work/bothagents" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with code-review deleted"
+echo "$out" | grep -q ".agents/skills/code-review/SKILL.md is missing" || fail "setup --verify did not name the missing code-review: $out"
+(cd "$work/bothagents" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "rerunning setup did not restore code-review"
+[ -f "$work/bothagents/.agents/skills/code-review/SKILL.md" ] && [ -f "$work/bothagents/.claude/skills/code-review/SKILL.md" ] \
+  || fail "rerunning setup did not put code-review back in both folders"
+[ -z "$(git -C "$work/bothagents" status --porcelain)" ] || fail "restoring code-review left other changes: $(git -C "$work/bothagents" status --porcelain)"
+
+# An edit made only in Claude Code's copy fails scripts/check, and a rerun stops rather than lose it.
+printf 'edited\n' >> "$work/bothagents/.claude/skills/implement/SKILL.md"
+out=$(cd "$work/bothagents" && bash scripts/check 2>&1) && fail "scripts/check passed with .claude/skills differing from .agents/skills"
+echo "$out" | grep -q ".claude/skills differs from .agents/skills" || fail "scripts/check did not name the differing copy: $out"
+out=$(cd "$work/bothagents" && bash scripts/setup --yes 2>&1 </dev/null) && fail "rerunning setup went ahead over an edit in .claude/skills"
+tail -1 "$work/bothagents/.claude/skills/implement/SKILL.md" | grep -qx edited || fail "rerunning setup lost the edit in .claude/skills"
+git -C "$work/bothagents" checkout -q -- .claude
+
+# --- The Harness check's trigger, and auto-merge held until a Harness run starts ----------
+
+# results_for ENV...: reruns setup on the results project with stubbed GitHub answers and prints its Harness line.
+results_for() { (cd "$work/results" && env "$@" bash scripts/setup --yes 2>&1 </dev/null) | grep "Harness check:"; }
+line=$(results_for GH_STUB_VISIBILITY=PUBLIC)
+echo "$line" | grep -q "blocked *Harness check: GitHub blocks" && echo "$line" | grep -q "Actions policy" \
+  || fail "public repo with no policy: Harness not shown blocked with the policy fix: $line"
+line=$(results_for GH_STUB_VISIBILITY=PUBLIC GH_STUB_POLICY=1)
+echo "$line" | grep -q "unverified *Harness check: an Actions policy allows" || fail "public repo with a policy: Harness not shown allowed but unverified: $line"
+line=$(results_for GH_STUB_VISIBILITY=PUBLIC GH_STUB_POLICY=error)
+echo "$line" | grep -q "unverified *Harness check: setup could not read this public repo's Actions policies" \
+  || fail "public repo, policies unreadable: Harness not shown unverified: $line"
+line=$(results_for GH_STUB_VISIBILITY=)
+echo "$line" | grep -q "unverified *Harness check: setup could not read the repo's visibility" || fail "unknown visibility: Harness not shown unverified: $line"
+line=$(results_for GH_STUB_VISIBILITY=PUBLIC GH_STUB_POLICY=1 GH_STUB_HARNESS_RUN=startup_failure)
+echo "$line" | grep -q "blocked *Harness check: its last run failed to start" || fail "startup failure: Harness not shown blocked: $line"
+line=$(results_for GH_STUB_VISIBILITY=PUBLIC GH_STUB_HARNESS_RUN=success)
+echo "$line" | grep -q "verified *Harness check: its last run started" || fail "a Harness run that started: not shown verified: $line"
+[ -z "$(git -C "$work/results" status --porcelain)" ] || fail "reading the Harness check's trigger changed files"
+
+# Auto-merge is held until a Harness run has started here, and setup never adds a policy itself.
+: > "$GH_LOG"
+out=$(new_project heldmerge --auto-merge yes) || fail "setup --auto-merge yes on a new project exited non-zero: $out"
+[ -f "$work/heldmerge/.github/optional/auto-merge.yml" ] && [ ! -f "$work/heldmerge/.github/workflows/auto-merge.yml" ] \
+  || fail "setup turned auto-merge on before any Harness run started"
+echo "$out" | grep -q "pending *Auto-merge: not turned on" || fail "results do not say auto-merge is held: $out"
+grep -q "label create two-way-door" "$GH_LOG" && fail "setup created the door labels for held auto-merge"
+for vars in "GH_STUB_VISIBILITY=PUBLIC" "GH_STUB_VISIBILITY=PUBLIC GH_STUB_POLICY=1" "GH_STUB_VISIBILITY=" "GH_STUB_HARNESS_RUN=startup_failure"; do
+  out=$(cd "$work/heldmerge" && env $vars bash scripts/setup --auto-merge yes --yes 2>&1 </dev/null) || fail "held auto-merge ($vars): setup failed: $out"
+  [ -f "$work/heldmerge/.github/workflows/auto-merge.yml" ] && fail "setup turned auto-merge on with $vars"
+done
+grep -q "actions/policies.*POST\|POST.*actions/policies" "$GH_LOG" && fail "setup tried to add an Actions policy"
+out=$(cd "$work/heldmerge" && GH_STUB_HARNESS_RUN=success bash scripts/setup --auto-merge yes --yes 2>&1 </dev/null) || fail "auto-merge after a Harness run: setup failed: $out"
+[ -f "$work/heldmerge/.github/workflows/auto-merge.yml" ] || fail "setup did not turn auto-merge on once a Harness run had started"
+
+# --- Advanced settings: more protected files -------------------------------------------
+
+proj="$work/bothagents"
+out=$(cd "$proj" && bash scripts/setup --advanced yes --protect "config/deploy.yml; infra/" --yes 2>&1 </dev/null) || fail "protecting more files failed: $out"
+grep -qx "config/deploy.yml" "$proj/.github/harness-paths" && grep -qx "infra/" "$proj/.github/harness-paths" \
+  || fail "protected files are not in .github/harness-paths"
+grep -qF '"Edit(**/config/deploy.yml)"' "$proj/.claude/settings.json" && grep -qF '"Edit(**/infra/**)"' "$proj/.claude/settings.json" \
+  || fail "protected files have no ask rules"
+grep -qx "protect=config/deploy.yml infra/" "$proj/.github/harness-choices" || fail "protected files were not saved: $(cat "$proj/.github/harness-choices")"
+out=$(cd "$proj" && bash scripts/check 2>&1) || fail "scripts/check fails after protecting more files: $out"
+before=$(git -C "$proj" status --porcelain)
+(cd "$proj" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "rerunning setup with protected files failed"
+[ "$(git -C "$proj" status --porcelain)" = "$before" ] || fail "rerunning setup with --yes changed the protected files"
+# A path removed by hand is put back on a rerun.
+grep -vx "infra/" "$proj/.github/harness-paths" > "$work/paths" && cp "$work/paths" "$proj/.github/harness-paths"
+(cd "$proj" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "rerunning setup to reapply protected files failed"
+grep -qx "infra/" "$proj/.github/harness-paths" || fail "rerunning setup did not reapply the saved protected folder"
+# Dropping one removes its line and its ask rule, and leaves valid JSON.
+(cd "$proj" && bash scripts/setup --protect "infra/" --yes >/dev/null 2>&1 </dev/null) || fail "dropping a protected file failed"
+grep -qx "config/deploy.yml" "$proj/.github/harness-paths" && fail "a dropped protected file is still in .github/harness-paths"
+grep -qF "config/deploy.yml" "$proj/.claude/settings.json" && fail "a dropped protected file still has its ask rule"
+(cd "$proj" && bash scripts/setup --protect none --yes >/dev/null 2>&1 </dev/null) || fail "dropping every protected file failed"
+grep -q "^protect=" "$proj/.github/harness-choices" && fail "protect none left a saved list"
+grep -qF "infra/" "$proj/.claude/settings.json" && fail "protect none left the folder's ask rule"
+if command -v jq >/dev/null 2>&1; then
+  jq empty "$proj/.claude/settings.json" 2>/dev/null || fail "dropping protected files broke .claude/settings.json: $(cat "$proj/.claude/settings.json")"
+fi
+[ -z "$(git -C "$proj" status --porcelain)" ] || fail "protecting then dropping files did not restore the files: $(git -C "$proj" diff)"
+out=$(cd "$proj" && bash scripts/setup --protect "../outside" --yes 2>&1 </dev/null) && fail "setup protected a path outside the project"
+echo "$out" | grep -q "inside the project" || fail "setup did not explain the refused path: $out"
+out=$(cd "$proj" && bash scripts/setup --protect "AGENTS.md" --yes 2>&1 </dev/null) || fail "protecting a harness path failed: $out"
+echo "$out" | grep -q "AGENTS.md is a harness path already" || fail "setup did not say AGENTS.md is protected already: $out"
+grep -q "^protect=" "$proj/.github/harness-choices" && fail "a path the harness already protects was saved as an extra"
+# The advanced settings keep their values when not asked for.
+(cd "$proj" && bash scripts/setup --one-way-doors "Database migrations" --yes >/dev/null 2>&1 </dev/null) || fail "setting a one-way door failed"
+(cd "$proj" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "rerunning setup with a one-way door failed"
+grep -qx -- "- Database migrations" "$proj/docs/agents/one-way-doors.md" 2>/dev/null || fail "a rerun without advanced settings dropped the one-way door"
 
 # --- Rerunning setup to change a choice -------------------------------------------
 
@@ -159,7 +319,7 @@ out=$(cd "$work/freeplan" && GH_STUB_RULESET=refused bash scripts/setup --yes 2>
 grep -q "^api -X POST" "$GH_LOG" && fail "rerunning setup on a free plan asked again for the refused ruleset"
 echo "$out" | grep -q "HTTP 403" && fail "rerunning setup on a free plan repeated GitHub's 403: $out"
 
-out=$(cd "$repo" && bash scripts/setup --auto-merge yes --one-way-doors "Database migrations; Emails sent to users" --yes 2>&1 </dev/null) \
+out=$(cd "$repo" && GH_STUB_HARNESS_RUN=success bash scripts/setup --auto-merge yes --one-way-doors "Database migrations; Emails sent to users" --yes 2>&1 </dev/null) \
   || fail "rerunning setup to turn auto-merge on failed: $out"
 echo "$out" | grep -q "Changed files" || fail "rerunning setup that changed files did not say to review them: $out"
 [ -f "$repo/.github/workflows/auto-merge.yml" ] && [ ! -f "$repo/.github/optional/auto-merge.yml" ] \
@@ -303,6 +463,15 @@ else
   grep -q "^pr create" "$GH_LOG" || fail "existing: setup did not open the pull request"
   grep -q "^api -X POST" "$GH_LOG" && fail "existing: setup added the ruleset before the Harness workflow is on the default branch"
   echo "$out" | grep -q "after the pull request merges" || fail "existing: setup did not say when to add the required checks"
+
+  # A Claude Code skill of the project's own joins the skills' one source, so the copies stay equal.
+  existing_project ownskill
+  mkdir -p "$work/ownskill/.claude/skills/deploy"
+  printf -- '---\nname: deploy\ndescription: "Deploy the app."\n---\n\nDeploy it.\n' > "$work/ownskill/.claude/skills/deploy/SKILL.md"
+  git -C "$work/ownskill" add -A && git -C "$work/ownskill" commit -qm "Own skill"
+  out=$(adopt ownskill) || fail "existing: setup failed on a project with its own Claude Code skill: $out"
+  diff -r "$work/ownskill/.claude/skills/deploy" "$work/ownskill/.agents/skills/deploy" >/dev/null 2>&1 \
+    || fail "existing: the project's own skill was not copied into .agents/skills"
 
   # A file of the project's own at a harness path stops setup before it changes anything.
   existing_project clash
