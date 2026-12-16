@@ -1,124 +1,118 @@
 # project-harness
 
-A GitHub template for building software with AI coding agents you can trust. It gives an agent the instructions, skills and checks to make small, tested, reviewed changes, and stops it from loosening those rules itself. Built for Claude Code; other agents that read `AGENTS.md` follow the same instructions.
-
-**You need:** [Claude Code](https://claude.com/claude-code) (planned bug detection, [#42](https://github.com/lerejbox/project-harness/issues/42), will need 2.1.333 or later), Git with Bash (on Windows, [Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [gitleaks](https://github.com/gitleaks/gitleaks#installing) (commits fail without it). For the Python tools, [uv](https://docs.astral.sh/uv/getting-started/installation/); for TypeScript, [Node.js](https://nodejs.org/) with npm; for an existing project, [jq](https://jqlang.org/download/). Setup checks for each one and says what to install.
+A GitHub template for taking a change from an issue to a tested, reviewed pull request. [See what you get](#why-use-this-harness) on `main`.
 
 ## Onboarding
 
-One script sets up a new project or an existing one. It asks each choice in the terminal, and Enter takes the default:
+Use Bash with Git and curl ([Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [Gitleaks](https://github.com/gitleaks/gitleaks) for the commit hook. Add [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python, [Node.js](https://nodejs.org/) with npm for TypeScript and [jq](https://jqlang.org/download/) for adoption.
+
+For the review workflow, install [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code) 2.1.333+. Setup on `main` checks Claude Code first if installed, even alongside Codex. Other agents can read `AGENTS.md`. The bundled skills live under `.claude/skills/` and the command hook and edit prompts apply only to Claude Code.
+
+Run this in the parent folder for a new project or inside an existing GitHub repository.
 
 ```sh
 bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
 ```
 
-Run it in the folder that will hold a new project, or inside an existing project's repo. Every question also has a flag (`bash scripts/setup --help`), so it runs without prompts too. To change a choice later, run `bash scripts/setup` again inside the project. It leaves its changes for you to commit.
+**What the tag pins.** This runs the [v0.1.0 installer](https://github.com/lerejbox/project-harness/blob/v0.1.0/scripts/setup). It takes template files from `main` by default and skips the agent prerequisite check and Dependabot question. Once installed, use `bash scripts/setup --help` to see the local options. Rerun `bash scripts/setup` to change settings and review any file changes before committing. Repository settings can take effect immediately.
 
-Don't run `/init` in a harness project. Claude Code's `/init` writes a `CLAUDE.md`, and Claude Code loads that file instead of `AGENTS.md`, so its sessions lose the harness's rules; Codex's `/init` rewrites `AGENTS.md` itself.
+Avoid `/init` here. It can rewrite `AGENTS.md` in Codex or create a `CLAUDE.md` that takes precedence over the shared instructions in Claude Code.
 
 ### From scratch
 
-Setup asks for the repo name and visibility, the project name and a one-line description, the language, whether to merge two-way doors automatically, your project's [one-way doors](#advanced-configuration) and whether to require checks. The [feature tables](#why-use-this-harness) give each default. It then creates your repo from the template, fills in `AGENTS.md`, turns the commit hooks on, creates the issue labels, commits and pushes. No agent is involved, so the same answers always give the same repo. Setup will also ask which coding agents the project uses and set each one up ([#59](https://github.com/lerejbox/project-harness/issues/59)).
+Choose a repository name and visibility, project name and description, language, automatic merging, [one-way doors](#advanced-configuration) and required checks. Enter accepts the displayed default. Setup creates the repository, fills in `AGENTS.md`, enables the hooks, creates labels, commits and pushes.
 
-The language decides which checks it installs and wires into `scripts/check`, CI and the commit hook:
+For new projects, setup wires these tools into `scripts/check` and CI and adds the formatter to the commit hook.
 
 | Language | Formatter | Linter | Type checker | Tests |
 | --- | --- | --- | --- | --- |
-| Python (uv) | ruff format | ruff | basedpyright | pytest |
-| TypeScript (npm) | prettier | eslint | tsc | vitest |
-| Other | none yet | none yet | none yet | none yet |
+| Python (uv) | Ruff | Ruff | basedpyright | pytest |
+| TypeScript (npm) | Prettier | ESLint | tsc | Vitest |
 
-The linter settings enforce `CODING_STANDARDS.md`: likely bugs, swallowed errors, unused code and complexity, never style. Setup plants a violation for each check and confirms the check catches it. For another language, add your tools under "Project checks" in `scripts/check`, and until then those steps are skipped.
+For another language, add the tools under "Project checks" in `scripts/check` and install them in [Check](.github/workflows/check.yml).
 
 ### An existing project
 
-Run setup inside the repo, with your work committed. On an `adopt-harness` branch, it does the following:
+Start with a clean working tree on the branch you want to adopt into and a GitHub `origin`. Setup checks for conflicting paths and creates an `adopt-harness` branch. It merges `.claude/settings.json`, `.gitignore` and `.gitattributes`, copies the harness files and commits any LF normalization separately.
 
-- **Copies the harness files** without overwriting yours. It merges your `.claude/settings.json`, `.gitignore` and `.gitattributes` with the harness's versions. If any other file of yours is at a harness path, it stops before changing anything and names the file.
-- **Moves line endings to LF** in a commit of its own.
-- **Wires the tools it recognises** into `scripts/check` and CI: your npm `format:check`, `lint`, `typecheck` and `test` scripts, an ESLint config, and ruff, basedpyright, pyright, mypy and pytest in a uv project.
-- **Opens the pull request, then checks the result:** `bash scripts/setup --verify` confirms the harness went in intact and `scripts/check` passes. A `CLAUDE.md` of yours fails it, because Claude Code loads it instead of `AGENTS.md`: fold it in on the `adopt-harness` branch before merging, with step 1 of the agent prompt below.
+Setup connects recognized npm scripts, ESLint and uv tools to Check. By default it pushes the branch and opens a pull request before verification. Review the merged files and any tools it missed. If verification fails on a `CLAUDE.md`, move its instructions into `AGENTS.md` or the appropriate guide and remove the conflicting file on the adoption branch.
 
-Merge the pull request: agents start their work from your default branch, so they only see the harness once it is there. Then run `bash scripts/setup` again to make the checks required.
-
-**Agent step.** Setup leaves `CLAUDE.md` and any tools it didn't recognise alone. An agent can fold them in (required for `CLAUDE.md`, optional for the tools), but this is agent work: the result can differ between runs, and `--verify` proves the harness survived but not that your own content did. Review its pull request line by line.
-
-> Finish adopting project-harness.
-> 1. Move the instructions in `CLAUDE.md` into `AGENTS.md` or the doc each one belongs in, then delete `CLAUDE.md`.
-> 2. Find my formatter, linter, type checker and test runner that `scripts/check` doesn't run yet. Add each as a check-only command under "Project checks", its CI setup in `.github/workflows/check.yml`, and its settings file in `.github/harness-paths` with its ask rule in `.claude/settings.json`.
-> 3. Run `bash scripts/check` until it passes, then open a pull request with only harness files, and a second one for anything else.
+Run `bash scripts/setup --verify` to check the installation and run `scripts/check`. Review the result before merging. After adoption, rerun setup on the updated default branch to confirm required checks.
 
 ## Project workflow
 
 ```mermaid
 flowchart TD
-    A[You describe a problem] -.->|optional| G[grill: settle the plan]
-    A --> I[Agent finds or opens the issue]
+    A[Describe a problem] -.->|optional| G[grill the plan]
+    A --> I[Find or open an issue]
     G --> I
-    I --> W[Own git worktree and branch]
-    W --> IM[implement: test-first, sub-agents for sub-issues]
-    IM --> CR[code-review: standards + issue]
-    IM -.->|planned #42| BR[built-in /code-review: bugs]
-    CR --> PR[Pull request]
-    BR -.-> PR
-    PR --> CI[CI: Check + Harness]
-    CI --> M{Merge}
+    I --> W[Create a worktree and branch]
+    W --> IM[implement with failing tests first]
+    IM --> SR[standards-review]
+    SR --> S[Standards and issue coverage]
+    SR --> F[Independent security review]
+    F --> R[Challenge each finding]
+    IM --> B[Bug review with the session agent]
+    S --> P[Collect reports and fix findings]
+    R --> P
+    B --> P
+    P --> PR[Open a pull request]
+    PR --> C[Check and Harness]
+    C -->|passed| M{Merge}
+    C -->|startup failure| X[Stop and report]
     M -->|default| U[You merge]
-    M -.->|if configured, two-way door| AM[Auto-merge]
+    M -.->|enabled and eligible| AM[Auto-merge]
 ```
 
-**Core skills** (run as part of every change):
+[implement](.claude/skills/implement/SKILL.md) can divide independent sub-issues among agents. It requires both review reports before opening the pull request.
 
-- **`implement`**: builds an issue test-first, committing each failing test before the code. Hands independent sub-issues to parallel sub-agents, then reviews and opens the pull request.
-- **`code-review`**: two parallel reviews of a diff. One checks it against the coding standards and 12 common code smells; the other checks it against its issue for missing requirements, unrequested work and wrong implementations.
-- **Planned review changes:** `code-review` becomes `standards-review` and Claude Code's built-in `/code-review` runs beside it to look for bugs ([#42](https://github.com/lerejbox/project-harness/issues/42)). `standards-review` gains a security reviewer ([#43](https://github.com/lerejbox/project-harness/issues/43)). Review agents start no other agents, and an agent stops after Check fails on 3 commits of a pull request ([#44](https://github.com/lerejbox/project-harness/issues/44)).
-- **`writing-for-agents`**: the style guide the agent loads before editing any instruction an agent reads.
+- [standards-review](.claude/skills/standards-review/SKILL.md) assigns separate reviewers to standards, issue coverage and security. Its [security brief](.claude/skills/standards-review/SECURITY.md) adapts Anthropic's review. A fresh reviewer tries to refute each finding. Only findings with a concrete exploit scenario and a refuter score of at least 8/10 survive.
+- [scripts/bug-review](scripts/bug-review) runs a bounded, headless review with the session's agent. Claude Code uses its built-in `/code-review` and Codex uses a fresh read-only `codex exec`. [REVIEW.md](REVIEW.md) scopes both. An absent or incomplete report stops the workflow.
 
-**Optional** (on request):
+Reviewers work directly and start no others. Run at most three reviewers at once, including bug review and refuters. When parallel work is unavailable, run them one at a time, starting with bug review.
 
-- **`grill`** (say "grill me on this plan"): questions you about a plan in rounds, with a recommended answer for each, until every decision is settled.
-- **`/retro`**: finds why an agent went wrong in a session and files fixes to the harness.
-- **`/maintain`**: a periodic pass for what per-change review misses: shallow modules, docs that drifted from the code, untidy issues, dead code, and gaps a fresh agent stumbles on. Files issues; fixes them only if you say so.
+After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report a failed or uncertain start, a repeated failure without a new diagnosis, or a third distinct failed revision on the pull request. Reruns of one commit count once. Only fix confirmed failures traced to this change. Report cancellations, unresolved results and timeouts.
 
 ## Why use this harness
 
-What a project gets. **Today** says what `main` does now. **Planned** names the issue that adds it. Core features are part of every project. Optional features are ones a project can go without, and some of them are always on today.
-
 ### Core
 
-| Feature | What you get | Today |
-| --- | --- | --- |
-| **Agent instructions** | Every agent session gets the same rules and engineering standards (`AGENTS.md`, `CODING_STANDARDS.md`). | On |
-| **Project knowledge** | Agents use one meaning per project term and keep past decisions (`GLOSSARY.md`, ADRs in `docs/adr/`). | On. A repo with separate areas can have [several glossaries](docs/agents/GLOSSARY-FORMAT.md) |
-| **Implementation workflow** | Each change goes from an issue to a pull request, in its own worktree and branch (`implement`). | On |
-| **Test-driven development** | Each requirement gets a test that is seen to fail before the code is written. | On |
-| **Code review** | Each change is checked against the coding standards and its issue before its pull request opens. | On, as `code-review`. Planned: renamed `standards-review` ([#42](https://github.com/lerejbox/project-harness/issues/42)) |
-| **Bug detection** | Each change is reviewed for bugs outside what its issue asked for. | Planned ([#42](https://github.com/lerejbox/project-harness/issues/42)), with Claude Code's built-in `/code-review` |
-| **Security review** | Each change is reviewed for security holes. A second agent challenges each finding, and each one kept comes with an exploit scenario. | Planned ([#43](https://github.com/lerejbox/project-harness/issues/43)) |
-| **Code quality checks (formatting, linting and types)** | A formatter, linter and type checker run on every pull request. The linter enforces the coding standards. | On for Python and TypeScript ([tools](#from-scratch)). Other languages: add your own to `scripts/check` |
-| **Automated testing** | The full test suite runs on every pull request. | On for Python (pytest) and TypeScript (vitest). Other languages: add your own |
-| **Security scanning** | Scanners look for leaked secrets, insecure code and vulnerable dependencies. | Secrets scanned before each commit. Planned ([#40](https://github.com/lerejbox/project-harness/issues/40)): secrets in CI, Semgrep security rules, and Dependabot on by default |
-| **Loop limits** | Reviews start no extra agents, and an agent stops and asks you after repeated failed fixes. | Planned ([#44](https://github.com/lerejbox/project-harness/issues/44)) |
-| **Continuous integration** | `scripts/check` runs on every pull request. | On |
-| **Harness protection** | Changes to agent rules and checks arrive in pull requests of their own. | On. On public repos the Harness check fails to start until [#49](https://github.com/lerejbox/project-harness/issues/49) is fixed |
-| **Merge risk classification** | The agent states in each pull request whether a revert would fully undo it (a two-way door). | An instruction in `implement`, with no check. With automatic merging on, agents are also told to label each pull request `two-way-door` or `one-way-door` |
+| Capability | What you get on `main` |
+| --- | --- |
+| Agent instructions | [AGENTS.md](AGENTS.md) gives sessions a shared workflow. [writing-for-agents](.claude/skills/writing-for-agents/SKILL.md) guides harness edits. |
+| Project knowledge | A [glossary or glossary map](docs/agents/GLOSSARY-FORMAT.md) keeps terms consistent. Decision records preserve the reasons behind hard-to-reverse choices. |
+| Implementation workflow | Each issue has checkable outcomes and an isolated branch and worktree. |
+| Test-driven development | The agent commits a failing test based on the requirement before implementing it. Bug fixes start with a reproducer. |
+| Code review | Reviewers check [coding standards](CODING_STANDARDS.md), 12 code smells, test history and missing, incorrect or unrequested work. |
+| Bug detection | A separate review looks beyond the issue for correctness, security, data loss and costly performance bugs. |
+| Security review | A second opinion filters out security findings that fail independent scrutiny. |
+| Code quality checks | [Language tools](#from-scratch) catch formatting, lint and type errors. |
+| Automated testing | Check runs the project's configured tests on pull requests. |
+| Security scanning | CI runs Gitleaks over the commits a pull request adds, even if a later commit removes a secret. Semgrep flags new findings against the merge base using `p/default` and `p/github-actions`. |
+| Loop limits | [Review and retry limits](#project-workflow) stop recursive reviews and repeated fixes without a diagnosis. |
+| Continuous integration | CI repeats [scripts/check](scripts/check) and requires scanners and link checks that local runs can skip when tools are missing. |
+| Harness protection | Harness checks that [protected files](.github/harness-paths) change in separate pull requests. Check the [startup warning](#advanced-configuration) before relying on it. |
+| Merge risk classification | The agent explains whether reverting would undo the change. This is a judgment recorded in the pull request. |
 
 ### Optional
 
-| Feature | What you get | Today |
+| Capability | What you get | When it applies |
 | --- | --- | --- |
-| **Interactive planning (`grill`)** | A plan is questioned in rounds until every decision is settled. | On request ("grill me") |
-| **Session retrospectives (`/retro`)** | Why a session went wrong, filed as fixes to the harness. | On request |
-| **Codebase maintenance (`/maintain`)** | Decay that per-change review misses, filed as issues. | On request |
-| **Pre-commit checks** | Each commit is scanned for secrets, conflict markers and whitespace errors. | Always on |
-| **Agent guardrails** | A hook blocks agent commands that merge, force push, push to the default branch, discard work or skip hooks. | Always on, Claude Code only. Planned: other agents ([#59](https://github.com/lerejbox/project-harness/issues/59)). Codex will ask you to trust the project and its hook once, and again when the hook changes |
-| **Protected file permissions** | You're asked before an agent edits a harness file. | Always on, Claude Code only. Planned: other agents ([#59](https://github.com/lerejbox/project-harness/issues/59)) |
-| **Required checks** | Check and Harness must pass before merging, and direct pushes to the default branch are blocked. | Setup asks. Default on (public repos, or private on a paid plan) |
-| **Automatic merging** | A pull request labelled as a two-way door merges itself once Check passes. Harness changes wait for you. | Setup asks. Default off |
-
-`grill`, `/retro` and `/maintain` are available in every project and run when you ask. A separate skill picker in setup, with all three unchecked by default, is planned. For the optional setup choices, see [Advanced configuration](#advanced-configuration).
+| [grill](.claude/skills/grill/SKILL.md) | Resolve open design questions in rounds with a recommendation for each. | On request |
+| [retro](.claude/skills/retro/SKILL.md) | Turn session failures into issues for harness fixes. | On request |
+| [maintain](.claude/skills/maintain/SKILL.md) | Find stale docs, dead code and other problems missed in individual changes. | On request |
+| Pre-commit checks | Catch staged secrets, conflict markers and whitespace errors. `.gitignore` excludes common key and environment files. | Setup enables hooks per clone. In another clone run `git config core.hooksPath .githooks`. |
+| Agent guardrails | Block commands such as force pushes, merges, discarding work and bypassing hooks. | Claude Code hook |
+| Protected file permissions | Ask before editing harness files. | Claude Code edit rules |
+| Dependabot | Get vulnerability alerts and security update pull requests where fixes are available. | [Setup choice on main](#advanced-configuration) |
+| Required checks | Require Check and Harness before merging and block direct pushes to the default branch. | Defaults to yes where GitHub rulesets are available. |
+| Automatic merging | Merge eligible two-way doors after Check passes. Harness changes wait for you. | Off by default |
 
 ## Advanced configuration
 
-- **Custom one-way doors.** Setup asks what a revert can't undo in your project, such as database migrations. Agents then call any pull request that does one of these a one-way door, so you know a revert won't fully undo it.
-- **Extra protected files** (planned, [#59](https://github.com/lerejbox/project-harness/issues/59), not yet in setup). Your own files that steer agents, such as your own skills, get the same protection as the harness files, so changes to them reach you in pull requests of their own.
+**Check Harness startup first.** On this public repository, [#49](https://github.com/lerejbox/project-harness/issues/49) can leave Harness missing even when Check passes. The wait script reports a workflow startup failure with the run link. A missing required check can block merging.
+
+- **Dependabot.** Run `bash scripts/setup --dependabot yes` to enable alerts and security updates. Use `--dependabot no` to preserve existing protections. Setup on `main` suggests yes for new repositories and on first adoption when both protections are off. Reruns default to keeping current settings. Review update pull requests yourself unless they qualify for automatic merging.
+- **One-way doors.** Tell setup what a revert cannot undo, such as sending email or migrating data. It records these cases in `docs/agents/one-way-doors.md`.
+- **Automatic merging.** With `--auto-merge yes`, the agent labels pull requests by risk. The workflow requires the latest default branch, a passing Check on the head commit, `two-way-door` without `one-way-door` and no harness changes.
+- **Extra protected files.** Add each path to `.github/harness-paths` and a matching ask rule to `.claude/settings.json`. Run `bash scripts/check` to catch missing rules.
