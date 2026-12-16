@@ -20,9 +20,6 @@ case "$*" in
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
   "pr view 5 --json headRefName"*) echo issue-5 ;;
-  "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -f status=failure -F per_page=100 --paginate"*)
-    [ -z "${HISTORY_ERROR:-}" ] || exit 1
-    printf '%b' "${HISTORY:-}" ;;
   "api --method GET repos/{owner}/{repo}/actions/runs -f branch=issue-5 -f event=pull_request -F per_page=100 --paginate"*)
     [ -z "${HISTORY_ERROR:-}" ] || exit 1
     if [ -n "${RERUNS:-}" ]; then
@@ -125,7 +122,7 @@ STUB_CHECKS=$failed_check HISTORY='2\n5\tabc123\n' expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='1\n5\taaa\n' expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='2\n?\taaa\n5\tabc123\n' expect_exit 3 'history'
 # Both earlier failures passed on rerun. Their first attempts still consume the budget.
-STUB_CHECKS=$failed_check RERUNS=1 HISTORY='1\n5\tabc123\n' expect_exit 3 '3 distinct failed revisions.*stop'
+STUB_CHECKS=$failed_check RERUNS=1 expect_exit 3 '3 distinct failed revisions.*stop'
 startup='8\t2026-12-15T10:00:01Z\tstartup_failure\tHarness\turl\n'
 STUB_CHECKS='' STUB_RUNS=$startup expect_exit 3 'failed to start'
 STUB_CHECKS='pending\tCheck\turl\tCheck\n' STUB_RUNS=$startup expect_exit 3 'failed to start'

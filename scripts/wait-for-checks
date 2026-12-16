@@ -102,19 +102,35 @@ if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && $4 == "Check" && ($
   exit 3
 fi
 if [ -n "$failed" ]; then
-  # A branch name can be reused. Check the PR association and page totals before allowing a fix.
   verdict="$(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
-  branch=$(gh pr view "$pr" --json headRefName --jq .headRefName) &&
-    history=$(gh api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event=pull_request -f status=failure -F per_page=100 --paginate \
-      --jq '.total_count, (.workflow_runs[] | [(if (.pull_requests | length) == 1 then .pull_requests[0].number else "?" end), .head_sha] | @tsv)') &&
-    revisions=$(printf '%s\n' "$history" | awk -F '\t' -v pr="$pr" -v head="$head" '
+  # A branch name can be reused. Verify PR associations and page totals before allowing a fix.
+  failed_revisions() {
+    local branch history scoped sha id attempt result
+    branch=$(gh pr view "$pr" --json headRefName --jq .headRefName) || return 1
+    history=$(gh api --method GET 'repos/{owner}/{repo}/actions/runs' -f branch="$branch" -f event=pull_request -F per_page=100 --paginate \
+      --jq '.total_count, (.workflow_runs[] | [(if (.pull_requests | length) == 1 then .pull_requests[0].number else "?" end), .head_sha, .id, .run_attempt, (.conclusion // "pending")] | @tsv)') || return 1
+    scoped=$(printf '%s\n' "$history" | awk -F '\t' -v pr="$pr" -v head="$head" '
       NR == 1 { total=$1 }
       NF == 1 && $1 ~ /^[0-9]+$/ && $1 == total { next }
-      NF != 2 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9a-f]+$/ { bad=1 }
+      NF != 5 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9a-f]+$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[1-9][0-9]*$/ || !$5 { bad=1 }
       { runs++ }
-      $1 == pr && !seen[$2]++ { distinct++ }
-      END { if (bad || runs != total || !seen[head]) exit 1; print distinct }
-    ') || { echo "wait-for-checks: $verdict. Cannot verify failed revision history. Stop and report."; exit 3; }
+      $1 == pr { print $2, $3, $4, $5; if ($2 == head) current=1 }
+      END { if (bad || runs != total || !current) exit 1 }
+    ') || return 1
+
+    # The run list reports only the latest attempt. A later success cannot erase a failed revision.
+    while read -r sha id attempt result; do
+      while [ "$result" != failure ] && [ "$attempt" -gt 1 ]; do
+        attempt=$((attempt - 1))
+        result=$(gh api "repos/{owner}/{repo}/actions/runs/$id/attempts/$attempt" --jq .conclusion) || return 1
+        [ -n "$result" ] || return 1
+      done
+      if [ "$result" = failure ]; then echo "$sha"; fi
+    done <<< "$scoped"
+  }
+  failed_shas=$(failed_revisions) && printf '%s\n' "$failed_shas" | grep -Fxq "$head" ||
+    { echo "wait-for-checks: $verdict. Cannot verify failed revision history. Stop and report."; exit 3; }
+  revisions=$(printf '%s\n' "$failed_shas" | sort -u | count)
   if [ "$revisions" -ge 3 ]; then
     echo "wait-for-checks: $verdict. $revisions distinct failed revisions: stop fixing, comment on the pull request and report."
     exit 3
