@@ -8,12 +8,12 @@ set -u
 pr=${1:-}
 [ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
-# Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link.
+# Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.
 # A pull request with no checks yet gives an empty list; any other gh error ends the script.
 read_checks() {
   local error
   error=$(mktemp)
-  if checks=$(gh pr checks "$pr" --json bucket,name,link --jq '.[] | "\(.bucket)\t\(.name)\t\(.link)"' 2> "$error"); then
+  if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | "\(.bucket)\t\(.name)\t\(.link)\t\(.workflow)"' 2> "$error"); then
     rm -f "$error"
     return 0
   fi
@@ -66,7 +66,7 @@ failed=$(printf '%s\n' "$checks" | awk -F '\t' '$1 == "fail" || $1 == "cancel"')
 pending=$(in_bucket pending)
 total=$(printf '%s\n' "$checks" | count)
 if [ -n "$failed" ]; then
-  printf '%s\n' "$failed" | while IFS="$(printf '\t')" read -r _ name link; do
+  printf '%s\n' "$failed" | while IFS="$(printf '\t')" read -r _ name link workflow; do
     echo "FAILED: $name: $link"
     run_id=$(printf '%s\n' "$link" | sed -n 's#.*/actions/runs/\([0-9]*\).*#\1#p')
     [ -z "$run_id" ] || echo "  Its log: gh run view $run_id --log-failed"
@@ -89,7 +89,7 @@ if [ -n "$unstarted" ]; then
   exit 1
 fi
 # Only a completed Check can certify the change. Other checks can report first.
-if printf '%s\n' "$checks" | awk -F '\t' '$1 !~ /^(pass|fail|cancel|skipping)$/ || !$2 { bad=1 } END { exit !bad }'; then
+if printf '%s\n' "$checks" | awk -F '\t' '$1 !~ /^(pass|fail|cancel|skipping)$/ || $2 == "" { bad=1 } END { exit !bad }'; then
   echo "wait-for-checks: unknown check result. Inspect gh pr checks $pr."
   exit 1
 fi
@@ -97,7 +97,7 @@ if [ -n "$(in_bucket cancel)" ]; then
   echo "wait-for-checks: cancelled checks: $(in_bucket cancel | join)"
   exit 1
 fi
-if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && ($1 == "pass" || $1 == "fail") { found=1 } END { exit !found }'; then
+if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && $4 == "Check" && ($1 == "pass" || $1 == "fail") { found=1 } END { exit !found }'; then
   echo "wait-for-checks: Check is unavailable. Inspect gh pr checks $pr."
   exit 1
 fi

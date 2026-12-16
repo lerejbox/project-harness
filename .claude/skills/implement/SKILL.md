@@ -34,5 +34,5 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
 4. Run `bash scripts/wait-for-checks <pull request number>` after each push. Exit 0 completes the checks. Leave merging to the user.
    - On `FAILED TO START`, stop and report the run link. On cancelled, pending, unavailable or unknown results, stop and report the output.
-   - Only fix a confirmed failure whose log identifies a problem in this change. Count distinct commits on this pull request with failed checks, including the current commit. A rerun counts once. At three failed commits or exit 3, stop and report the failures, attempted fixes and likely cause. If you cannot verify the count or cause, stop and report the gap.
+   - Only fix a confirmed failure whose log identifies a problem in this change. Count each failed commit SHA on this pull request once, including the current commit, regardless of reruns. At three failed commits or exit 3, stop and report the failures, attempted fixes and likely cause. If you cannot verify the count or cause, stop and report the gap.
    - Below that limit, fix the problem, push and repeat this step.
