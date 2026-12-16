@@ -14,6 +14,15 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 # The head commit's workflow runs print STUB_RUNS (workflow id, created at, conclusion, name, link, path, event per line).
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
+echo "$1 $2" >> "$TRACE"
+if [ "$1 $2" = "$TEMP_READ" ]; then
+  if [ "$ALWAYS" = yes ] || [ ! -e "$TRACE.once" ]; then
+    touch "$TRACE.once"
+    echo 'partial response'
+    echo 'HTTP 503: Service Unavailable' >&2
+    exit 1
+  fi
+fi
 case "$*" in
   "pr checks 5 --watch"*) exit "${STUB_WATCH_EXIT:-0}" ;;
   "pr checks 5 --json"*)
@@ -39,10 +48,19 @@ case "$*" in
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/sleep"
+printf '#!/usr/bin/env bash\necho "sleep $1" >> "$TRACE"\n' > "$stub/sleep"
 chmod +x "$stub/gh" "$stub/sleep"
 
-run() { PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
+export TRACE="$stub/trace"
+run() { : > "$TRACE"; rm -f "$TRACE.once"; PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
+
+# Only the failed read repeats, once, after 30 seconds. Discard the partial first response.
+out=$(TEMP_READ='pr view' STUB_CHECKS='pass\tCheck\turl\tCheck\n' run) || fail "temporary read failed: $out"
+[ "$(grep -c '^pr view$' "$TRACE")" = 2 ] && [ "$(grep -c '^sleep 30$' "$TRACE")" = 1 ] &&
+  [ "$(tail -4 "$TRACE" | head -3)" = $'pr view\nsleep 30\npr view' ] || fail "unexpected retry sequence: $(cat "$TRACE")"
+out=$(TEMP_READ='pr checks' ALWAYS=yes run)
+[ "$?" = 3 ] && [ "$(cat "$TRACE")" = $'pr checks\nsleep 30\npr checks' ] ||
+  fail "temporary error did not stop after one retry: $out $(cat "$TRACE")"
 
 # Every check passed.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thttps://example.com/2\n' run) \
