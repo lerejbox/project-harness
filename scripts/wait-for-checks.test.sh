@@ -185,6 +185,11 @@ STUB_CHECKS=$failed_check HISTORY_ERROR=1 expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='2\n5\tabc123\n' expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='1\n5\taaa\n' expect_exit 3 'history'
 STUB_CHECKS=$failed_check HISTORY='2\n?\taaa\n5\tabc123\n' expect_exit 3 'history'
+# A timed-out PR revision and two ordinary failures exhaust the budget too.
+for result in timed_out action_required cancelled startup_failure; do
+  STUB_CHECKS=$failed_check HISTORY="3\n5\tddd\t14\t1\t$result\n5\teee\n5\tabc123\n" \
+    expect_exit 3 '3 distinct failed revisions.*stop'
+done
 # Both earlier failures passed on rerun. Their first attempts still consume the budget.
 STUB_CHECKS=$failed_check RERUNS=1 expect_exit 3 '3 distinct failed revisions.*stop'
 # A push check and an external commit status failed on two otherwise successful heads.
