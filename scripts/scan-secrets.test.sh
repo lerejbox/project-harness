@@ -43,6 +43,17 @@ commit config.txt "token = $token"
 commit config.txt "token = read from the environment"
 out=$(run) && fail "a secret added then removed, yet it exited 0: $out"
 
+# A merge can add a secret that neither parent contains.
+new_branch
+commit feature.txt "feature"
+git -C "$tmp/work" switch -qc side HEAD~1
+commit side.txt "side"
+git -C "$tmp/work" switch -q feature
+git -C "$tmp/work" merge -q --no-commit side || exit 1
+commit resolution.txt "token = $token"
+out=$(run) && fail "a merge added a secret, yet it exited 0: $out"
+echo "$out" | grep -q "resolution.txt" || fail "the scan missed the merge resolution: $out"
+
 # A clean branch passes, though the default branch holds a secret.
 new_branch
 commit notes.txt "nothing secret here"
