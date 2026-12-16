@@ -42,6 +42,8 @@ ran='"local_command":"code_review",'
 case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
   # The built-in can put a notice before its findings.
+  clear) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\n(none)' ;;
+  failed) echo '{"type":"result","is_error":true,"local_command":"code_review","result":"(none)"}' ;;
   notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
   # It also writes findings as a list with the location in backticks, and a JSON-escaped backslash stays one.
   listed) result "$ran" '- `app.py:1` — nit — open C:\\new.txt, not C:\\n.' ;;
@@ -63,13 +65,15 @@ cat > "$work/codex/codex" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
-cat >> "$STUB_LOG.codex"
+cat > "$STUB_LOG.stdin"
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
   # Codex on Windows can end its lines with CRLF.
   none) printf '(none)\r\n' > "$answer" ;;
+  partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
+  blank) printf 'app.py:1 — important — \n' > "$answer" ;;
   spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   refused) printf 'I could not read the diff, so there are no findings.\n' > "$answer" ;;
@@ -100,6 +104,8 @@ expect() {
 
 expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
+expect claude 0 clear 'no findings'
+expect claude nonzero failed 'failed result'
 expect claude 0 notice 'Claude Code 2.1.345, 1 finding.'
 expect claude 0 listed 'open C:\new.txt, not C:\n.'
 expect claude 0 listed '1 finding.'
@@ -138,6 +144,8 @@ expect codex 0 findings 'bug-review: Codex 0.177.4, 2 findings.'
 expect codex 0 none 'bug-review: Codex 0.177.4, no findings.'
 expect codex nonzero refused 'neither findings nor "(none)"'
 expect codex nonzero contradictory 'neither findings nor "(none)"'
+expect codex nonzero partial 'incomplete'
+expect codex nonzero blank 'neither findings'
 expect codex 0 spaced '1 finding.'
 echo dirty >> "$repo/app.py"
 expect codex nonzero edit 'clean working tree'
@@ -173,10 +181,12 @@ computer_use
 [ "$(sed -n '1,/^-o$/p' "$work/args.codex")" = "$want" ] || problem "codex got these arguments instead of the approved ones:
 $(cat "$work/args.codex")"
 # Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
-for part in 'git diff main...HEAD' 'diff --git a/app.py b/app.py' '+x = 1' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+for part in 'git diff main...HEAD' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
 $(cat "$work/args.codex")"
 done
+
+grep -qxF 'diff --git a/app.py b/app.py' "$work/args.stdin" && grep -qxF '+x = 1' "$work/args.stdin" || problem "Codex did not receive the diff on stdin"
 
 # --- Which agent reviews ---------------------------------------------------------------
 
