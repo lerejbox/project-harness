@@ -11,6 +11,7 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
 # gh pr checks: --json prints STUB_CHECKS (bucket, name, link per line, tab-separated, as the
 # script's --jq asks); --watch exits with STUB_WATCH_EXIT.
+# The workflow runs on the head commit that failed to start print STUB_STARTUP_FAILURES (name, link per line).
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
@@ -18,6 +19,8 @@ case "$*" in
   "pr checks 5 --json"*)
     [ -z "${STUB_ERROR:-}" ] || { echo "$STUB_ERROR" >&2; exit 1; }
     printf '%b' "${STUB_CHECKS:-}" ;;
+  "pr view 5 --json headRefOid"*) echo abc123 ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=abc123"*) printf '%b' "${STUB_STARTUP_FAILURES:-}" ;;
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
@@ -63,6 +66,13 @@ echo "$out" | tail -1 | grep -q "1 check passed, 1 skipped" || fail "skipped: th
 # A failed GitHub Actions check comes with the command that shows its log.
 out=$(STUB_WATCH_EXIT=1 STUB_CHECKS='fail\tCheck\thttps://github.com/o/r/actions/runs/123/job/456\n' run)
 echo "$out" | grep -qF "gh run view 123 --log-failed" || fail "it did not give the failed check's log command: $out"
+
+# A workflow that fails at startup, such as one GitHub's Actions policy blocks, reports no check at all,
+# so the checks that did report can all pass: it still fails, naming the workflow and its link.
+out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\n' STUB_STARTUP_FAILURES='Harness\thttps://github.com/o/r/actions/runs/789\n' run) \
+  && fail "a workflow failed to start, yet it exited 0: $out"
+echo "$out" | grep -q "Harness.*https://github.com/o/r/actions/runs/789" || fail "it did not name the workflow that failed to start: $out"
+echo "$out" | tail -1 | grep -q "1 workflow failed to start: Harness" || fail "startup failure: the last line is not the verdict: $(echo "$out" | tail -1)"
 
 # No pull request number: usage, not a pass.
 out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
