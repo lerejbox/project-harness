@@ -15,6 +15,11 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 cat > "$stub/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$1 $2" >> "$TRACE"
+if [ "$STALL" = yes ] && [ "$1 $2" = 'pr checks' ] && [ ! -e "$TRACE.once" ]; then
+  touch "$TRACE.once"
+  /bin/sleep 5
+  echo 'stalled read completed' >> "$TRACE"
+fi
 if [ "$1 $2" = "$TEMP_READ" ]; then
   if [ "$ALWAYS" = yes ] || [ ! -e "$TRACE.once" ]; then
     touch "$TRACE.once"
@@ -61,6 +66,11 @@ out=$(TEMP_READ='pr view' STUB_CHECKS='pass\tCheck\turl\tCheck\n' run) || fail "
 out=$(TEMP_READ='pr checks' ALWAYS=yes run)
 [ "$?" = 3 ] && [ "$(cat "$TRACE")" = $'pr checks\nsleep 30\npr checks' ] ||
   fail "temporary error did not stop after one retry: $out $(cat "$TRACE")"
+
+# Shorten the real deadline. A stuck read must leave room for exactly one final snapshot.
+out=$(WAIT_FOR_CHECKS_TIMEOUT_SECONDS=3 STALL=yes STUB_CHECKS='pending\tLint\turl\tLint\n' run)
+[ "$?" = 3 ] && [ "$(cat "$TRACE")" = $'pr checks\npr checks' ] &&
+  echo "$out" | grep -q 'pending: Lint' || fail "deadline did not bound the read and report pending checks: $out $(cat "$TRACE")"
 
 # Every check passed.
 out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thttps://example.com/2\n' run) \
