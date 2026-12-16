@@ -26,14 +26,14 @@ Before writing the text in a harness file (`.github/harness-paths`), call the Sk
 ## Finish
 
 1. Run `git fetch origin` and merge `origin/<default branch>` into the issue's branch, keeping what both sides need, and rerun the affected tests.
-2. Run both independent reviews once. Apply the shared limits in [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) from the first launch. When only one reviewer can run, wait for the bug report before starting the other review.
+2. Run both independent reviews once. Apply the shared limits and stop conditions in [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) from the first launch. When only one reviewer can run, wait for the bug report before starting the other review.
    - Start a fresh bug review in the background with the agent running this skill. In Codex run `bash scripts/bug-review --agent codex origin/<default branch>`. In Claude Code run `bash scripts/bug-review --agent claude origin/<default branch>`. If you cannot identify the agent, follow the stop rule below.
    - Follow the `standards-review` skill (`.claude/skills/standards-review/SKILL.md`), using `origin/<default branch>` as the fixed point and the issue as its issue.
 
-   If either review cannot start, exits nonzero or lacks a complete report for this change, apply the stop rule below immediately. Cancel outstanding reviews where possible. Push only after both reports arrive. Once both have reported, fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. A `pre_existing` finding is a bug the change did not add: file it as a related issue instead.
+   Treat any nonzero exit from `scripts/bug-review` as a failed review. If a shared stop condition applies, follow the stop rule below before any push. Once both reviews have reported, fix each finding you agree with: yourself for an issue with no sub-issues, otherwise in one fresh implementer sub-agent. A `pre_existing` finding is a bug the change did not add: file it as a related issue instead.
 3. Push the issue's branch and open a pull request, writing its body as [PR.md](PR.md) describes.
 4. Run `bash scripts/wait-for-checks <pull request number>` after each push. Exit 0 completes the checks. Leave merging to the user.
-   - Only exit 1 with a verified count below three permits a fix. Confirm the log identifies a problem in this change. Count distinct failed commit SHAs across all checks on this pull request, including the current head, once each regardless of reruns. If the count and cause are verified and fewer than three revisions failed, fix the problem, push once and repeat step 4.
-   - Apply the stop rule on every other nonzero result, including exit 3, or if any condition for a fix is unmet.
+   - On exit 1, verify that the last line gives a count below the script's limit and the log identifies a problem in this change. Only then fix the problem, push once and repeat step 4.
+   - If either condition is unmet or the command returns any other nonzero status, follow the stop rule.
 
-**Stop rule for reviews and checks.** End the loop immediately. Include the failure output, the run link for `FAILED TO START`, what each attempt tried and the likely cause or what remains unknown. Comment on the pull request if one exists, then report to the user even if commenting failed.
+**Stop rule for reviews and checks.** End the loop immediately. Comment on the pull request if one exists, then report to the user even if commenting failed. Include the failure output, the run link for `FAILED TO START`, what each attempt tried and the likely cause or what remains unknown.
