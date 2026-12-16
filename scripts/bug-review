@@ -43,12 +43,12 @@ run_limited() {
     while kill -0 "$review" 2>/dev/null; do
       if [ "$SECONDS" -ge "$limit" ]; then
         touch "$work/expired"
-        kill -KILL -- "-$review" || kill -KILL "$review"
+        kill -KILL -- "-$review" 2>/dev/null || kill -KILL "$review"
         break
       fi
       sleep 1
     done
-  ) >/dev/null 2>&1 &
+  ) >/dev/null 2>> "$errors" &
   local timer=$!
   wait "$review"
   local status=$?
@@ -72,20 +72,19 @@ claude_review() {
   # --strict-mcp-config: no MCP server loads, so connectors such as Gmail or Drive stay out.
   # The range, not the default target: that is the commits ahead of the upstream branch, nothing once pushed.
   MSYS_NO_PATHCONV=1 run_limited claude -p "/code-review low $base...HEAD" --permission-mode default --strict-mcp-config --output-format json
-  local json version
-  json=$(tr -d '\r' < "$raw")
+  # JSON::PP ships with modern Perl, including Git Bash. Only top-level result fields count.
+  answer=$(perl -MJSON::PP -0777 -e '
+    my $review = decode_json(<>);
+    die "Claude Code did not run the built-in /code-review\n" unless $review->{local_command} eq "code_review";
+    die "Claude Code returned a failed result\n" unless JSON::PP::is_bool($review->{is_error}) && !$review->{is_error};
+    binmode STDOUT, ":raw:encoding(UTF-8)";
+    print $review->{result};
+  ' < "$raw") || stop "could not verify the Claude Code result with Perl JSON::PP."
+  local version
   run_limited claude --version
   version=$(sed -n '1s/^\([0-9][0-9.]*\).*/\1/p' "$raw")
   [ -n "$version" ] || stop "could not determine the Claude Code version."
   reviewer="Claude Code $version"
-  # Claude Code marks a run of the built-in command, and only that, with "local_command":"code_review".
-  case "$json" in *'"local_command":"code_review"'*) ;; *) stop "Claude Code did not run the built-in /code-review, so it answered a free-form prompt instead:
-$json" ;; esac
-  case "$json" in '{'*'"is_error":false'*'}') ;; *) stop "Claude Code returned a malformed or failed result." ;; esac
-  # The answer is the JSON string "result", with its escapes undone well enough to read; \\ goes first, as
-  # \001, so an escaped backslash before an n stays a backslash.
-  answer=$(printf '%s' "$json" | sed -nE 's/.*"result":"(([^"\\]|\\.)*)".*/\1/p' |
-    awk '{gsub(/\\\\/, "\001"); gsub(/\\n/, "\n"); gsub(/\\t/, "\t"); gsub(/\\"/, "\""); gsub(/\001/, "\\"); print}')
 }
 
 codex_review() {
@@ -102,7 +101,7 @@ $scope
 Answer with one line per finding, in this form, and nothing else:
 <file>:<line> — <severity> — <what is wrong, and the input or state that shows it>
 <severity> is important (a bug the change adds or makes worse), pre_existing (a bug that was there before the change) or nit (a minor issue).
-When you find nothing, answer exactly: (none)"
+If you cannot complete the review, report why on a line beginning INCOMPLETE. Only when you finish and find nothing, answer exactly: (none)"
   # --ephemeral and --ignore-user-config: a fresh session that the user's config, MCP servers and model choice stay out of.
   # --sandbox read-only: its commands can read the repo but change nothing and reach no network; exec asks nothing.
   # --disable: no connectors or plugins, no sub-agents, no memories of earlier sessions, no browser or computer use.
