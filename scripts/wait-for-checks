@@ -134,6 +134,12 @@ fi
 if [ -n "$failed" ]; then
   verdict="$(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
   # A branch name can be reused. Verify PR associations and page totals before allowing a fix.
+  failed_attempt() {
+    case "$1" in
+      failure|timed_out|action_required|cancelled|startup_failure) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
   failed_revisions() {
     local branch history scoped sha id attempt result check_runs statuses
     local metadata expected created commits check run_id event
@@ -155,12 +161,12 @@ if [ -n "$failed" ]; then
 
     # The run list reports only the latest attempt. A later success cannot erase a failed revision.
     while read -r sha id attempt result; do
-      while [ "$result" != failure ] && [ "$attempt" -gt 1 ]; do
+      while ! failed_attempt "$result" && [ "$attempt" -gt 1 ]; do
         attempt=$((attempt - 1))
         result=$(github_read api "repos/{owner}/{repo}/actions/runs/$id/attempts/$attempt" --jq .conclusion) || return 1
         [ -n "$result" ] || return 1
       done
-      if [ "$result" = failure ]; then
+      if failed_attempt "$result"; then
         echo "$sha"
       fi
     done <<< "$scoped"
