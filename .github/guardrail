@@ -89,6 +89,10 @@ function checkGit(args, dir) {
 }
 
 function shell(text) {
+  // Shell substitutions execute even in double quotes. Ignore single-quoted literals.
+  const executable = text.replace(/'[^']*'/g, '')
+  for (const match of executable.matchAll(/\$\(([^()]*)\)|\x60([^\x60]*)\x60/g))
+    shell(match[1] ?? match[2])
   let dir = start
   // Keep quoted arguments together, including paths containing spaces.
   const tokens = text.match(/(?:[^\s"';&|>]+|"[^"]*"|'[^']*')+|>>?|[;&|\n]/g) || []

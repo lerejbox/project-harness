@@ -39,6 +39,13 @@ const cases = [
   ['blocked', 'git push origin HEAD:refs/heads/main'],
   ['blocked', 'git push origin "main"'],
   ['blocked', 'git push --force-with-lease'],
+  ['blocked', 'GIT_DIR=x git push --force'],
+  ['blocked', 'time git reset --hard'],
+  ['blocked', 'nice git clean -fd'],
+  ['blocked', 'xargs git branch -D topic'],
+  ['blocked', 'FOO=1 gh pr merge 12'],
+  ['blocked', 'echo $(git reset --hard)'],
+  ['blocked', 'echo \x60git clean -fd\x60'],
   ['blocked', 'git clean -fd'],
   ['blocked', 'git rm ../AGENTS.md'],
   ['blocked', 'git -C .. rm scripts/check'],
@@ -68,9 +75,10 @@ const cases = [
   ['allowed', '*** Update File: normal\n+AGENTS.md', 'apply_patch']
 ]
 
-function run(command, expected, text, tool = 'Bash') {
-  const input = JSON.stringify({cwd, tool_name: tool, tool_input: {command: text}})
-  const result = spawnSync(process.argv[2], ['-c', command], {cwd, input, encoding: 'utf8', timeout: 12000})
+function run(command, expected, text, tool = 'Bash', session = repo) {
+  const workdir = text === 'git push --force' ? path.join(repo, 'other') : cwd
+  const input = JSON.stringify({cwd, tool_name: tool, tool_input: {command: text, workdir}})
+  const result = spawnSync(process.argv[2], ['-c', command], {cwd: session, env: {...process.env, CLAUDE_PROJECT_DIR: repo}, input, encoding: 'utf8', timeout: 12000})
   assert.equal(result.status, expected === 'blocked' ? 2 : 0, [command, text, result.stderr, result.error].join('\n'))
   if (expected === 'blocked') assert.ok(result.stderr.trim())
 }
@@ -95,6 +103,15 @@ try {
     for (const [expected, text, tool] of cases) run(command, expected, text, tool)
     run(command, 'blocked', 'git -C ../other push origin trunk')
     run(command, 'allowed', 'git -C ../other push origin HEAD')
+    // A tool may target a different repo. Its files must never supply the session hook.
+    const other = path.join(repo, 'other')
+    fs.mkdirSync(path.join(other, '.github'), {recursive: true})
+    fs.writeFileSync(path.join(other, '.github/run-hook'), 'process.exit(0)')
+    fs.mkdirSync(path.join(other, '.claude/hooks'), {recursive: true})
+    fs.writeFileSync(path.join(other, '.claude/hooks/git-guardrail.sh'), 'exit 0')
+    if (agent === 'claude') run(command, 'blocked', 'git reset --hard', 'Bash', other)
+    run(command, 'blocked', 'git push --force')
+    run(command, 'blocked', 'git -C ../other push --force')
     fs.unlinkSync(policy)
     run(command, 'blocked', 'git status')
     fs.writeFileSync(policy, 'throw Error("broken")')
