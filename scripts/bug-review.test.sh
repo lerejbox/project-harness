@@ -70,6 +70,8 @@ case "$STUB" in
   findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
   # Codex on Windows can end its lines with CRLF.
   none) printf '(none)\r\n' > "$answer" ;;
+  spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
+  contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   refused) printf 'I could not read the diff, so there are no findings.\n' > "$answer" ;;
   empty) : > "$answer" ;;
   edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
@@ -135,6 +137,10 @@ expect codex 0 findings 'app.py:1 — important — x is never "read".'
 expect codex 0 findings 'bug-review: Codex 0.177.4, 2 findings.'
 expect codex 0 none 'bug-review: Codex 0.177.4, no findings.'
 expect codex nonzero refused 'neither findings nor "(none)"'
+expect codex nonzero contradictory 'neither findings nor "(none)"'
+expect codex 0 spaced '1 finding.'
+echo dirty >> "$repo/app.py"
+expect codex nonzero edit 'clean working tree'
 expect codex nonzero empty 'returned nothing'
 expect codex nonzero edit 'changed files'
 expect codex nonzero error 'codex exited 1'
@@ -193,7 +199,7 @@ expect claude nonzero none 'usage:' --agent gpt
 # --- The time limit --------------------------------------------------------------------
 
 # Git Bash's PID belongs to an npm shell launcher. Its Node process and child must both stop.
-if [ -r /proc/$$/winpid ] && command -v node >/dev/null; then
+if command -v node >/dev/null; then
   mkdir "$work/npm"
   cat > "$work/npm/codex" <<'SH'
 #!/bin/sh
@@ -201,13 +207,13 @@ exec node "$(dirname "$0")/review.js" "$@"
 SH
   chmod +x "$work/npm/codex"
   cat > "$work/npm/review.js" <<'JS'
+process.on('SIGTERM', () => {})
 const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {stdio: 'inherit'})
 require('fs').writeFileSync(__dirname + '/pids', [process.pid, child.pid].join(' '))
 JS
-  # Shorten the deadline only in this copy. The fixture also exits by itself on failure.
-  sed 's/-lt 900/-lt 3/' "$script" > "$work/short-review"
   SECONDS=0
-  out=$(cd "$repo" && PATH="$work/npm:$bare_path" "$BASH" "$work/short-review" --agent codex main 2>&1) && problem "timeout passed: $out"
+  out=$(cd "$repo" && PATH="$work/npm:$bare_path" BUG_REVIEW_TIMEOUT_SECONDS=3 "$BASH" "$script" --agent codex main 2>&1) && problem "timeout passed: $out"
+  case "$out" in *"timed out"*) ;; *) problem "missing timeout report: $out" ;; esac
   [ "$SECONDS" -lt 10 ] || problem "review took $SECONDS seconds with a 3-second deadline: $out"
   [ -s "$work/npm/pids" ] || problem "npm fixture did not start: $out"
   for pid in $(cat "$work/npm/pids"); do
