@@ -74,7 +74,13 @@ function checkGit(args, dir) {
       !(action === 'restore' && refs.includes('--staged') && !refs.some(a => ['-W', '--worktree'].includes(a)))) {
     for (const file of refs.filter(arg => !arg.startsWith('-'))) checkPath(file, dir, true)
   }
+  if (action === 'branch') {
+    const flags = refs.filter(arg => /^-[a-z]+$/i.test(arg)).join('')
+    if ((flags.includes('d') || refs.includes('--delete')) && (flags.includes('f') || refs.includes('--force')))
+      block('forced branch deletion')
+  }
   if (action !== 'push') return
+  if (refs.some(ref => ref === ':' || /[$%*]/.test(ref))) block('unresolved or matching push destination')
   if (refs.some(arg => /^(?:\+|--(?:force(?:-with-lease)?|mirror|all)(?:=|$)|-[a-z]*f[a-z]*$)/.test(arg)))
     block('force or multi-branch push')
   const remote = gitState(dir, ['for-each-ref', '--format=%(symref)', 'refs/remotes/origin/HEAD'])
@@ -88,12 +94,12 @@ function checkGit(args, dir) {
     block('implicit push from default branch')
 }
 
-function shell(text) {
+function shell(text, base = start) {
   // Shell substitutions execute even in double quotes. Ignore single-quoted literals.
   const executable = text.replace(/'[^']*'/g, '')
   for (const match of executable.matchAll(/\$\(([^()]*)\)|\x60([^\x60]*)\x60/g))
-    shell(match[1] ?? match[2])
-  let dir = start
+    shell(match[1] ?? match[2], base)
+  let dir = base
   // Keep quoted arguments together, including paths containing spaces.
   const tokens = text.match(/(?:[^\s"';&|>]+|"[^"]*"|'[^']*')+|>>?|[;&|\n]/g) || []
   let words = []
@@ -104,7 +110,13 @@ function shell(text) {
     }
     const args = words
     words = []
+    while (args.length && (/^[a-z_][a-z_0-9]*=/i.test(args[0]) || /^(?:.*\/)?(?:env|sudo|command)$/.test(args[0])))
+      args.shift()
     if (!args.length) continue
+    if (/(^|[\\/])(?:ba|da|z)?sh(?:\.exe)?$/i.test(args[0])) {
+      const option = args.findIndex(arg => /^-[a-z]*c[a-z]*$/i.test(arg))
+      if (option !== -1) shell(args[option + 1], dir)
+    }
     if (/^(python[\d.]*|node|ruby|perl)(\.exe)?$/i.test(args[0])) {
       const code = args.slice(1).join(' ')
       if (/\b(write\w*|append\w*|unlink\w*|remove|rename\w*|replace|rmtree|move|copy\w*)\s*\(|open\([^)]*,\s*[wax]/i.test(code))
@@ -112,14 +124,14 @@ function shell(text) {
     }
     for (const [i, word] of args.entries()) {
       const name = word.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '')
-      if (i && !['>', '>>', 'git', 'gh'].includes(name) && !['sudo', 'command', 'env'].includes(args[i-1])) continue
+      if (i && !['>', '>>', 'git', 'gh'].includes(name)) continue
       const rest = args.slice(i + 1)
       if (name === 'git') checkGit(rest, dir)
       if (name === 'gh') {
         const line = rest.join(' ')
         if (/\bpr\b.*\bmerge\b/.test(line) && rest.includes('merge') ||
             rest.includes('api') && (/mergePullRequest|\/merges\b/.test(line) ||
-            /pulls\/\d+\/merge\b/.test(line) && /(-X|--method)[ =]*PUT/i.test(line)))
+            /pulls\/[^/\s]+\/merge\b/.test(line) && /(-X|--method)[ =]*PUT/i.test(line)))
           block('merging a pull request')
       }
       if (word === '>' || word === '>>') checkPath(rest[0], dir)

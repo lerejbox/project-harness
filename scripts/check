@@ -15,10 +15,19 @@ if [ -f AGENTS.md ]; then
   [ "$lines" -le 200 ] || problem "AGENTS.md has $lines lines (limit 200). Keep only first steps and pointers; move detail into the doc it points to."
 fi
 
-if [ "${1:-}" = --sync-skills ]; then
-  mkdir -p .claude/skills && cp -R .agents/skills/. .claude/skills/ || exit 1
-fi
-diff -qr .agents/skills .claude/skills || problem "Skill copies differ. Edit .agents/skills, run bash scripts/check --sync-skills and remove obsolete copies in .claude/skills."
+# Reserve these names for the harness. Each agent can have other skills of its own.
+for name in grill implement maintain retro standards-review writing-for-agents; do
+  source_dir=".agents/skills/$name"
+  copy_dir=".claude/skills/$name"
+  if [ ! -f "$source_dir/SKILL.md" ]; then
+    problem "Restore $source_dir/SKILL.md before refreshing skills."
+    continue
+  fi
+  if [ "${1:-}" = --sync-skills ]; then
+    mkdir -p "$copy_dir" && cp -R "$source_dir/." "$copy_dir/" || exit 1
+  fi
+  diff -qr "$source_dir" "$copy_dir" || problem "Skill $name differs. Reconcile edits in $source_dir, run bash scripts/check --sync-skills and remove obsolete copies in $copy_dir."
+done
 for skill in .agents/skills/*/SKILL.md; do
   [ -f "$skill" ] || continue
   # A SKILL.md body over 500 lines (Anthropic's guidance) should push reference into files beside it.

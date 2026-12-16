@@ -47,6 +47,21 @@ const cases = [
   ['blocked', 'echo $(git reset --hard)'],
   ['blocked', 'echo \x60git clean -fd\x60'],
   ['blocked', 'git clean -fd'],
+  ['blocked', 'gh pr merge --help'],
+  ['blocked', 'bash -c "git reset --hard"'],
+  ['blocked', "sh -lc 'git push origin main'"],
+  ['allowed', 'bash -c "git status"'],
+  ['blocked', 'env FOO=x rm AGENTS.md'],
+  ['blocked', 'FOO=x tee ../scripts/setup'],
+  ['allowed', 'env FOO=x rm notes.txt'],
+  ['blocked', 'git branch -df topic'],
+  ['blocked', 'git branch -fd topic'],
+  ['allowed', 'git branch -d topic'],
+  ['blocked', 'git push origin :'],
+  ['blocked', 'git push origin HEAD:$BRANCH'],
+  ['blocked', 'git push origin HEAD:refs/heads/*'],
+  ['blocked', 'gh api -X PUT repos/o/r/pulls/$PR/merge'],
+  ['allowed', 'gh api repos/o/r/pulls/$PR/merge'],
   ['blocked', 'git rm ../AGENTS.md'],
   ['blocked', 'git -C .. rm scripts/check'],
   ['blocked', 'git -c x=y mv AGENTS.md old'],
@@ -76,21 +91,25 @@ const cases = [
 ]
 
 function run(command, expected, text, tool = 'Bash', session = repo) {
+  if (expected === 'blocked' && text !== 'git status') run(command, 'allowed', 'git status', 'Bash', session)
   const workdir = text === 'git push --force' ? path.join(repo, 'other') : cwd
   const input = JSON.stringify({cwd, tool_name: tool, tool_input: {command: text, workdir}})
   const result = spawnSync(process.argv[2], ['-c', command], {cwd: session, env: {...process.env, CLAUDE_PROJECT_DIR: repo}, input, encoding: 'utf8', timeout: 12000})
   assert.equal(result.status, expected === 'blocked' ? 2 : 0, [command, text, result.stderr, result.error].join('\n'))
-  if (expected === 'blocked') assert.ok(result.stderr.trim())
+  if (expected === 'blocked' && text !== 'git status')
+    assert.match(result.stderr, /Blocked by the project guardrail:/)
+  else if (expected === 'blocked') assert.ok(result.stderr.trim())
 }
 
 try {
   fs.mkdirSync(cwd)
+  fs.writeFileSync(path.join(repo, 'package.json'), '{"type":"module"}')
   const git = (...args) => execFileSync('git', args, {cwd: repo})
   git('init', '-q', '-b', 'main')
   git('config', 'init.defaultBranch', 'main')
   git('init', '-q', '-b', 'topic', 'other')
   git('-C', 'other', 'config', 'init.defaultBranch', 'trunk')
-  for (const file of ['.github/harness-paths', '.github/run-hook', '.claude/hooks/git-guardrail.sh'])
+  for (const file of ['.github/package.json', '.github/harness-paths', '.github/run-hook', '.claude/hooks/git-guardrail.sh'])
     fs.cpSync(file, path.join(repo, file))
   const policy = path.join(repo, '.github/guardrail')
   for (const agent of ['claude', 'codex']) {
@@ -112,12 +131,13 @@ try {
     if (agent === 'claude') run(command, 'blocked', 'git reset --hard', 'Bash', other)
     run(command, 'blocked', 'git push --force')
     run(command, 'blocked', 'git -C ../other push --force')
-    fs.unlinkSync(policy)
-    run(command, 'blocked', 'git status')
-    fs.writeFileSync(policy, 'throw Error("broken")')
-    run(command, 'blocked', 'git status')
-    fs.writeFileSync(policy, 'setInterval(() => {}, 1000)')
-    run(command, 'blocked', 'git status')
+    for (const fault of [null, 'throw Error("broken")', 'setInterval(() => {}, 1000)']) {
+      fs.copyFileSync('.github/guardrail', policy)
+      run(command, 'allowed', 'git status')
+      if (fault === null) fs.unlinkSync(policy)
+      else fs.writeFileSync(policy, fault)
+      run(command, 'blocked', 'git status')
+    }
     console.log(agent + ' guardrail passed')
   }
 } finally {
