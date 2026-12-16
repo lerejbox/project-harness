@@ -2,7 +2,7 @@
 
 A GitHub template for building software with AI coding agents you can trust. It gives an agent the instructions, skills and checks to make small, tested, reviewed changes, and stops it from loosening those rules itself. Built for Claude Code; other agents that read `AGENTS.md` follow the same instructions.
 
-**You need:** [Claude Code](https://claude.com/claude-code), Git with Bash (on Windows, [Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [gitleaks](https://github.com/gitleaks/gitleaks#installing) (commits fail without it). For the Python tools, [uv](https://docs.astral.sh/uv/getting-started/installation/); for TypeScript, [Node.js](https://nodejs.org/) with npm; for an existing project, [jq](https://jqlang.org/download/). Setup checks for each one and says what to install.
+**You need:** [Claude Code](https://claude.com/claude-code) (planned bug detection, [#42](https://github.com/lerejbox/project-harness/issues/42), will need 2.1.333 or later), Git with Bash (on Windows, [Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [gitleaks](https://github.com/gitleaks/gitleaks#installing) (commits fail without it). For the Python tools, [uv](https://docs.astral.sh/uv/getting-started/installation/); for TypeScript, [Node.js](https://nodejs.org/) with npm; for an existing project, [jq](https://jqlang.org/download/). Setup checks for each one and says what to install.
 
 ## Onboarding
 
@@ -56,7 +56,9 @@ flowchart TD
     I --> W[Own git worktree and branch]
     W --> IM[implement: test-first, sub-agents for sub-issues]
     IM --> CR[code-review: standards + issue]
+    IM -.->|planned #42| BR[built-in /code-review: bugs]
     CR --> PR[Pull request]
+    BR -.-> PR
     PR --> CI[CI: Check + Harness]
     CI --> M{Merge}
     M -->|default| U[You merge]
@@ -67,6 +69,7 @@ flowchart TD
 
 - **`implement`**: builds an issue test-first, committing each failing test before the code. Hands independent sub-issues to parallel sub-agents, then reviews and opens the pull request.
 - **`code-review`**: two parallel reviews of a diff. One checks it against the coding standards and 12 common code smells; the other checks it against its issue for missing requirements, unrequested work and wrong implementations.
+- **Planned review changes:** `code-review` becomes `standards-review` and Claude Code's built-in `/code-review` runs beside it to look for bugs ([#42](https://github.com/lerejbox/project-harness/issues/42)). `standards-review` gains a security reviewer ([#43](https://github.com/lerejbox/project-harness/issues/43)). Review agents start no other agents, and an agent stops after Check fails on 3 commits of a pull request ([#44](https://github.com/lerejbox/project-harness/issues/44)).
 - **`writing-for-agents`**: the style guide the agent loads before editing any instruction an agent reads.
 
 **Optional** (on request):
@@ -87,14 +90,15 @@ What a project gets. **Today** says what `main` does now. **Planned** names the 
 | **Project knowledge** | Agents use one meaning per project term and keep past decisions (`GLOSSARY.md`, ADRs in `docs/adr/`). | On |
 | **Implementation workflow** | Each change goes from an issue to a pull request, in its own worktree and branch (`implement`). | On |
 | **Test-driven development** | Each requirement gets a test that is seen to fail before the code is written. | On |
-| **Code review** | Each change is checked against the coding standards and its issue before its pull request opens. | On, as `code-review`. Planned: renamed `standards-review` (#42) |
-| **Bug detection** | Each change is reviewed for bugs outside what its issue asked for. | Planned (#42), with Claude Code's built-in `/code-review` |
-| **Security review** | Each change is reviewed for security holes, and a second agent challenges each finding. | Planned (#43) |
+| **Code review** | Each change is checked against the coding standards and its issue before its pull request opens. | On, as `code-review`. Planned: renamed `standards-review` ([#42](https://github.com/lerejbox/project-harness/issues/42)) |
+| **Bug detection** | Each change is reviewed for bugs outside what its issue asked for. | Planned ([#42](https://github.com/lerejbox/project-harness/issues/42)), with Claude Code's built-in `/code-review` |
+| **Security review** | Each change is reviewed for security holes. A second agent challenges each finding, and each one kept comes with an exploit scenario. | Planned ([#43](https://github.com/lerejbox/project-harness/issues/43)) |
 | **Code quality checks (formatting, linting and types)** | A formatter, linter and type checker run on every pull request. The linter enforces the coding standards. | On for Python and TypeScript ([tools](#from-scratch)). Other languages: add your own to `scripts/check` |
 | **Automated testing** | The full test suite runs on every pull request. | On for Python (pytest) and TypeScript (vitest). Other languages: add your own |
-| **Security scanning** | Scanners look for leaked secrets, insecure code and vulnerable dependencies. | Secrets scanned before each commit. Planned (#40): secrets in CI, Semgrep, and Dependabot on by default |
+| **Security scanning** | Scanners look for leaked secrets, insecure code and vulnerable dependencies. | Secrets scanned before each commit. Planned ([#40](https://github.com/lerejbox/project-harness/issues/40)): secrets in CI, Semgrep security rules, and Dependabot on by default |
+| **Loop limits** | Reviews start no extra agents, and an agent stops and asks you after repeated failed fixes. | Planned ([#44](https://github.com/lerejbox/project-harness/issues/44)) |
 | **Continuous integration** | `scripts/check` runs on every pull request. | On |
-| **Harness protection** | Changes to agent rules and checks arrive in pull requests of their own. | On. On public repos the Harness check fails to start until #49 is fixed |
+| **Harness protection** | Changes to agent rules and checks arrive in pull requests of their own. | On. On public repos the Harness check fails to start until [#49](https://github.com/lerejbox/project-harness/issues/49) is fixed |
 | **Merge risk classification** | The agent states in each pull request whether a revert would fully undo it (a two-way door). | An instruction in `implement`, with no check. With automatic merging on, agents are also told to label each pull request `two-way-door` or `one-way-door` |
 
 ### Optional
@@ -105,8 +109,8 @@ What a project gets. **Today** says what `main` does now. **Planned** names the 
 | **Session retrospectives (`/retro`)** | Why a session went wrong, filed as fixes to the harness. | On request |
 | **Codebase maintenance (`/maintain`)** | Decay that per-change review misses, filed as issues. | On request |
 | **Pre-commit checks** | Each commit is scanned for secrets, conflict markers and whitespace errors. | Always on |
-| **Agent guardrails** | A hook blocks agent commands that merge, force push, push to the default branch, discard work or skip hooks. | Always on, Claude Code only. Planned: other agents (#59) |
-| **Protected file permissions** | You're asked before an agent edits a harness file. | Always on, Claude Code only. Planned: other agents (#59) |
+| **Agent guardrails** | A hook blocks agent commands that merge, force push, push to the default branch, discard work or skip hooks. | Always on, Claude Code only. Planned: other agents ([#59](https://github.com/lerejbox/project-harness/issues/59)) |
+| **Protected file permissions** | You're asked before an agent edits a harness file. | Always on, Claude Code only. Planned: other agents ([#59](https://github.com/lerejbox/project-harness/issues/59)) |
 | **Required checks** | Check and Harness must pass before merging. | Setup asks. Default on (public repos, or private on a paid plan) |
 | **Automatic merging** | A pull request labelled as a two-way door merges itself once Check passes. Harness changes wait for you. | Setup asks. Default off |
 
@@ -120,5 +124,6 @@ Everything works with the defaults. Setup asks the first three; to change them l
 - **Your project's one-way doors.** Each pull request says whether a revert would fully undo it. Name what can't be undone in your project, such as database migrations or emails sent to users, and setup lists them in `docs/agents/one-way-doors.md`.
 - **Required checks.** By default, setup makes Check and Harness required before merging, which also blocks direct pushes to the default branch. GitHub allows this on public repos, and on private repos only with a paid plan; otherwise the checks still run on every pull request but don't block merging.
 - **Scheduled maintenance.** `/maintain` can run on a schedule as well as by hand, for example with Claude Code's `/schedule`. It only files issues; include "settle" in the scheduled prompt to also let it fix up to 5 findings per run, each in its own pull request.
+- **Dependabot** (planned, [#40](https://github.com/lerejbox/project-harness/issues/40)). Setup will turn on Dependabot alerts and security updates by default, so a vulnerable dependency gets a fix pull request. Answer no (`--dependabot no`) to leave them off. Its pull requests always wait for you.
 - **More protected files.** Add any file that steers agents, such as your own skills, to `.github/harness-paths`, with a matching ask rule in `.claude/settings.json`. `scripts/check` fails if the rule is missing.
 - **Several glossaries.** In a repo with separate areas, such as ordering and billing, give each its own `GLOSSARY.md` and list them in a `GLOSSARY-MAP.md` at the root. The format is in `docs/agents/GLOSSARY-FORMAT.md`.
