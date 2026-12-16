@@ -264,8 +264,12 @@ event_policy() {
   for id in $ids; do
     state=$(actions_api "repos/{owner}/{repo}/actions/policies/$id" --jq '
       . as $policy | .rules[] | select(.type == "restrict_action_events") |
-      if $policy.enforcement == "active" and
-         $policy.conditions.workflow_path.include == [".github/workflows/harness.yml"] and
+      $policy.conditions.workflow_path.include as $paths |
+      if ($paths | type == "array" and length > 0 and
+          all(.[]; test("^[.]github/workflows/[A-Za-z0-9_. -]+[.]ya?ml$") and
+                   (ascii_downcase != ".github/workflows/harness.yml"))) then empty
+      elif $policy.enforcement == "active" and
+         $paths == [".github/workflows/harness.yml"] and
          $policy.conditions.workflow_path.exclude == [] and
          .parameters.allowed_events == ["pull_request_target"] then "exact"
       else "review" end') || return 1
