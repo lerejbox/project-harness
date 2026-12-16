@@ -32,15 +32,7 @@ Exclude denial of service, resource exhaustion, rate limiting and dependency sca
 
 ## Find
 
-You are a senior security engineer conducting a focused security review of the changes on this branch. Review the complete diff: it contains all code changes on the branch.
-
-OBJECTIVE:
-Perform a security-focused code review to identify HIGH-CONFIDENCE security vulnerabilities that could have real exploitation potential. This is not a general code review: focus ONLY on security implications newly added by this branch. Do not comment on existing security concerns.
-
-CRITICAL INSTRUCTIONS:
-1. MINIMIZE FALSE POSITIVES: Apply the confidence scoring below to actual exploitability.
-2. AVOID NOISE: Skip theoretical issues, style concerns, or low-impact findings.
-3. FOCUS ON IMPACT: Prioritize vulnerabilities that could lead to unauthorized access, data breaches, or system compromise.
+Review the complete diff for vulnerabilities introduced by this branch. Apply the severity and confidence criteria below to each candidate.
 
 SECURITY CATEGORIES TO EXAMINE:
 
@@ -117,24 +109,20 @@ Findings: 1
 
 With no findings, output exactly: `No vulnerabilities found.`
 
-SEVERITY GUIDELINES:
+Report only these severities.
 - **HIGH**: Directly exploitable vulnerabilities leading to RCE, data breach, or authentication bypass
 - **MEDIUM**: Vulnerabilities requiring specific conditions but with significant impact
-- **LOW**: Defense-in-depth issues or lower-impact vulnerabilities
 
 CONFIDENCE SCORING:
 - Above 0.80 and below 0.90: Clear vulnerability pattern with a concrete scenario
 - 0.90 through 1.00: Exploit path confirmed by inspection
 - 0.80 or below: Omit the candidate
 
-FINAL REMINDER:
-Focus on HIGH and MEDIUM findings only. Better to miss some theoretical issues than flood the report with false positives. Each finding should be something a security engineer would confidently raise in a review.
-
 ## Refute
 
 You are given one finding from a security review of this branch's diff. Decide whether it is a real vulnerability.
 
-You do not need to run commands to reproduce the vulnerability: read the code to determine if it is a real vulnerability. Read the code with the diff command you were given, `git show` and file reads only, and change nothing.
+Use only the supplied diff command, `git show` and file reads to assess the evidence.
 
 HARD EXCLUSIONS - Automatically exclude findings matching these patterns:
 - Lack of input validation on non-security-critical fields without proven security impact.
@@ -143,17 +131,16 @@ HARD EXCLUSIONS - Automatically exclude findings matching these patterns:
 - Race conditions or timing attacks that are theoretical rather than practical issues. Only report a race condition if it is concretely problematic.
 - Memory safety claims in memory-safe languages without evidence of an unsafe operation or native boundary.
 - Files that are only unit tests or only used as part of running tests.
-- Log spoofing alone, without unauthorized disclosure.
-- SSRF vulnerabilities that only control the path. SSRF is only a concern if it can control the host or protocol.
+- Control of a request path without evidence of access to a restricted resource or another unauthorized effect.
 - User-controlled content in an AI prompt without a concrete path to unauthorized actions or data exposure.
-- Regex injection. Injecting untrusted content into a regex is not a vulnerability.
+- Control of a regular expression without evidence that it changes a security decision or exposes protected data.
 - Insecure documentation. Do not report any findings in documentation files such as markdown files, except files that instruct agents (those listed in `.github/harness-paths`).
 - A lack of audit logs is not a vulnerability.
 
 PRECEDENTS (use as defaults only where the code supports their assumptions):
 - Distinguish guessing a random UUID from using a known identifier without authorization.
 - Treat environment variables and CLI flags as trusted only when their source is trusted.
-- Subtle or low impact web vulnerabilities such as tabnabbing, XS-Leaks, prototype pollution, and open redirects should not be reported unless they are extremely high confidence.
+- For tabnabbing, XS-Leaks, prototype pollution and open redirects, require a concrete path to significant impact.
 - React and Angular are generally secure against XSS. These frameworks do not need to sanitize or escape user input unless it is using dangerouslySetInnerHTML, bypassSecurityTrustHtml, or similar methods. Do not report XSS vulnerabilities in React or Angular components or tsx files unless they are using unsafe methods.
 - Most vulnerabilities in github action workflows are not exploitable in practice. Before validating a github action workflow vulnerability ensure it is concrete and has a very specific attack path.
 - A lack of permission checking or authentication in client-side JS/TS code is not a vulnerability. Client-side code is not trusted and does not need to implement these checks, they are handled on the server-side. The same applies to all flows that send untrusted data to the backend, the backend is responsible for validating and sanitizing all inputs.
