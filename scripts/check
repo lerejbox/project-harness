@@ -41,11 +41,11 @@ fi
 
 # --- Repo checks: Claude Code loads AGENTS.md ----------------------------------
 
-# Claude Code loads a CLAUDE.md in place of the AGENTS.md beside it. A CLAUDE.md whose only line is @AGENTS.md imports it.
+# Claude Code loads a CLAUDE.md in place of the AGENTS.md in its folder. A CLAUDE.md holding only the line @AGENTS.md imports that AGENTS.md instead.
 while IFS= read -r -d '' file; do
   [ -f "$file" ] || continue
   [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
-  problem "$file stops Claude Code from loading the AGENTS.md beside it. Move its rules into that AGENTS.md, then delete $file."
+  problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete $file."
 done < <(git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md')
 
 # --- Repo checks: commit hooks are on ---------------------------------------

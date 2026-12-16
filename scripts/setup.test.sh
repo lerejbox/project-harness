@@ -187,13 +187,12 @@ git -C "$repo" checkout -q -- scripts/check
 
 # A CLAUDE.md hides AGENTS.md from Claude Code, so scripts/check and --verify fail on one, at the root or in a
 # subfolder, and name the fix. A CLAUDE.md that only imports AGENTS.md passes.
+says_fold_claude_md() { echo "$1" | grep "CLAUDE.md" | grep "AGENTS.md" | grep -q "delete"; }
 printf '# Our notes\n\nUse tabs.\n' > "$repo/CLAUDE.md"
 out=$(cd "$repo" && bash scripts/check 2>&1) && fail "scripts/check passed with a CLAUDE.md beside AGENTS.md"
-echo "$out" | grep "CLAUDE.md" | grep "AGENTS.md" | grep -q "delete" \
-  || fail "scripts/check did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
+says_fold_claude_md "$out" || fail "scripts/check did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
 out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with a CLAUDE.md beside AGENTS.md"
-echo "$out" | grep "CLAUDE.md" | grep "AGENTS.md" | grep -q "delete" \
-  || fail "setup --verify did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
+says_fold_claude_md "$out" || fail "setup --verify did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
 printf '@AGENTS.md\n' > "$repo/CLAUDE.md"
 out=$(cd "$repo" && bash scripts/check 2>&1) || fail "scripts/check failed on a CLAUDE.md that only imports AGENTS.md: $out"
 rm "$repo/CLAUDE.md"
@@ -321,8 +320,7 @@ else
   : > "$GH_LOG"
   out=$(adopt claudemd) && fail "setup --existing passed with the project's own CLAUDE.md"
   grep -q "^pr create" "$GH_LOG" || fail "existing: setup did not open the pull request for a project with a CLAUDE.md: $out"
-  echo "$out" | grep "CLAUDE.md" | grep "AGENTS.md" | grep -q "delete" \
-    || fail "existing: setup did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
+  says_fold_claude_md "$out" || fail "existing: setup did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
 
   # Uncommitted work stops setup: its commits would sweep it in.
   existing_project dirty
