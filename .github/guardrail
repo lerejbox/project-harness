@@ -59,13 +59,22 @@ function checkGit(args, dir) {
   if (args.includes('.') && (args.includes('checkout') || args.includes('restore')) &&
       !(args.includes('restore') && args.includes('--staged') && !args.some(a => ['-W', '--worktree'].includes(a))))
     block('discarding all changes')
-  const push = args.indexOf('push')
-  if (push < 0) return
-  for (let i = 0; i < push; i++) {
-    if (args[i] === '-C') dir = path.resolve(dir, args[++i])
-    else if (args[i].startsWith('-C')) dir = path.resolve(dir, args[i].slice(2))
+  let i = 0
+  while (args[i]?.startsWith('-')) {
+    const flag = args[i++]
+    if (flag === '-C' || flag === '--work-tree') dir = path.resolve(dir, args[i++])
+    else if (flag.startsWith('-C')) dir = path.resolve(dir, flag.slice(2))
+    else if (flag.startsWith('--work-tree=')) dir = path.resolve(dir, flag.slice(12))
+    else if (['-c', '--git-dir', '--namespace', '--config-env'].includes(flag)) i++
+    else if (flag.startsWith('--git-dir=')) block('explicit Git directory')
   }
-  const refs = args.slice(push + 1)
+  const action = args[i]
+  const refs = args.slice(i + 1)
+  if (['rm', 'mv', 'restore', 'checkout'].includes(action) &&
+      !(action === 'restore' && refs.includes('--staged') && !refs.some(a => ['-W', '--worktree'].includes(a)))) {
+    for (const file of refs.filter(arg => !arg.startsWith('-'))) checkPath(file, dir, true)
+  }
+  if (action !== 'push') return
   if (refs.some(arg => /^(?:\+|--(?:force(?:-with-lease)?|mirror|all)(?:=|$)|-[a-z]*f[a-z]*$)/.test(arg)))
     block('force or multi-branch push')
   const remote = gitState(dir, ['for-each-ref', '--format=%(symref)', 'refs/remotes/origin/HEAD'])
@@ -101,11 +110,7 @@ function shell(text) {
       const name = word.split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '')
       if (i && !['>', '>>', 'git', 'gh'].includes(name) && !['sudo', 'command', 'env'].includes(args[i-1])) continue
       const rest = args.slice(i + 1)
-      if (name === 'git') {
-        checkGit(rest, dir)
-        if (['rm', 'mv', 'restore'].includes(rest[0]) && !rest.includes('--staged'))
-          for (const file of rest.slice(1).filter(arg => !arg.startsWith('-'))) checkPath(file, dir, true)
-      }
+      if (name === 'git') checkGit(rest, dir)
       if (name === 'gh') {
         const line = rest.join(' ')
         if (/\bpr\b.*\bmerge\b/.test(line) && rest.includes('merge') ||
