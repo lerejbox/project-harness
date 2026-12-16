@@ -191,6 +191,30 @@ expect claude nonzero none 'usage:' --agent gpt
 
 # --- The time limit --------------------------------------------------------------------
 
+# Git Bash's PID belongs to an npm shell launcher. Its Node process and child must both stop.
+if [ -r /proc/$$/winpid ] && command -v node >/dev/null; then
+  mkdir "$work/npm"
+  cat > "$work/npm/codex" <<'SH'
+#!/bin/sh
+exec node "$(dirname "$0")/review.js" "$@"
+SH
+  chmod +x "$work/npm/codex"
+  cat > "$work/npm/review.js" <<'JS'
+const child = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], {stdio: 'inherit'})
+require('fs').writeFileSync(__dirname + '/pids', [process.pid, child.pid].join(' '))
+JS
+  # Shorten the deadline only in this copy. The fixture also exits by itself on failure.
+  sed 's/-lt 900/-lt 3/' "$script" > "$work/short-review"
+  SECONDS=0
+  out=$(cd "$repo" && PATH="$work/npm:$bare_path" "$BASH" "$work/short-review" --agent codex main 2>&1) && problem "timeout passed: $out"
+  [ "$SECONDS" -lt 10 ] || problem "review took $SECONDS seconds with a 3-second deadline: $out"
+  [ -s "$work/npm/pids" ] || problem "npm fixture did not start: $out"
+  for pid in $(cat "$work/npm/pids"); do
+    node -e 'try { process.kill(Number(process.argv[1]), 0) } catch (e) { if (e.code === "ESRCH") process.exit(0); throw e }
+      process.exit(1)' "$pid" || problem "review process $pid survived the deadline"
+  done
+fi
+
 # Stock macOS has no timeout(1): stand in one that is not found.
 printf '#!/usr/bin/env bash\necho "timeout: command not found" >&2\nexit 127\n' > "$work/timer/timeout"
 chmod +x "$work/timer/timeout"
