@@ -77,31 +77,40 @@ flowchart TD
 
 ## Why use this harness
 
-Common problems with vibe coding, and what the harness does about each.
+What a project gets. **Today** says what `main` does now; **Planned** names the issue that adds it. Core features are part of every project; optional ones are features a project can go without, though some are always on today.
 
-### Core: on for every task
+### Core
 
-| Problem | How the harness handles it |
-| --- | --- |
-| **Tests that prove nothing.** Every agent writes tests, but usually after the code. They check what the code does rather than what you asked for, mock its internals, and pass by construction. | Each test comes from one of the issue's to-dos, with its expected value taken from the issue or a worked example, never from the code under test. It is committed failing before the code exists, so it has been seen to fail; a bug fix starts with a test that reproduces the bug. Tests call the code the way its callers do, not private functions or mocked internals, so they survive refactors and catch real breaks. Once a test fails, the agent changes the code, not the test. The pull request shows the run going from failing to passing, and says what wasn't checked. |
-| **Tests and checks weakened to go green.** The agent loosens a test or skips a hook instead of fixing the code. | `code-review` flags any test changed after the commit that added it. The git guardrail blocks `--no-verify` and turning hooks off. Check scripts and settings are harness files: you're asked before an agent edits them. |
-| **The agent rewrites its own rules.** Instructions, skills and checks drift looser over time. | Every steering file is listed in `.github/harness-paths`. You're asked before an agent edits one, and CI fails a pull request that mixes them with other changes, so rule changes reach you on their own. |
-| **It builds the wrong thing.** Vague requests turn into guesses and scope creep. | Every change starts from an issue with checkable to-dos. `code-review` checks the diff against the issue for missing, unrequested and wrong work. |
-| **Bloated, duplicated, inconsistent code.** Each change adds a new helper, pattern or fallback. | `CODING_STANDARDS.md` requires one home and one way for each thing. `code-review` checks it plus 12 common code smells. |
-| **Irreversible actions.** Force pushes, hard resets, deleted branches, merges you didn't see. | The git guardrail blocks them. Only you merge. Each pull request says whether a revert would fully undo it. |
-| **Parallel agents collide.** Two sessions edit the same checkout. | Each session works in its own git worktree and branch. Sub-issues that touch the same files run one after another. |
-| **Instructions get bloated and vague.** The next agent misreads or skips them. | `writing-for-agents` keeps instructions precise and pruned. `scripts/check` caps their size and catches broken links. |
-| **You and the agent mean different things by the same word.** English is now the coding language, but unlike code it is ambiguous, and everyone writes it differently. When you say "account", do you mean the customer or the login? | `GLOSSARY.md` gives each project term one short definition and lists the words to avoid. Agents read it before exploring the code, use its terms in issues, tests and pull requests, and add each new term as soon as it is settled. |
-| **Past decisions get undone.** A new session doesn't know why something was built the way it is. | ADRs (decision records in `docs/adr/`) record hard-to-reverse decisions and why they were made. Agents read the ones for the area they work in, and flag anything that contradicts one instead of overriding it. |
-| **Leaked secrets.** | The pre-commit hook scans staged changes with gitleaks; `.gitignore` keeps out `.env` files and keys. |
+| Feature | What you get | Today |
+| --- | --- | --- |
+| **Agent instructions** | Every agent session gets the same rules and engineering standards (`AGENTS.md`, `CODING_STANDARDS.md`). | On |
+| **Project knowledge** | Agents use one meaning per project term and keep past decisions (`GLOSSARY.md`, ADRs in `docs/adr/`). | On |
+| **Implementation workflow** | Each change goes from an issue to a pull request, in its own worktree and branch (`implement`). | On |
+| **Test-driven development** | Each requirement gets a test that is seen to fail before the code is written. | On |
+| **Code review** | Each change is checked against the coding standards and its issue before its pull request opens. | On, as `code-review`. Planned: renamed `standards-review` (#42) |
+| **Bug detection** | Claude Code's built-in `/code-review` looks for bugs off the issue's path. | Planned (#42) |
+| **Security review** | A reviewer looks for exploitable holes, and a second agent tries to refute each finding. | Planned (#43) |
+| **Code quality checks (formatting, linting and types)** | Formatter, linter and type checker run on every pull request; the linter enforces the coding standards, not style. | On for Python and TypeScript ([tools](#from-scratch)). Other languages: add your own to `scripts/check` |
+| **Automated testing** | The full test suite runs on every pull request. | On for Python (pytest) and TypeScript (vitest). Other languages: add your own |
+| **Security scanning** | Leaked secrets, insecure code and vulnerable dependencies are caught before they reach your default branch. | Secrets scanned before each commit. Planned (#40): secrets in CI, Semgrep, and Dependabot on by default |
+| **Continuous integration** | `scripts/check` runs on every pull request. | On |
+| **Harness protection** | Changes to agent rules and checks arrive in pull requests of their own. | On. On public repos the Harness check fails to start until #49 is fixed |
+| **Merge risk classification** | Each pull request says whether a revert would fully undo it. | On |
 
-### Optional: when you ask for it
+### Optional
 
-| Problem | What to use |
-| --- | --- |
-| **A plan has gaps and fuzzy words before any code is written.** | **`grill`** questions you in rounds, with a recommended answer for each, until every decision is settled. It challenges words that conflict with the glossary and pins down vague ones. |
-| **The codebase decays between changes.** Dead code, shallow modules, docs that drift from the code and untidy issues build up where per-change review can't see them. | **`/maintain`** looks across the codebase, checks docs against the code, and runs a cold-start test with a fresh agent. It files issues, and fixes them only if you say so. |
-| **The same mistakes keep happening.** | **`/retro`** finds why a session went wrong and files fixes to the instructions, checks or skills. |
+| Feature | What you get | Today |
+| --- | --- | --- |
+| **Interactive planning (`grill`)** | A plan is questioned in rounds until every decision is settled. | On request ("grill me") |
+| **Session retrospectives (`/retro`)** | Why a session went wrong, filed as fixes to the harness. | On request |
+| **Codebase maintenance (`/maintain`)** | Decay that per-change review misses, filed as issues. | On request, or on a schedule |
+| **Pre-commit checks** | Secrets, conflict markers and whitespace errors are caught before each commit. | Always on |
+| **Agent guardrails** | Agents can't merge, force push, push to the default branch, discard work or skip hooks. | Always on, Claude Code only. Planned: other agents (#59) |
+| **Protected file permissions** | You're asked before an agent edits a harness file. | Always on, Claude Code only. Planned: other agents (#59) |
+| **Required checks** | Check and Harness must pass before merging. | Setup asks; default on (public repos, or private on a paid plan) |
+| **Automatic merging** | Pull requests a revert would fully undo merge themselves once checks pass; harness changes still wait for you. | Setup asks; default off |
+
+`grill`, `/retro` and `/maintain` are available in every project and run only when you ask. A separate skill picker in setup, with all three unchecked by default, is planned. To change a setting or add your own one-way doors and protected files, see [Configuration](#configuration).
 
 ## Configuration
 
