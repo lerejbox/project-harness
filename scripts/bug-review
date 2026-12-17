@@ -1,21 +1,30 @@
 #!/usr/bin/env bash
 # Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
-# Usage: bash scripts/bug-review --agent claude|codex <fixed point>    for example: bash scripts/bug-review --agent codex origin/main
+# Example: bash scripts/bug-review --agent codex --model gpt-6.3-astra --effort medium origin/main
 # Each run is one attempt, stopped after 15 minutes.
 # Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
 # The last line names the reviewer, its version and the finding count, for the pull request body.
 set -u
-usage="usage: bash scripts/bug-review --agent claude|codex <fixed point>"
-[ "$#" -eq 3 ] && [ "$1" = --agent ] && [ -n "$3" ] || { echo "$usage" >&2; exit 2; }
-[[ $3 != -* ]] || { echo "$usage" >&2; exit 2; }
+usage() { echo "usage: bash scripts/bug-review --agent claude|codex [--model MODEL --effort EFFORT (Codex only)] <fixed point>" >&2; exit 2; }
+[ "$#" -ge 3 ] && [ "$1" = --agent ] || usage
 agent=$2
-base=$3
+shift 2
+model=
+if [ "$#" -eq 5 ] && [ "$agent" = codex ]; then
+  [[ $1 = --model && $2 =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ && $3 = --effort ]] || usage
+  case $4 in low|medium|high|xhigh|max|ultra|persistent) ;; *) usage ;; esac
+  model=$2
+  effort=$4
+  shift 4
+fi
+[[ $# -eq 1 && -n $1 && $1 != -* ]] || usage
+base=$1
 
 stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
 
 case $agent in
   claude | codex) command -v "$agent" >/dev/null 2>&1 || stop "$agent is not installed, so no review ran." ;;
-  *) echo "$usage" >&2; exit 2 ;;
+  *) usage ;;
 esac
 
 work=$(mktemp -d) || stop "could not create review directory."
@@ -110,16 +119,25 @@ If you cannot complete the review, report why on a line beginning INCOMPLETE. On
   # --ephemeral and --ignore-user-config: a fresh session that the user's config, MCP servers and model choice stay out of.
   # --sandbox read-only: its commands can read the repo but change nothing and reach no network; exec asks nothing.
   # --disable: no connectors or plugins, no sub-agents, no memories of earlier sessions, no browser or computer use.
+  if [ -n "$model" ]; then set -- --model "$model" -c "model_reasoning_effort=$effort"; fi
   run_limited codex exec --ephemeral --ignore-user-config --sandbox read-only --color never \
     --disable apps --disable plugins --disable multi_agent --disable memories \
     --disable browser_use --disable in_app_browser --disable computer_use \
-    -o "$last_message" "$brief"
+    "$@" -o "$last_message" "$brief"
+  # Check the startup banner before the version lookup overwrites stderr. Exclude the echoed prompt and diff.
+  local selection= banner
+  if [ -n "$model" ]; then
+    banner=$(tr -d '\r' < "$errors" | sed '/^user$/q' | grep -E '^(model|reasoning effort):')
+    [ "$banner" = "model: $model
+reasoning effort: $effort" ] || stop "could not verify Codex model $model and effort $effort."
+    selection=" ($model, $effort)"
+  fi
   local version
   input=/dev/null
   run_limited codex --version
   version=$(sed -n '1s/^[^0-9]*\([0-9][0-9.]*\).*/\1/p' "$raw")
   [ -n "$version" ] || stop "could not determine the Codex version."
-  reviewer="Codex $version"
+  reviewer="Codex $version$selection"
   answer=$(tr -d '\r' < "$last_message")
 }
 

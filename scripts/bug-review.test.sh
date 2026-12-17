@@ -70,6 +70,7 @@ cat > "$work/codex/codex" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
+printf 'model: %s\r\nreasoning effort: %s\r\nuser\r\n' "${STUB_MODEL-gpt-6.3-astra}" "${STUB_EFFORT-medium}" >&2
 cat > "$STUB_LOG.stdin"
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
@@ -187,8 +188,13 @@ in_app_browser
 --disable
 computer_use
 -o'
-[ "$(sed -n '1,/^-o$/p' "$work/args.codex")" = "$want" ] || problem "codex got these arguments instead of the approved ones:
-$(cat "$work/args.codex")"
+check_codex_args() {
+  local actual
+  actual=$(sed -n '1,/^-o$/p' "$work/args.codex")
+  [ "$actual" = "$1" ] || problem "codex got these arguments instead of the approved ones:
+$actual"
+}
+check_codex_args "$want"
 # Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
 for part in 'git diff main...HEAD' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
@@ -199,9 +205,23 @@ grep -qxF 'diff --git a/app.py b/app.py' "$work/args.stdin" && grep -qxF '+x = 1
 
 # --- Which agent reviews ---------------------------------------------------------------
 
+selection=(--model gpt-6.3-astra --effort medium)
+expect codex 0 none 'Codex 0.177.4 (gpt-6.3-astra, medium), no findings.' --agent codex "${selection[@]}"
+selected="${want%-o}--model
+gpt-6.3-astra
+-c
+model_reasoning_effort=medium
+-o"
+check_codex_args "$selected"
+STUB_MODEL=other expect codex nonzero none 'could not verify' --agent codex "${selection[@]}"
+STUB_EFFORT=high expect codex nonzero none 'could not verify' --agent codex "${selection[@]}"
 rm -f "$work/args.claude" "$work/args.codex"
+expect claude nonzero none 'usage:' --agent claude "${selection[@]}"
+expect codex nonzero none 'usage:' --agent codex --model gpt-6.3-astra
+expect codex nonzero none 'usage:' --agent codex --model --help --effort medium
+expect codex nonzero none 'usage:' --agent codex --model gpt-6.3-astra --effort invalid
 expect 'claude codex' nonzero none 'usage:'
-[ ! -f "$work/args.codex" ] && [ ! -f "$work/args.claude" ] || problem "ran a reviewer without a choice"
+[ ! -f "$work/args.codex" ] && [ ! -f "$work/args.claude" ] || problem "ran a reviewer with missing or invalid options"
 expect 'claude codex' 0 none 'Claude Code 2.1.345' --agent claude
 [ ! -f "$work/args.codex" ] || problem "ran Codex for Claude Code"
 rm -f "$work/args.claude"
