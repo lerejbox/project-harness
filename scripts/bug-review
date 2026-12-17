@@ -129,7 +129,11 @@ If you cannot complete the review, report why on a line beginning INCOMPLETE. On
   if [ -n "$model" ]; then
     awk -v model="$model" -v effort="$effort" '
       { sub(/\r$/, "") }
-      NR == 1 && $0 == "Reading additional input from stdin..." { next }
+      # Codex can print trust and noninteractive approval notices before the banner.
+      !header && /^warning: Untrusted project-local configuration is disabled\./ { next }
+      !header && $0 == "Reading additional input from stdin..." { next }
+      !header && /^WARNING: This thread is configured to ask a human for approval\./ { notice = 1; next }
+      notice && !header && /^- To (review requests yourself,|change the thread\047s saved reviewer,|disable approval prompts for this and future turns,)/ { next }
       !header { if ($0 !~ /^OpenAI Codex v[0-9][^[:space:]]*$/) exit 1; header = 1; next }
       !opened { if ($0 != "--------") exit 1; opened = 1; next }
       $0 == "user" { complete = 1; exit }

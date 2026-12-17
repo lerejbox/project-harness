@@ -71,6 +71,16 @@ cat > "$work/codex/codex" <<'STUB'
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
 {
+  if [ "$STUB" = notices ] || [ "$STUB" = unexpected ]; then
+    printf '%s\r\n' \
+      'warning: Untrusted project-local configuration is disabled.' \
+      'Reading additional input from stdin...' \
+      'WARNING: This thread is configured to ask a human for approval.' \
+      '- To review requests yourself, run this turn from the TUI.' \
+      "- To change the thread's saved reviewer, pass an option." \
+      '- To disable approval prompts for this and future turns, pass an option.'
+  fi
+  [ "$STUB" != unexpected ] || echo codex
   if [ "$STUB" = response ]; then
     echo codex
   else
@@ -86,7 +96,7 @@ while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
   # Codex on Windows can end its lines with CRLF.
-  none|response|truncated|unclosed) printf '(none)\r\n' > "$answer" ;;
+  none|notices|unexpected|response|truncated|unclosed) printf '(none)\r\n' > "$answer" ;;
   partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
   blank) printf 'app.py:1 — important — \n' > "$answer" ;;
   spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
@@ -222,8 +232,10 @@ gpt-6.3-astra
 model_reasoning_effort=medium
 -o"
 check_codex_args "$selected"
+expect codex 0 notices 'gpt-6.3-astra, medium' --agent codex "${selection[@]}"
 STUB_MODEL=other expect codex nonzero none 'could not verify' --agent codex "${selection[@]}"
 STUB_EFFORT=high expect codex nonzero none 'could not verify' --agent codex "${selection[@]}"
+expect codex nonzero unexpected 'could not verify' --agent codex "${selection[@]}"
 expect codex nonzero truncated 'could not verify' --agent codex "${selection[@]}"
 expect codex nonzero unclosed 'could not verify' --agent codex "${selection[@]}"
 expect codex 0 response 'no findings' --agent codex
