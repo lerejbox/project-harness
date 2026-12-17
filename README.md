@@ -14,7 +14,7 @@ Review the [v0.1.0 installer](https://github.com/lerejbox/project-harness/blob/v
 bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
 ```
 
-**What the tag pins.** The installer uses the current template on `main` by default. The tag pins only the installer. It skips the agent prerequisite checks, Dependabot question and public Actions policy setup described below. After installation, check `bash scripts/setup --help` and rerun the local `bash scripts/setup` for current options. Review file changes before committing. GitHub settings can take effect immediately.
+**What the tag pins.** The installer uses the current template on `main` by default. The tag pins only the installer. It skips the agent prerequisite checks, Dependabot question and public Actions policy setup described below. Use `bash scripts/setup --help` for current options in the installed project. Rerun `bash scripts/setup` to change settings in a new project. For [an existing project](#an-existing-project), wait until adoption merges. Review file changes before committing. GitHub settings can take effect immediately.
 
 **Before handing work to an agent**, [verify agent protections](#verify-agent-protections). Avoid `/init`, which can replace shared instructions in `AGENTS.md` or override them through `CLAUDE.md`.
 
@@ -54,7 +54,7 @@ Check which npm scripts and uv tools setup detected. It can miss ESLint even whe
 
 > Finish adopting project-harness. Show me any path conflicts and how to preserve both versions. Flag any conflicting `CLAUDE.md` and any project tools that setup missed. Propose fixes for review before making changes.
 
-Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. After merging adoption, update the default branch locally and run `bash scripts/setup --required-checks yes` there. Current setup defers protection while the workflow is missing from the default branch.
+Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. Only initial adoption on `main` defers required checks when the remote default branch lacks `harness.yml`. Rerunning setup to configure those checks before the workflow lands stops with an error. After adoption merges, fetch `origin`, update your local default branch and run `bash scripts/setup --required-checks yes` there.
 
 #### Migrating skills
 
