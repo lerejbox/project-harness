@@ -4,6 +4,94 @@
 # Each run is one attempt, stopped after 15 minutes.
 # Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
 # The last line names the reviewer, its version and the finding count, for the pull request body.
+stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
+
+# Both providers pass their verified answer here. Sourcing this file only defines the formatter.
+format_review() {
+  local reviewer=$1 answer=$2 count found
+  [ -n "$answer" ] || stop "the review returned nothing."
+  count=$(printf '%s\n' "$answer" | awk '
+    # Dots separate name components, never sentences. Allow an optional version.
+    function products(text, names, n, i) {
+      n = split(text, names, /, (and )?| and /)
+      for (i = 1; i <= n; i++)
+        if (names[i] !~ /^[[:alnum:]_+-]+([.][[:alnum:]_+-]+)*( [0-9]+([.][0-9]+)*[+]?)?$/) return 0
+      return n
+    }
+    # Only a documentation review can qualify its conclusion with an unchecked
+    # dependency claim about another file. Consume every part of that sentence.
+    function dependency(text, parts, n, target) {
+      sub(/^One thing I (did not|didn\047t) verify: /, "", text)
+      if (sub(/^the new "[[:alpha:] ]+" line adds /, "", text)) {
+        n = split(text, parts, /, and the existing sentence says "[[:alpha:] ]+[.]" I (did not|didn\047t) check /)
+        if (n != 2 || !products(parts[1])) return 0
+        text = parts[2]
+      }
+      if (!sub(/^whether /, "", text)) return 0
+      target = text
+      sub(/ .*/, "", target)
+      return target != document && sub(/^`[[:alnum:]_.\/+-]+` (actually )?checks for /, "", text) && sub(/[.]$/, "", text) && products(text)
+    }
+    /^[[:space:]]*$/ { next }
+    { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^- /, ""); line = tolower($0) }
+    line ~ /^incomplete([[:space:]:.,;!?-]|$)/ ||
+    line ~ /^(review[.]md was not followed:|not reviewed:|review aborted)/ ||
+    line ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) / { incomplete = 1; next }
+    line ~ /^review complete[.]?$/ { next }
+    $0 == "(none)" { clean++; next }
+    line ~ /^no (issues|findings|bugs)( found)?[.]?$/ { summary = 1; next }
+    line ~ /^(\(none\)|no (findings|bugs|issues)[:., ])/ { conflict = 1; next }
+
+    # Bare prose is ambiguous. Accept single paths, directory-qualified names
+    # with a space and two-word title case names. Backticks disambiguate the rest.
+    function location(path) {
+      if (path ~ /^`[^`]+:[0-9]+`$/) return 1
+      if (!sub(/:[0-9]+$/, "", path) || path ~ /[`:]/ || !length(path)) return 0
+      return path !~ /[[:space:]]/ || path ~ /^[^[:space:]]+\/[^[:space:]]+ [^[:space:]]+$/ ||
+        path ~ /^[[:upper:]][[:alnum:]_-]+ [[:upper:]][^[:space:]]+$/
+    }
+    match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) .+$/) {
+      if (location(substr($0, 1, RSTART - 1))) findings++
+      else unknown = 1
+      next
+    }
+
+    /^The diff only changes `[[:alnum:]_.\/+-]+[.]md`[.]/ {
+      if (document) unknown = 1
+      document = $5
+      sub(/[.]$/, "", document)
+      sub(/^The diff only changes [^ ]+[.]/, "")
+      if ($0 == "") next
+      if (!sub(/^ It has no (code-level )?(runtime )?bugs/, "")) unknown = 1
+      if ($0 != "." && $0 !~ /^, and none of the categories `REVIEW[.]md` asks for \([a-z, ]+\) apply to it[.]$/) unknown = 1
+      next
+    }
+    /^One thing I (did not|didn\047t) verify:/ {
+      if (!document || caveat || !dependency($0)) incomplete = 1
+      caveat = 1
+      next
+    }
+    { unknown = 1 }
+    END {
+      if (incomplete) print "incomplete"
+      else if (conflict || clean > 1 || ((clean || summary) && findings)) print "contradictory"
+      else if (unknown || (findings && document) || !(clean || findings)) print "format"
+      else print findings + 0
+    }
+  ') || stop "could not parse the review."
+  case $count in
+    incomplete) stop "incomplete review: the review returned neither findings nor \"(none)\" for the full scope:"$'\n'"$answer" ;;
+    contradictory) stop "contradictory review:"$'\n'"$answer" ;;
+    format) stop "unrecognized report format: the review returned neither findings nor \"(none)\" in a complete report:"$'\n'"$answer" ;;
+    *) [[ $count =~ ^[0-9]+$ ]] || stop "could not determine the finding count." ;;
+  esac
+  printf '%s\n' "$answer"
+  case $count in 0) found="no findings" ;; 1) found="1 finding" ;; *) found="$count findings" ;; esac
+  echo "bug-review: $reviewer, $found."
+}
+
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
+
 set -u
 usage() { echo "usage: bash scripts/bug-review --agent claude|codex [--model MODEL --effort EFFORT (Codex only)] <fixed point>" >&2; exit 2; }
 [ "$#" -ge 3 ] && [ "$1" = --agent ] || usage
@@ -19,8 +107,6 @@ if [ "$#" -eq 5 ] && [ "$agent" = codex ]; then
 fi
 [[ $# -eq 1 && -n $1 && $1 != -* ]] || usage
 base=$1
-
-stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
 
 case $agent in
   claude | codex) command -v "$agent" >/dev/null 2>&1 || stop "$agent is not installed, so no review ran." ;;
@@ -167,17 +253,4 @@ SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."
 [ "$after" = "$before" ] || stop "the review changed files or HEAD. See git status."
-[ -n "$answer" ] || stop "the review returned nothing."
-# Each finding is "<file>:<line> — <severity> — <text>", at times as a list item with the location in backticks.
-finding='^(- )?`?[^`]+:[0-9]+`? — (important|pre_existing|nit) — .*[^[:space:]]'
-count=$(printf '%s\n' "$answer" | grep -Ec "$finding")
-if [ "$count" -eq 0 ]; then
-  [ "$answer" = '(none)' ] || stop "the review returned neither findings nor \"(none)\":
-$answer"
-elif printf '%s\n' "$answer" | grep -Ev "$finding" | grep -q '[^[:space:]]'; then
-  stop "the review returned an incomplete report:
-$answer"
-fi
-printf '%s\n' "$answer"
-case $count in 0) found="no findings" ;; 1) found="1 finding" ;; *) found="$count findings" ;; esac
-echo "bug-review: $reviewer, $found."
+format_review "$reviewer" "$answer"
