@@ -70,14 +70,23 @@ cat > "$work/codex/codex" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
-printf 'model: %s\r\nreasoning effort: %s\r\nuser\r\n' "${STUB_MODEL-gpt-6.3-astra}" "${STUB_EFFORT-medium}" >&2
+{
+  if [ "$STUB" = response ]; then
+    echo codex
+  else
+    printf 'OpenAI Codex v0.177.4\r\n--------\r\n'
+  fi
+  printf 'model: %s\r\nreasoning effort: %s\r\n' "${STUB_MODEL-gpt-6.3-astra}" "${STUB_EFFORT-medium}"
+  [ "$STUB" = response ] || [ "$STUB" = unclosed ] || printf '%s\r\n' '--------'
+  [ "$STUB" = truncated ] || printf 'user\r\n'
+} >&2
 cat > "$STUB_LOG.stdin"
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
   # Codex on Windows can end its lines with CRLF.
-  none) printf '(none)\r\n' > "$answer" ;;
+  none|response|truncated|unclosed) printf '(none)\r\n' > "$answer" ;;
   partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
   blank) printf 'app.py:1 — important — \n' > "$answer" ;;
   spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
@@ -215,6 +224,10 @@ model_reasoning_effort=medium
 check_codex_args "$selected"
 STUB_MODEL=other expect codex nonzero none 'could not verify' --agent codex "${selection[@]}"
 STUB_EFFORT=high expect codex nonzero none 'could not verify' --agent codex "${selection[@]}"
+expect codex nonzero truncated 'could not verify' --agent codex "${selection[@]}"
+expect codex nonzero unclosed 'could not verify' --agent codex "${selection[@]}"
+expect codex 0 response 'no findings' --agent codex
+expect codex nonzero response 'could not verify' --agent codex "${selection[@]}"
 rm -f "$work/args.claude" "$work/args.codex"
 expect claude nonzero none 'usage:' --agent claude "${selection[@]}"
 expect codex nonzero none 'usage:' --agent codex --model gpt-6.3-astra
