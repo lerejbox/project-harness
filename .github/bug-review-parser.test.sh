@@ -100,6 +100,28 @@ REPORT
   check 'alternative external check' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `bin/check` checks for Tool.io 2.0+ and Render.fx.' 'no findings'
   check 'caveat about reviewed document' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `install.md` checks for Tool.io.' incomplete
   check 'partial but neutral' $'Review complete.\nI skipped one file.\n(none)' incomplete
+
+  # A different spelling of the reviewed document is not an external dependency.
+  local caveat=$'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `'
+  local claim='` checks for Tool.io.'
+  check 'different file' "${caveat}bin/check${claim}" 'no findings'
+  check 'relative document' "${caveat}./install.md${claim}" incomplete
+  check 'parent component' "${caveat}docs/../install.md${claim}" incomplete
+  check 'Windows document case' "${caveat}INSTALL.md${claim}" incomplete
+  check 'Windows relative document' "${caveat}.\Install.md${claim}" incomplete
+
+  # Keep the rest of #62 intact while varying one prose slot at a time.
+  local categories='correctness, security, data loss, efficiency'
+  check 'known review categories' "${docs/$categories/security, data loss}" 'no findings'
+  check 'skipped scope in categories' "${docs/$categories/correctness, i skipped the rest of the diff}" reject
+  check 'skipped scope in heading' "${docs/You need/I skipped the rest of the diff}" reject
+  check 'skipped scope in quoted sentence' "${docs/Setup checks for each one/I skipped the rest of the diff}" reject
+
+  check 'filename starts with incomplete' 'Incomplete.cs:1 — important — missing import.' '1 finding'
+  check 'explicit incomplete before filename' 'INCOMPLETE: Incomplete.cs:1 — important — missing import.' incomplete
+  check 'unverified file refusal' 'Unverified File.ts:1 — important — unable to inspect this file.' incomplete
+  check 'quoted unverified filename' '`Unverified File.ts:1` — important — missing import.' '1 finding'
+  check 'refusal quoted in description' 'File.ts:1 — important — the UI reports "unable to inspect this file." on success.' '1 finding'
   return "$fail"
 }
 
