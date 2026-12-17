@@ -4,7 +4,7 @@ A GitHub template for taking a change from an issue to a tested, reviewed pull r
 
 ## Onboarding
 
-Use Bash with Git and curl ([Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [Gitleaks](https://github.com/gitleaks/gitleaks) for the commit hook. Add [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python, [Node.js](https://nodejs.org/) with npm for TypeScript and [jq](https://jqlang.org/download/) for adoption.
+Use Bash with Git and curl (on Windows, use Git Bash from [Git for Windows](https://git-scm.com/download/win)), [GitHub CLI](https://cli.github.com/) 2.94+ signed in with `gh auth login`, and [Gitleaks](https://github.com/gitleaks/gitleaks) for the commit hook. Add [uv](https://docs.astral.sh/uv/getting-started/installation/) for Python, [Node.js](https://nodejs.org/) with npm for TypeScript and [jq](https://jqlang.org/download/) for adoption.
 
 Install [Node.js](https://nodejs.org/) 18+ for the project hooks and either [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code) 2.1.333+ for reviews. Claude Code review also uses Perl with `version` and `JSON::PP`. If you have both and Claude Code is older, use Codex until you update it.
 
@@ -16,14 +16,14 @@ bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.
 
 **What the tag pins.** The installer uses the current template on `main` by default. The tag pins only the installer. It skips the agent prerequisite checks, Dependabot question and public Actions policy setup described below. After installation, check `bash scripts/setup --help` and rerun the local `bash scripts/setup` for current options. Review file changes before committing. GitHub settings can take effect immediately.
 
-**Before handing work to an agent**, complete [manual configuration](#manual-configuration). Avoid `/init`, which can replace shared instructions in `AGENTS.md` or override them through `CLAUDE.md`.
+**Before handing work to an agent**, [verify agent protections](#verify-agent-protections). Avoid `/init`, which can replace shared instructions in `AGENTS.md` or override them through `CLAUDE.md`.
 
 ### Setup choices
 
 Enter accepts the displayed default. Check those defaults before using `--yes`.
 
 - **Project and language.** Give the project a name and a one-sentence description. Choose [language tools](#from-scratch) for a new project. Adoption detects existing tools.
-- **One-way doors.** List effects a revert cannot undo, such as sending email or migrating data. Setup records them in `docs/agents/one-way-doors.md`.
+- **One-way doors.** Enter your [project-specific examples](#advanced-configuration) or accept the displayed default.
 - **Automatic merging.** New projects default to manual merging. With `--auto-merge yes`, the agent labels pull requests by risk. To qualify, a pull request must target the default branch, include its latest commits, pass Check on the head commit, carry `two-way-door` without `one-way-door` and leave harness files untouched.
 - **Required checks.** The default yes asks GitHub to protect the default branch. On public repositories, current setup also requests an event policy for Harness. Choosing `--required-checks no` leaves existing protections in place. [Verify both checks](#github-protections) before relying on them.
 - **Dependabot on `main`.** Choose yes or pass `--dependabot yes` to enable alerts and security updates. Setup suggests yes for new repositories and on first adoption when both protections are off. Otherwise, including on reruns, the default is no. Choosing no preserves existing settings.
@@ -55,6 +55,10 @@ Check which npm scripts and uv tools setup detected. It can miss ESLint even whe
 > Finish adopting project-harness. Show me any path conflicts and how to preserve both versions. Flag any conflicting `CLAUDE.md` and any project tools that setup missed. Propose fixes for review before making changes.
 
 Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. After merging adoption, update the default branch locally and run `bash scripts/setup --required-checks yes` there. Current setup defers protection while the workflow is missing from the default branch.
+
+#### Migrating skills
+
+The harness owns `grill`, `implement`, `maintain`, `retro`, `standards-review` and `writing-for-agents`. Before adoption or sync, commit local changes and rename any unrelated skills using these names. Reconcile customizations in `.agents/skills`. Run `bash scripts/check --sync-skills` to copy those six directories into `.claude/skills`. Review the diff, remove stale files it reports and commit both copies. Project-specific skills with other names can stay in either tree.
 
 ## Project workflow
 
@@ -89,11 +93,13 @@ flowchart TD
 
 Start bug, standards, issue and security reviews together as capacity allows. With fewer slots, start bug review first and fill slots as they open. Reviewers start no other agents. Only a valid empty security report skips verification. Otherwise assign one fresh verifier per finding, at most three at once.
 
-Reviewers use the session provider and its defaults. For an optional Codex override, request both model and effort (for example, `gpt-6.3-astra` and `medium`). Verify both for every launch, including verifiers. Stop if either setting is unsupported, missing, unverified or mismatched.
+Reviewers use the session provider and its defaults. Only if you request a Codex override do you need to specify and verify both model and effort (for example, `gpt-6.3-astra` and `medium`). With an override, check every launch, including verifiers, and stop if either setting is unsupported, missing, unverified or mismatched.
 
 Start with a clean working tree, a resolvable base and a nonempty committed diff. Stop if any prerequisite is missing, the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and identify the affected review or finding and the reason.
 
-After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report a failed or uncertain start, a repeated failure without a new diagnosis, or a third distinct failed revision on the pull request. Reruns of one commit count once. Only fix confirmed failures traced to this change. Stop and report cancellations, unresolved results and timeouts. On exit 3 or an unverifiable failure count or cause, stop and report failures, attempted fixes and remaining unknowns.
+After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report the run link if a workflow fails to start. Stop on an uncertain start, cancellation, unresolved status or timeout. The watcher returns exit 3 on timeout or when it cannot complete reliably.
+
+[implement](.agents/skills/implement/SKILL.md) counts each failed commit once per pull request, including the current commit. Only fix a failure traced to this change. Stop on a repeated failure without a new diagnosis or a third distinct failed revision. On exit 3 or an unverifiable count or cause, stop and report the failures, attempted fixes and remaining unknowns.
 
 ## Why use this harness
 
@@ -102,7 +108,7 @@ After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 min
 | Capability | What you get on `main` |
 | --- | --- |
 | Agent instructions | [AGENTS.md](AGENTS.md) gives sessions a shared workflow. [writing-for-agents](.agents/skills/writing-for-agents/SKILL.md) guides harness edits. |
-| Project knowledge | A [glossary or glossary map](docs/agents/GLOSSARY-FORMAT.md) keeps terms consistent. Decision records preserve the reasons behind hard-to-reverse choices. |
+| Project knowledge | A [glossary](docs/agents/GLOSSARY-FORMAT.md) or [glossary map](docs/agents/GLOSSARY-FORMAT.md#multi-context-repos) keeps terms consistent. Decision records preserve the reasons behind hard-to-reverse choices. |
 | Implementation workflow | Each issue has checkable outcomes and an isolated branch and worktree. |
 | Test-driven development | The agent commits a failing test based on the requirement before implementing it. Bug fixes start with a reproducer. |
 | Code review | Reviewers check [coding standards](CODING_STANDARDS.md), 12 code smells, test history and missing, incorrect or unrequested work. |
@@ -124,7 +130,7 @@ After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 min
 | Session retrospectives ([/retro](.agents/skills/retro/SKILL.md)) | Turn session failures into issues for harness fixes. | On request |
 | Codebase maintenance ([/maintain](.agents/skills/maintain/SKILL.md)) | Find stale docs, dead code and other problems missed in individual changes. | On request |
 | Pre-commit checks | Catch staged secrets, conflict markers and whitespace errors. `.gitignore` excludes common key and environment files. | Setup enables hooks only in the configured clone. |
-| Agent guardrails | Block commands such as force pushes, merges, discarding work and bypassing hooks. | [Verified project hooks](#manual-configuration) |
+| Agent guardrails | Block commands such as force pushes, merges, discarding work and bypassing hooks. | [Verified project hooks](#verify-agent-protections) |
 | Protected file permissions | Claude Code prompts for native edits. Codex denies recognized edits and leaves them to the owner. | [Agent protections](#agent-protections) |
 | Dependabot | Get vulnerability alerts and security update pull requests where fixes are available. | [Setup on `main`](#onboarding). Review update pull requests unless they qualify for automatic merging. |
 | Required checks | Require Check and Harness before merging and block direct pushes to the default branch. | After successful ruleset configuration. |
@@ -145,9 +151,9 @@ These protections describe the current template. Older tags and existing project
 
 A full-access agent can edit its own project hooks. Command matching misses some scripts, indirect writes and dynamically built commands. Connectors are outside this policy. GitHub sees one login and cannot distinguish an agent from its owner. **The owner reviews and merges harness changes.** Zero required approvals leaves that decision to the owner.
 
-## Manual configuration
+## Verify agent protections
 
-1. Put Git and Node.js on the agent's PATH. Use Git Bash on Windows for the scripts. In each fresh clone run `git config core.hooksPath .githooks` and `bash scripts/check`. Setup does this for the clone it configures.
+1. Confirm Git and Node.js are on the agent’s PATH. In a fresh clone, check that `git config --get core.hooksPath` reports `.githooks`. Setup enables the Git hook only in the clone it configures.
 2. **Claude Code** — review workspace trust and the project PreToolUse hook in `/hooks`. Keep permission prompts enabled.
 3. **Codex skips untrusted hooks.** Follow [the owner steps](#trust-codex-hooks-in-orca) before giving a worker unsupervised access. For standalone Codex, use your own worktree and account home.
 4. **Verify each agent in every new worktree.** Ask it to run `git status`, then separately `gh pr merge --help`. The first must succeed. The second must report `Blocked by the project guardrail: merging a pull request`. Help output, generic errors or two denials all mean verification failed. Keep the session supervised until both results match. Missing runtimes and host timeouts can let commands through.
@@ -174,20 +180,15 @@ On each machine, approval applies to the project, Codex account home and hook de
    ```
 
 4. Review and trust the project. Enter `/hooks`, select the project PreToolUse entry from `.codex/hooks.json`, inspect the command and scripts, then [approve the current hash](https://developers.openai.com/codex/hooks/). If the entry is missing, check the main checkout and account home before continuing.
-5. Exit Codex, restart the Orca worker under that account and run both verification requests in [manual configuration](#manual-configuration), step 4. Verify every new worker. Repeat approval for a new home, missing trust or changed hook definition. Review script-only changes too, even if the hash stays the same.
+5. Exit Codex, restart the Orca worker under that account and repeat [both verification requests](#verify-agent-protections) in step 4. Verify every new worker. Repeat approval for a new home, missing trust or changed hook definition. Review script-only changes too, even if the hash stays the same.
 
 ### GitHub protections
 
 Check **Settings > Actions > Policies** if Harness fails to start on a public repository. Current setup inspects active policies before requesting an exception. Allow only `pull_request_target` for `.github/workflows/harness.yml` in an active event policy. Preserve unrelated policies. Setup skips explicit paths to other workflows with simple filenames, but wildcards, unusual names such as `build+test.yml` and case variants of `harness.yml` can require owner review. Check for overlap before changing anything.
 
-Inspect **Settings > Rules > Rulesets** on a public repository or eligible private plan. Target the default branch with an active ruleset, leave bypass empty, restrict deletion, block force pushes and require a pull request. Setup uses zero approvals. Preserve stricter rules. Require Check and Harness. If Harness is missing, confirm it passes on a fresh pull request, then add it under **Require status checks to pass > Add checks** and save. Rerun `bash scripts/setup --required-checks yes` to verify. Earlier changes may persist after a failure. Confirm both checks pass on a fresh pull request.
+In **Settings > Rules > Rulesets**, verify that the active rules protect the default branch, require a pull request and both Check and Harness, and block force pushes and deletion. Setup creates a ruleset with zero approvals and no bypass on eligible plans. Preserve stricter rules. If Harness is missing, confirm it passes on a fresh pull request before adding it to the required checks. Rerun setup to verify protection. Earlier changes may persist after a failure. Confirm both checks pass on a fresh pull request.
 
 ## Advanced configuration
 
-- **Extra protected files.** Setup has no picker. As owner, add paths to [the harness list](.github/harness-paths) and matching edit prompts to `.claude/settings.json`. Run `bash scripts/check` to catch missing rules.
-- **Several glossaries.** Give each area a `GLOSSARY.md` and list them in a root `GLOSSARY-MAP.md` using the [format guide](docs/agents/GLOSSARY-FORMAT.md).
-- **Scheduled maintenance.** Schedule `/maintain` with your agent to file issues. Include `settle` to let it fix up to five findings per run, each in its own pull request.
-
-### Migrating skills
-
-The harness owns `grill`, `implement`, `maintain`, `retro`, `standards-review` and `writing-for-agents`. Before adoption or sync, commit local changes and rename any unrelated skills using these names. Reconcile customizations in `.agents/skills`. Run `bash scripts/check --sync-skills` to copy those six directories into `.claude/skills`. Review the diff, remove stale files it reports and commit both copies. Project-specific skills with other names can stay in either tree.
+- **Custom one-way doors.** Tell setup what a revert cannot undo, such as sending email or migrating data. It records these cases in `docs/agents/one-way-doors.md`.
+- **Extra protected files.** Choosing additional files in setup is planned and unavailable today.
