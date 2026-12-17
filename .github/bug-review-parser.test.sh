@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Parser-only checks. The provider fixtures in scripts/bug-review.test.sh cover the CLI.
+set -u
+
+check() {
+  local name=$1 answer=$2 expected=$3 output status
+  output=$(format_review Static "$answer" 2>&1)
+  status=$?
+  case $expected in
+    reject|format|incomplete|contradictory)
+      if [[ $status == 1 && $output == *"$answer"* && $output == *'cannot be trusted'* &&
+            $output != *'bug-review: Static,'* ]]; then
+        [[ $expected == reject || ${output%%$'\n'*} == *"$expected"* ]] && return
+      fi ;;
+    *)
+      [[ $status == 0 && $output == "$answer"$'\n'"bug-review: Static, $expected." ]] && return ;;
+  esac
+  printf 'FAIL: %s expected %s, got exit %s\n%s\n' "$name" "$expected" "$status" "$output" >&2
+  fail=1
+}
+
+# Sourcing defines the cases so they can also exercise the original inline parser.
+check_reports() {
+  local fail=0 docs three one
+  # PR #62 and the three findings from PR #63 with inert descriptions.
+  docs=$(cat <<'REPORT'
+(none)
+
+The diff only changes `README.md`. It has no code-level runtime bugs, and none of the categories `REVIEW.md` asks for (correctness, security, data loss, efficiency) apply to it.
+
+One thing I didn't verify: the new "You need" line adds Codex and Node.js 18+, and the existing sentence says "Setup checks for each one." I didn't check whether `scripts/setup` actually checks for Node.js and Codex.
+REPORT
+  )
+  three=$(cat <<'REPORT'
+- `.github/guardrail:110` (important): The guardrail misses wrapped commands.
+- `.claude/settings.json:43` (important): The hook path depends on the working directory.
+- `.github/guardrail:94` (nit): Nested commands are missed.
+REPORT
+  )
+  check 'PR #62' "$docs" 'no findings'
+  check 'PR #63' "$three" '3 findings'
+  check 'surrounding prose' $'Review complete.\n(none)\nNo issues found.' 'no findings'
+  check 'exact marker' '(none)' 'no findings'
+  one='src/My File.ts:12 — important — missing guard.'
+  check 'canonical' "$one" '1 finding'
+  check 'mixed layouts' "$one"$'\n\n- `app.py:3` (pre_existing): missing key.' '2 findings'
+  check 'scope mentioned in finding' 'app.py:1 — nit — mishandles REVIEW.md was not followed: notices.' '1 finding'
+  check 'contradiction' $'Could not inspect diff.\n(none)' incomplete
+  check 'partial review' "$one"$'\nCould not inspect remaining files.' incomplete
+  check 'incomplete after three' "$three"$'\nINCOMPLETE: missed a file.' incomplete
+  check 'scope refusal' $'REVIEW.md was not followed: missing.\n(none)' incomplete
+  check 'incomplete after prose' "$docs"$'\nINCOMPLETE: no access.' incomplete
+  check 'unverified review' $'(none)\nOne thing I didn\'t verify: the rest of the diff.' incomplete
+  check 'incomplete with location' 'INCOMPLETE app.py:1 — important — not reviewed.' incomplete
+  check 'truncated extra' "$three"$'\napp.py:1 (nit): ' reject
+  check 'unstructured bug' $'(none)\nBut this change loses data.' reject
+  check 'marker and canonical finding' "$one"$'\n(none)' contradictory
+  check 'marker and alternate findings' "$docs"$'\n'"$three" contradictory
+  check 'repeated marker' $'(none)\n(none)' contradictory
+  check 'unsupported severity' 'app.py:1 (critical): wrong result.' format
+  check 'missing description' 'app.py:1 (important):   ' format
+  check 'missing canonical description' 'app.py:1 — important — ' format
+  check 'mentions incomplete' 'app.py:1 — important — INCOMPLETE entries lose data.' '1 finding'
+  check 'same line contradiction' '(none) app.py:1 (nit): lost item.' contradictory
+  check 'incomplete with marker' $'INCOMPLETE: missing files.\n(none)' incomplete
+  check 'punctuated incomplete' 'INCOMPLETE. app.py:1 (nit): bug' incomplete
+  check 'listed contradiction' '- (none) app.py:1 (nit): bug' contradictory
+  check 'prose contradiction' 'No findings: app.py:1 (nit): bug' contradictory
+  check 'skipped location' 'I did not review app.py:1 (nit): missing diff' incomplete
+  check 'bare filename with spaces' 'My File.ts:12 (nit): mention INCOMPLETE.' '1 finding'
+  # Coverage claims must not become part of a product name or a source path.
+  check 'suffix after dotted product' "$docs I skipped the rest of the diff." incomplete
+  check 'suffix before final product' "${docs%Node.js and Codex.}Node.js. I skipped the rest of the diff and Codex." incomplete
+  check 'second sentence in dependency list' "${docs/Node.js 18+/Node.js 18+. I skipped a file}" incomplete
+  check 'other documentation and products' $'(none)\nThe diff only changes `guide.md`.\nOne thing I did not verify: whether `bin/setup` checks for Tool.io and Runtime.js.' 'no findings'
+  check 'short caveat with refusal' $'(none)\nThe diff only changes `guide.md`.\nOne thing I did not verify: whether `bin/setup` checks for Node.js. I skipped the rest of the diff.' incomplete
+  check 'no document context' $'(none)\nOne thing I did not verify: whether `bin/setup` checks for Tool.io.' incomplete
+  check 'refusal prefix' 'I skipped the rest of the diff app.py:1 (nit): missing guard.' incomplete
+  check 'refusal with colon' 'Not reviewed: app.py:1 — important — missing guard.' incomplete
+  check 'short refusal' 'Skipped app.py:1 (nit): missing guard.' incomplete
+  check 'ambiguous location' 'This is just some text about app.py:1 (nit): missing guard.' reject
+  check 'refusal and valid finding' "$one"$'\nReview aborted before src/main.ts:8 (nit): missing guard.' reject
+  check 'quoted path with spaces' '- `src/my long name.ts:1` (nit): skipped entries vanish.' '1 finding'
+  check 'neutral completion before findings' $'Review complete.\n'"$three" '3 findings'
+  check 'neutral completion after finding' "$one"$'\nReview complete.' '1 finding'
+  check 'completion alone' 'Review complete.' reject
+  check 'clean summary and findings' $'No findings.\n'"$three" contradictory
+  check 'completion with incomplete scope' "$three"$'\nReview complete.\nINCOMPLETE: missing files.' incomplete
+  check 'refusal text in finding' 'src/a.py:9 — important — I skipped the rest of the diff is printed on success.' '1 finding'
+  check 'single refusal verb' 'Refused app.py:3 (important): incomplete.' incomplete
+  check 'short skipped file' 'Skipping tests.py:9 (nit): failed to read.' incomplete
+  check 'unreviewed path' 'Unreviewed foo.ts:8 (important): missing context.' incomplete
+  check 'ignored path' 'Ignored file.ts:8 (important): missing context.' incomplete
+  check 'omission before title' 'Omitted File.ts:12 (nit): missing.' incomplete
+  check 'file named after an action' '`Skipped File.ts:12` (nit): missing.' '1 finding'
+  check 'array route' 'src/view[2].tsx:10 — important — lost route.' '1 finding'
+  check 'scope in path' 'cmd/@scope/index.ts:3 (nit): poor error.' '1 finding'
+  check 'alternative documentation summary' $'Review complete.\nThe diff only changes `install.md`. It has no runtime bugs.\n(none)' 'no findings'
+  check 'ambiguous phrase' 'Perhaps app.py:1 (nit): no context.' reject
+  check 'alternative external check' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `bin/check` checks for Tool.io 2.0+ and Render.fx.' 'no findings'
+  check 'caveat about reviewed document' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `install.md` checks for Tool.io.' incomplete
+  check 'partial but neutral' $'Review complete.\nI skipped one file.\n(none)' incomplete
+  return "$fail"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  set --
+  cd "$(dirname "$0")/.." || exit 1
+  source scripts/bug-review || exit 1
+  check_reports
+fi
