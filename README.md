@@ -14,7 +14,7 @@ Review the [v0.1.0 installer](https://github.com/lerejbox/project-harness/blob/v
 bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
 ```
 
-**What the tag pins.** The installer uses the current template on `main` by default. The tag pins only the installer. It skips the agent prerequisite checks, Dependabot question and public Actions policy setup described below. Use `bash scripts/setup --help` for current options in the installed project. Rerun `bash scripts/setup` to change settings in a new project. For [an existing project](#an-existing-project), wait until adoption merges. Review file changes before committing. GitHub settings can take effect immediately.
+**What the tag pins.** The installer uses the current template on `main` by default. The tag pins only the installer. It skips the agent prerequisite checks, Dependabot question and public Actions policy setup described below. Use `bash scripts/setup --help` for current options in the installed project. Rerun `bash scripts/setup` to change settings in a new project. For [an existing project](#an-existing-project), wait until adoption reaches the default branch. Review file changes before committing. GitHub settings can take effect immediately.
 
 **Before handing work to an agent**, [verify agent protections](#verify-agent-protections). Avoid `/init`, which can replace shared instructions in `AGENTS.md` or override them through `CLAUDE.md`.
 
@@ -54,7 +54,7 @@ Check which npm scripts and uv tools setup detected. It can miss ESLint even whe
 
 > Finish adopting project-harness. Show me any path conflicts and how to preserve both versions. Flag any conflicting `CLAUDE.md` and any project tools that setup missed. Propose fixes for review before making changes.
 
-Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. Only initial adoption on `main` defers required checks when the remote default branch lacks `harness.yml`. Rerunning setup to configure those checks before the workflow lands stops with an error. After adoption merges, fetch `origin`, update your local default branch and run `bash scripts/setup --required-checks yes` there.
+Review the merged files and run `bash scripts/setup --verify` to check the installation and run `scripts/check`. Both installers can defer required checks during adoption if the default branch lacks `harness.yml`. Current setup stops with an error if you request those checks during reconfiguration while the workflow is absent. Wait until the workflow reaches the default branch, even if you adopted on another branch. Fetch `origin`, update your local default branch and run `bash scripts/setup --required-checks yes` there.
 
 #### Migrating skills
 
@@ -97,7 +97,7 @@ Reviewers use the session provider. Claude Code’s bug review runs `/code-revie
 
 Start with a clean working tree, a resolvable base and a nonempty committed diff. Stop if any prerequisite is missing, the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and identify the affected review or finding and the reason.
 
-After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report the run link if a workflow fails to start. Stop on an uncertain start, cancellation, unresolved status or timeout. The watcher returns exit 3 on timeout or when it cannot complete reliably.
+After each push, [wait-for-checks](scripts/wait-for-checks) waits up to **20 minutes**. Stop and report the run link if a workflow fails to start. Stop on an uncertain start, cancellation or unresolved status regardless of exit code. A failed status read can return exit 1. The watcher returns exit 3 for a timeout, a trapped interruption or an internal error.
 
 [implement](.agents/skills/implement/SKILL.md) counts each failed commit once per pull request, including the current commit. Only fix a failure traced to this change. Stop on a repeated failure without a new diagnosis or a third distinct failed revision. On exit 3 or an unverifiable count or cause, stop and report the failures, attempted fixes and remaining unknowns.
 
