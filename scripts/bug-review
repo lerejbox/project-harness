@@ -44,7 +44,9 @@ format_review() {
     }
     /^[[:space:]]*$/ { next }
     { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^- /, ""); line = tolower($0) }
-    line ~ /^incomplete([[:space:]:,;!?-]|[.]([[:space:]]|$)|$)/ ||
+    # A refusal marker is a whole word with optional trailing punctuation.
+    # Let the location check handle punctuation inside a filename or line number.
+    line ~ /^incomplete[[:punct:]]*([[:space:]]|$)/ ||
     line ~ /^(review[.]md was not followed:|not reviewed:|review aborted)/ ||
     line ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|unverified|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) / { incomplete = 1; next }
     line ~ /^review complete[.]?$/ { next }
