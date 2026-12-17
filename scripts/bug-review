@@ -18,25 +18,35 @@ format_review() {
         if (names[i] !~ /^[[:alnum:]_+-]+([.][[:alnum:]_+-]+)*( [0-9]+([.][0-9]+)*[+]?)?$/) return 0
       return n
     }
+    # Compare only unambiguous relative paths. Windows can ignore case and
+    # trailing dots, and dot components can refer back to the reviewed file.
+    function relative(path, parts, n, i) {
+      if (path !~ /^`[[:alnum:]_.\/+-]+`$/) return 0
+      n = split(substr(path, 2, length(path) - 2), parts, "/")
+      for (i = 1; i <= n; i++)
+        if (!length(parts[i]) || parts[i] ~ /[.]$/) return 0
+      return 1
+    }
     # Only a documentation review can qualify its conclusion with an unchecked
     # dependency claim about another file. Consume every part of that sentence.
     function dependency(text, parts, n, target) {
       sub(/^One thing I (did not|didn\047t) verify: /, "", text)
-      if (sub(/^the new "[[:alpha:] ]+" line adds /, "", text)) {
-        n = split(text, parts, /, and the existing sentence says "[[:alpha:] ]+[.]" I (did not|didn\047t) check /)
+      if (sub(/^the new "(You need|Requirements|Prerequisites)" line adds /, "", text)) {
+        n = split(text, parts, /, and the existing sentence says "(Setup|The installer) checks for (each one|each dependency|them all)[.]" I (did not|didn\047t) check /)
         if (n != 2 || !products(parts[1])) return 0
         text = parts[2]
       }
       if (!sub(/^whether /, "", text)) return 0
       target = text
       sub(/ .*/, "", target)
-      return target != document && sub(/^`[[:alnum:]_.\/+-]+` (actually )?checks for /, "", text) && sub(/[.]$/, "", text) && products(text)
+      if (!relative(target) || tolower(target) == tolower(document)) return 0
+      return sub(/^[^ ]+ (actually )?checks for /, "", text) && sub(/[.]$/, "", text) && products(text)
     }
     /^[[:space:]]*$/ { next }
     { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^- /, ""); line = tolower($0) }
-    line ~ /^incomplete([[:space:]:.,;!?-]|$)/ ||
+    line ~ /^incomplete([[:space:]:,;!?-]|[.]([[:space:]]|$)|$)/ ||
     line ~ /^(review[.]md was not followed:|not reviewed:|review aborted)/ ||
-    line ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) / { incomplete = 1; next }
+    line ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|unverified|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) / { incomplete = 1; next }
     line ~ /^review complete[.]?$/ { next }
     $0 == "(none)" { clean++; next }
     line ~ /^no (issues|findings|bugs)( found)?[.]?$/ { summary = 1; next }
@@ -60,10 +70,16 @@ format_review() {
       if (document) unknown = 1
       document = $5
       sub(/[.]$/, "", document)
+      if (!relative(document)) unknown = 1
       sub(/^The diff only changes [^ ]+[.]/, "")
       if ($0 == "") next
       if (!sub(/^ It has no (code-level )?(runtime )?bugs/, "")) unknown = 1
-      if ($0 != "." && $0 !~ /^, and none of the categories `REVIEW[.]md` asks for \([a-z, ]+\) apply to it[.]$/) unknown = 1
+      if ($0 == ".") next
+      if (!sub(/^, and none of the categories `REVIEW[.]md` asks for \(/, "") ||
+          !sub(/\) apply to it[.]$/, "") || !length($0)) unknown = 1
+      n = split($0, categories, /, /)
+      for (i = 1; i <= n; i++)
+        if (categories[i] !~ /^(correctness|security|data loss|efficiency)$/) unknown = 1
       next
     }
     /^One thing I (did not|didn\047t) verify:/ {
