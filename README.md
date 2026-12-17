@@ -93,7 +93,7 @@ flowchart TD
 
 Start bug, standards, issue and security reviews together as capacity allows. With fewer slots, start bug review first and fill slots as they open. Reviewers start no other agents. Only a valid empty security report skips verification. Otherwise assign one fresh verifier per finding, at most three at once.
 
-Reviewers use the session provider and its defaults. Only if you request a Codex override do you need to specify and verify both model and effort (for example, `gpt-6.3-astra` and `medium`). With an override, check every launch, including verifiers, and stop if either setting is unsupported, missing, unverified or mismatched.
+Reviewers use the session provider. Claude Code’s bug review runs `/code-review low`. Codex uses its defaults. Only if you request a Codex override do you need to specify and verify both model and effort (for example, `gpt-6.3-astra` and `medium`). With an override, check every launch, including verifiers, and stop if either setting is unsupported, missing, unverified or mismatched.
 
 Start with a clean working tree, a resolvable base and a nonempty committed diff. Stop if any prerequisite is missing, the provider is unknown, a fresh context is unavailable, a reviewer fails or a report is missing, incomplete, malformed or truncated. Cancel outstanding reviews where possible and identify the affected review or finding and the reason.
 
