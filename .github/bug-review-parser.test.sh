@@ -122,6 +122,19 @@ REPORT
   check 'unverified file refusal' 'Unverified File.ts:1 — important — unable to inspect this file.' incomplete
   check 'quoted unverified filename' '`Unverified File.ts:1` — important — missing import.' '1 finding'
   check 'refusal quoted in description' 'File.ts:1 — important — the UI reports "unable to inspect this file." on success.' '1 finding'
+
+  # A location can start with the marker text. A separate marker still
+  # invalidates the report even when a complete finding follows it.
+  local path
+  for path in incomplete-state.ts incomplete-state/src/app.py src/incomplete-state.ts \
+              incomplete/state.ts incomplete.state.ts incomplete_state.ts incomplete,state.ts incomplete; do
+    check "bare location $path" "$path:1 — important — missing import." '1 finding'
+    check "quoted location $path" "\`$path:1\` (important): missing import." '1 finding'
+    check "marker before $path" "INCOMPLETE: $path:1 — important — missing import." incomplete
+  done
+  check 'separate hyphen' 'INCOMPLETE - app.py:1 — important — unable to inspect this file.' incomplete
+  check 'hyphen followed by space' 'INCOMPLETE- app.py:1 (important): unable to inspect this file.' incomplete
+  check 'marker after valid location' "$one"$'\nINCOMPLETE - app.py:1 (nit): missing context.' incomplete
   return "$fail"
 }
 
