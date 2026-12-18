@@ -348,6 +348,24 @@ for row in 'schema=1' 'installation=verified' 'first_check=verified' 'pre_commit
   [ "$(grep -cFx "$row" "$work/result")" = 1 ] || fail "missing or repeated $row"
 done
 
+# Count keys as well as values so a second, conflicting status cannot pass.
+risk_pending() {
+  [ "$(grep -c '^risk_assessment=' "$1")" = 1 ] && grep -qx 'risk_assessment=pending' "$1"
+}
+grep -q '^risk_assessment=' "$work/result" && fail "schema 1 changed"
+out=$(new_project riskcaps --capabilities=2 3>"$work/risk") || fail "risk reporting failed"
+grep -qx schema=2 "$work/risk" && grep -qx auto_merge=unsupported "$work/risk" &&
+  risk_pending "$work/risk" && [ "$(tail -1 "$work/risk")" = result=success ] ||
+  fail "missing, repeated or incorrect risk status"
+sed '/^risk_assessment=/d' "$work/risk" > "$work/mutant"
+risk_pending "$work/mutant" && fail "accepted a missing risk status"
+sed 's/^risk_assessment=.*/risk_assessment=/' "$work/risk" > "$work/mutant"
+risk_pending "$work/mutant" && fail "accepted an empty risk status"
+for value in pending verified; do
+  sed "/^risk_assessment=/a risk_assessment=$value" "$work/risk" > "$work/mutant"
+  risk_pending "$work/mutant" && fail "accepted a duplicate risk status"
+done
+
 out=$(new_project enabledcaps --capabilities 3>"$work/enabled") || fail "enabled protections failed"
 grep -qx 'required_checks=verified' "$work/enabled" && grep -qx 'dependabot=verified' "$work/enabled" ||
   fail "confirmed remote protections missing"
@@ -384,7 +402,8 @@ out=$(cd "$opt" && bash scripts/setup --verify --capabilities 3>"$work/current" 
   fail "verification of saved choices failed"
 cmp -s "$work/changed" "$work/current" || fail "read-only verification changed the capability record"
 
-for record in .github/harness-version .github/workflows/check.yml scripts/setup; do
+for record in .github/harness-version .github/workflows/check.yml scripts/setup \
+    .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh; do
   clone="missing-${record##*/}"
   empty_clone "$clone"
   mkdir -p "$work/$clone/.git/info" || exit 1
