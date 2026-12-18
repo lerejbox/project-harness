@@ -144,3 +144,29 @@ test('Python types require evidence that every requested file was analyzed', t =
   assert.match(probe(1).stderr,/coverage/)
   assert.equal(probe(2).status,0)
 })
+
+test('TypeScript checks only snapshot roots on additions and excludes vendored code', t=>{
+  const {dir,put,git}=project(t,choices(['typescript'],'types'),['main.ts','vendor/foo.ts'])
+  put('tsconfig.json','{"compilerOptions":{"strict":true}}')
+  put('package.json','{"devDependencies":{"typescript":"*"}}')
+  put('package-lock.json','{"packages":{"node_modules/typescript":{"version":"6.0.3"}}}')
+  git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
+  put('new file.ts')
+  git('add','new file.ts')
+  put('scratch.ts')
+  put('node_modules/typescript/package.json','{"name":"typescript","version":"6.0.3","bin":{"tsc":"fake.cjs"}}')
+  put('node_modules/typescript/fake.cjs',[
+    "const fs=require('node:fs'),path=require('node:path')",
+    "const project=process.argv[process.argv.indexOf('--project')+1]",
+    "const settings=JSON.parse(fs.readFileSync(project))",
+    "const files=settings.files || ['main.ts','vendor/foo.ts','new file.ts','scratch.ts']",
+    "fs.writeFileSync('roots.json',JSON.stringify(files.map(f=>path.relative('.',path.resolve(path.dirname(project),f)))))",
+    "console.log(files.join('\\n'))"
+  ].join('\n'))
+  for (const stage of ['commit','ci']) {
+    execFileSync(process.execPath,[path.join(__dirname,'tooling.cjs'),stage],{cwd:dir})
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'roots.json'))),
+      stage==='commit'?['main.ts','new file.ts']:['main.ts'])
+  }
+})
