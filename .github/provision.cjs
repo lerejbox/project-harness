@@ -110,6 +110,17 @@ function managed(selection) {
   return files
 }
 
+const equal=require('node:util').isDeepStrictEqual
+function npmTools(manifest,lock,tools) {
+  const {dependencies,devDependencies,...settings}=JSON.parse(manifest)
+  const {packages,lockfileVersion}=JSON.parse(lock)
+  const root=packages['']
+  if (!equal(root.dependencies,dependencies) || !equal(root.devDependencies,devDependencies))
+    throw Error('Check package-lock.json against package.json.')
+  const entries=tools.map(name=>[name,devDependencies[name],packages['node_modules/'+name]])
+  return hash(json([settings,lockfileVersion,entries]))
+}
+
 function loadManaged(dir) {
   const target = file=>path.join(dir,file)
   function read(file) {
@@ -120,18 +131,27 @@ function loadManaged(dir) {
   }
   if (!fs.lstatSync(target('.github')).isDirectory()) throw Error('Restore the .github directory.')
   const previous = new Map()
+  let old={}
   const saved = read(receipt)
   if (saved!==null) {
     const hashes=JSON.parse(saved)
-    const old=plan(JSON.parse(read(policy)))
+    old=plan(JSON.parse(read(policy)))
+    const changed=new Set()
     for (const file of managed(old)) {
       const text=read(file)
-      if (text===null || hash(text)!==hashes[file]) throw Error('Review changed or missing '+file)
+      if (text===null || !hashes[file]) throw Error('Review changed or missing '+file)
+      if (hash(text)!==hashes[file]) changed.add(file)
       previous.set(file,text)
     }
+    if (changed.has('package.json') && changed.has('package-lock.json') &&
+        npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages)===hashes.npm) {
+      changed.delete('package.json')
+      changed.delete('package-lock.json')
+    }
+    if (changed.size) throw Error('Review changed or missing '+[...changed].join(', '))
     previous.set(receipt,saved)
   }
-  return {previous,target,read}
+  return {previous,target,read,old}
 }
 
 function provision(dir,name,choices,run,allowDownloads=false) {
@@ -139,7 +159,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
   const selected = plan(choices)
   if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
   const files = {[policy]:json(choices)}
-  const {previous,target,read}=loadManaged(dir)
+  const {previous,target,read,old}=loadManaged(dir)
   for (const file of managed(selected))
     if (!previous.has(file) && read(file)!==null) throw Error('Preserve existing '+file+' before configuring tooling.')
   for (const [lang,folder,manifest] of [['python','.venv','pyproject.toml'],['typescript','node_modules','package.json']]) {
@@ -162,16 +182,14 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       return
     }
     fs.writeFileSync(path.join(work,manifest),files[manifest])
+    if (previous.has(file)) fs.writeFileSync(path.join(work,file),previous.get(file))
     command(work,tool,...args)
     try {
       const lockfile=path.join(work,file)
       if (!fs.lstatSync(lockfile).isFile()) throw Error()
       files[file]=fs.readFileSync(lockfile,'utf8')
-      if (tool==='npm') {
-        const root=JSON.parse(files[file]).packages['']
-        if (!require('node:util').isDeepStrictEqual(root.devDependencies,JSON.parse(files[manifest]).devDependencies))
-          throw Error()
-      } else if (!/^version = [1-9]\d*$/m.test(files[file]) || !/^\[\[package\]\]$/m.test(files[file])) throw Error()
+      if (tool==='npm') npmTools(files[manifest],files[file],[])
+      else if (!/^version = [1-9]\d*$/m.test(files[file]) || !/^\[\[package\]\]$/m.test(files[file])) throw Error()
     } catch { throw Error('Check '+tool+' output. Missing or inconsistent '+file+'.') }
   }
   try {
@@ -183,8 +201,15 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
     }
     if (selected.typescript) {
-      const devDependencies=Object.fromEntries(selected.typescript.packages.map(p=>[p,'*']))
-      files['package.json']=json({name,private:true,type:'module',devDependencies})
+      const before=previous.get('package.json')
+      const pkg=before ? JSON.parse(before) : {name,private:true,type:'module',devDependencies:{}}
+      for (const tool of old.typescript?.packages??[]) delete pkg.devDependencies[tool]
+      for (const tool of selected.typescript.packages) {
+        if (Object.hasOwn(pkg.devDependencies,tool) || Object.hasOwn(pkg.dependencies??{},tool))
+          throw Error('Review existing dependency '+tool+' in package.json.')
+        pkg.devDependencies[tool]='*'
+      }
+      files['package.json']=before && equal(pkg,JSON.parse(before)) ? before : json(pkg)
       const flags=[...offline,'--ignore-scripts','--no-audit','--no-fund']
       lock('package.json','package-lock.json','npm','install','--package-lock-only',...flags)
       restore.push(['npm','ci',...flags])
@@ -196,7 +221,9 @@ function provision(dir,name,choices,run,allowDownloads=false) {
         files[config]=config==='ruff.toml' && !checks.includes('lint') ? 'line-length = 88\n' : templates[config]
       }
     }
-    files[receipt]=json(Object.fromEntries(Object.entries(files).map(([f,text])=>[f,hash(text)])))
+    const hashes=Object.fromEntries(Object.entries(files).map(([f,text])=>[f,hash(text)]))
+    if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)
+    files[receipt]=json(hashes)
     const updated=[]
     function replace(file,text) {
       const old=previous.get(file)??null
