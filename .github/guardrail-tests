@@ -117,7 +117,7 @@ try {
   git('config', 'init.defaultBranch', 'main')
   git('init', '-q', '-b', 'topic', 'other')
   git('-C', 'other', 'config', 'init.defaultBranch', 'trunk')
-  for (const file of ['.github/package.json', '.github/harness-paths', '.github/run-hook', '.claude/hooks/git-guardrail.sh'])
+  for (const file of ['.github/package.json', '.github/run-hook', '.claude/hooks/git-guardrail.sh'])
     fs.cpSync(file, path.join(repo, file))
   const policy = path.join(repo, '.github/guardrail')
   for (const agent of ['claude', 'codex']) {
