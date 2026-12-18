@@ -1195,6 +1195,21 @@ require_origin() {
     die "Unset GH_REPO and use a clone with only origin so Git and GitHub target the same repository."
 }
 
+require_destination() {
+  local current url push_url
+  current=$(git symbolic-ref --short HEAD) || die "Choose the initial branch first."
+  require_origin
+  url=$(git remote get-url origin) && push_url=$(git remote get-url --push --all origin) &&
+    [ "$url" = "$push_url" ] || die "Use one origin for fetching and pushing."
+  if [ -n "$branch" ]; then
+    [ "$branch" = "$current" ] && [ "$origin_url" = "$url" ] ||
+      die "The branch or origin changed during setup. Check the clone and start again."
+  else
+    branch=$current
+    origin_url=$url
+  fi
+}
+
 require_empty_clone() {
   local refs files
   [ -d .git ] && [ -n "$top" ] && [ -z "$(git rev-parse --show-prefix)" ] ||
@@ -1202,11 +1217,11 @@ require_empty_clone() {
   files=$(find . -mindepth 1 -maxdepth 1 ! -name .git -print) || die "Cannot inspect the clone."
   refs=$(git for-each-ref) && [ -z "$refs$files" ] && git diff --cached --quiet ||
     die "Setup needs an empty clone with no files, staged changes or refs."
-  branch=$(git symbolic-ref --short HEAD) || die "Choose the initial branch first."
-  require_origin
-  local url push_url
-  url=$(git remote get-url origin) && push_url=$(git remote get-url --push --all origin) &&
-    [ "$url" = "$push_url" ] || die "Use one origin for fetching and pushing."
+  require_destination
+}
+
+require_empty_origin() {
+  local refs
   refs=$(git ls-remote origin 2>/dev/null) || die "Cannot read origin. Check the clone and your access."
   [ -z "$refs" ] || die "Origin is not empty. Setup stopped before changing the clone."
 }
@@ -1266,8 +1281,11 @@ install_release() {
   done
   plan_reviewers
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
+  require_destination
+  require_empty_origin
+  require_empty_clone
   (set -o pipefail
-   git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
+   git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xkf -) &&
     git add -A >/dev/null 2>&1 || die "Could not install $release in the empty clone."
   # Preserve hook modes on filesystems where Git cannot infer them.
   while read -r file_mode hash stage file; do
@@ -1310,8 +1328,10 @@ first_check() {
 }
 
 start_new_project() {
+  local branch="" origin_url=""
   local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
   require_empty_clone
+  require_empty_origin
   skills=${skills:-none}
   validate_selection
   repo=$(basename "$PWD")
@@ -1355,6 +1375,7 @@ start_new_project() {
      git show "$sha:$record" 2>/dev/null | cmp -s - "$record") ||
       die "The initial commit lacks the expected $record. Inspect Git ignore rules and the commit. Nothing was pushed."
   done
+  require_destination
   git push -q origin "$sha:refs/heads/$branch" >/dev/null 2>&1 ||
     die "Push unconfirmed. Check origin and write access before retrying. Check has not been dispatched."
   recovery="The initial push completed. Verify branch protection before accepting changes."
