@@ -22,7 +22,7 @@ exports.assess = async function assess(event, read, review) {
     if (!isDeepStrictEqual(request.scope, scopeOf(now)) ||
         !isDeepStrictEqual(before.labels, now.labels)) return blocked('PR changed')
     stage = 'evaluate safeguards'
-    return {...decide(now, door), door, action:'owner', ...request, reviewer:report.reviewer}
+    return {...decide(now, door), door, action:'owner', ...request, labels:now.labels, reviewer:report.reviewer}
   } catch {
     return blocked(stage)
   }
