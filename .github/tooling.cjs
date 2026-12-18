@@ -65,7 +65,7 @@ function snapshot(dir, stage) {
   }
   const jobs = []
   for (const [lang,paths] of Object.entries(files)) {
-    if (!paths.length) continue
+    if (!paths.length && !planned[lang]) continue
     if (!planned[lang]) throw Error('Configure '+lang+' for '+enabled.join(', ')+' or review the saved opt-outs.')
     for (const feature of enabled) jobs.push({lang,feature,paths})
   }
@@ -88,7 +88,7 @@ function check(dir,stage,run) {
         }
       } catch { throw Error(label+': restore valid '+name+' in the '+stage+' snapshot.') }
     }
-    if (!files.length) throw Error(label+': add a discoverable test file.')
+    if (paths.length && !files.length) throw Error(label+': add a discoverable test file.')
     const args = revision ? [revision] : []
     if (git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...paths,config,...manifests))
       throw Error(label+': resolve unstaged or mismatched inputs before checking.')
@@ -133,6 +133,10 @@ function local({lang,feature,packages,config,files}) {
     const p = spawnSync(cmd[0],[...cmd.slice(1),...args],{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
     if (p.status !== 0 || p.error) throw Error()
     return p.stdout
+  }
+  if (!files.length) {
+    invoke('--version')
+    return {packages:installed,files:[],exit:0}
   }
   const inputs = files.map(f => './'+f)
   const reported = lines => lines.filter(Boolean).map(f => path.relative('.',f).split(path.sep).join('/'))
