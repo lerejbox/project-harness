@@ -148,3 +148,36 @@ test('review is still required for harness edits and a failed final read invalid
   }, response)
   assert.equal(stale.status,'blocked')
 })
+
+// This test is appended to door.test.cjs in the synthetic release.
+test('auto off binds a published advisory to the labels, head and generation it saw', async () => {
+  const old = await run({}, req => {
+    assert.equal(req.scope.labels, undefined)
+    return response(req)
+  })
+  assert.equal(old.status, 'current')
+  assert.equal(old.eligible, false)
+  assert.equal(old.scope.head, H)
+  assert.equal(old.scope.generation, 'event-14')
+  assert.deepEqual(old.labels, snapshot().labels)
+})
+
+test('auto off invalidates changes during review and uses fresh replies after events', async () => {
+  for (const [event, change] of [
+    ['synchronize',{head:'c'.repeat(40)}],
+    ['unlabeled',{labels:['docs']}],
+    ['labeled',{labels:['docs','two-way-door','one-way-door']}],
+    ['labeled',{generation:'event-16'}]
+  ]) {
+    let previous
+    const stale = await run({}, req => { previous = response(req); return previous }, change, event)
+    assert.equal(stale.status,'blocked')
+    assert.equal(stale.reason,'PR changed')
+    const replay = await run(change, () => previous, {}, event)
+    assert.equal(replay.status,'blocked')
+    const fresh = await run(change, response, {}, event)
+    assert.equal(fresh.status,change.labels ? 'label-required' : 'current')
+    assert.equal(fresh.eligible,false)
+    assert.equal(fresh.action,'owner')
+  }
+})
