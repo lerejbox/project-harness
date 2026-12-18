@@ -5,6 +5,8 @@ const {stdin, stderr: screen} = process
 const [mode, release, name, description, branch, selected, savedSkills, hook, rules, alerts,
   doors, savedPolicy, claude, codex] = process.argv.slice(2)
 const rerun = mode === 'reconfigure'
+const keepHook = rerun && hook === 'yes'
+const editable = rerun ? '1, 2, 4, 5' : '1–5'
 const terminal = Boolean(stdin.isTTY && screen.isTTY)
 const color = terminal && !process.env.NO_COLOR
 const paint = (seq, s) => color ? '\x1b[' + seq + 'm' + s + '\x1b[0m' : s
@@ -60,7 +62,7 @@ const features = [
 ]
 const protections = [
   ['Pre-commit', 'Scan staged changes before each commit.'],
-  ['Required checks', 'Require a PR and passing Check and Harness on main.'],
+  ['Required checks', 'Require a PR and passing Check and Harness on ' + branch + '.'],
   ['Dependabot', 'Enable dependency alerts and security updates.']
 ]
 const list = (items, selected) => selected.map(i => items[i][0]).join(', ') || 'None'
@@ -105,9 +107,16 @@ async function edit(n) {
   }
   if (n === 5) {
     section('5', 'Protections')
-    line('  Agents can edit the project. Trusted hooks reserve merges for you.')
+    line('  Review agent hook permissions after setup. Supervise Codex until enforcement is verified.')
     line('  Deselecting a GitHub option leaves its existing settings alone.')
-    cfg.protections = await choose('Pick numbers, all or none', protections, cfg.protections, true)
+    if (keepHook) {
+      line('  Pre-commit stays active. Review core.hooksPath separately to change local hooks.')
+      const current = cfg.protections.slice(1).map(i => i - 1)
+      const github = await choose('GitHub options, all or none', protections.slice(1), current, true)
+      cfg.protections = [0, ...github.map(i => i + 1)]
+    } else {
+      cfg.protections = await choose('Pick numbers, all or none', protections, cfg.protections, true)
+    }
     if (!cfg.protections.includes(0)) cfg.commit = false
   }
 }
@@ -195,7 +204,8 @@ async function main() {
     display('1  Project', cfg.name)
     display('', cfg.purpose)
     display('2  Agents', list(agents, cfg.agents))
-    display('3  Extra skills', list(skills, cfg.skills))
+    display(rerun ? '   Saved skills' : '3  Extra skills', list(skills, cfg.skills))
+    if (rerun) line('  Review skill changes separately.')
     display('4  Language', list(languages, cfg.languages))
     display('   Checks', list(features, cfg.features))
     display('5  Protections', list(protections, cfg.protections))
@@ -208,13 +218,12 @@ async function main() {
     }
     if (rerun) line('\n  Setup will apply your settings and leave file changes for review.')
     else line('\n  Setup will push one commit to origin/' + branch + ' and wait for Check.')
-    const answer = (await ask('Enter 1–5 or A to edit or yes to ' + (rerun ? 'apply' : 'install'), 'no')).toLowerCase()
+    const answer = (await ask('Enter ' + editable + ' or A to edit or yes to ' + (rerun ? 'apply' : 'install'), 'no')).toLowerCase()
     if (answer === 'yes' || answer === 'y') break
-    if (rerun && answer === '3') line('  A rerun keeps the installed skills. Review skill changes separately.')
-    else if (/^[1-5]$/.test(answer)) await edit(Number(answer))
+    if (/^[1-5]$/.test(answer) && !(rerun && answer === '3')) await edit(Number(answer))
     else if (answer === 'a') await advanced()
     else if (['no', 'n'].includes(answer)) throw cancel
-    else line('  Choose 1–5, A, yes or no.')
+    else line('  Choose ' + editable + ', A, yes or no.')
   }
   for (const [key,value] of Object.entries(plan())) process.stdout.write(key + '=' + value + '\n')
 }
