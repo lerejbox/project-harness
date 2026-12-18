@@ -11,7 +11,10 @@ Use this template for writing the PR body:
 
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>
-- **Bug review:** the last line `scripts/bug-review` printed: the reviewer, its version and the finding count.
+- **Bug review:** for a completed Bug review, copy the last line of `scripts/bug-review`. If wholly or partly skipped, omit this line and use Reviews skipped.
+- **Reviewed range:** copy the merge-base and head SHAs for each independent report (including Bug and each refuter) and any skip record. List reviewers sharing a range together.
+- **Reviews skipped:** copy every step 4 skip record for the current range with reviewer, scope and verbatim refusal. Include retained findings. For Security use step 6, identifying unverified findings separately. Label any earlier skips historical and keep them outside Evidence.
+- **Check and Harness:** mark pending for each new head SHA. After verification replace pending with both results and run links for that SHA.
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
 - **Decided along the way:** <optional: each review finding rejected and each merge conflict resolved, with why>
