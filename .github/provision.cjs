@@ -245,13 +245,15 @@ function loadManaged(dir,run) {
   return {previous,target,read,old}
 }
 
-function provision(dir,name,choices,run,allowDownloads=false,mode) {
+function provision(dir,project,choices,run,allowDownloads=false,mode) {
   const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
-  if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
   const files = {[policy]:json(choices)}
   const {previous,target,read,old}=loadManaged(dir,run)
   const saved=JSON.parse(previous.get(receipt)??'{}')
+  // Package names and environment ownership outlive edits to the display name.
+  const name=saved.project??project
+  if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
   const inactive={}
   const retained=[]
   const environments={}
@@ -373,6 +375,7 @@ function provision(dir,name,choices,run,allowDownloads=false,mode) {
       }
     }
     const hashes=Object.fromEntries([...Object.entries(files).map(([f,text])=>[f,hash(text)]),...retained])
+    hashes.project=name
     // Keep receipts anchored to the starting rules so clearing exceptions also verifies.
     for (const file of ['.importlinter',knownCycles])
       if (file in files && previous.has(file)) files[file]=previous.get(file)
