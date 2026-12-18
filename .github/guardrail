@@ -197,13 +197,13 @@ function shell(text, base = start) {
   let words = []
   let redirect = false
   for (const token of [...tokens, ';']) {
-    if (/^>&[0-9]+$/.test(token)) continue
     if (redirect) {
-      if (/^[;&|\n]$/.test(token)) block('missing redirection target')
+      if (token.startsWith('>') || /^[;&|\n]$/.test(token)) block('missing redirection target')
       checkPath(unquote(token), dir)
       redirect = false
       continue
     }
+    if (/^>&[0-9]+$/.test(token)) continue
     if (token === '>' || token === '>>') {
       redirect = true
       continue
@@ -220,7 +220,12 @@ function shell(text, base = start) {
     if (!args.length) continue
     if (/(^|[\\/])(?:ba|da|z)?sh(?:\.exe)?$/i.test(args[0])) {
       const option = args.findIndex(arg => /^-[a-z]*c[a-z]*$/i.test(arg))
-      if (option !== -1) shell(args[option + 1], dir)
+      if (option !== -1) {
+        const script = raw[raw.length - args.length + option + 1]
+        if (!script) block('missing shell command')
+        // Only the outer quotes belong to this shell. The nested shell needs the rest.
+        shell(script.replace(/^(['"])(.*)\1$/s, '$2'), dir)
+      }
     }
     if (/^(python[\d.]*|node|ruby|perl)(\.exe)?$/i.test(args[0])) {
       const code = args.slice(1).join(' ')
