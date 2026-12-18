@@ -257,6 +257,11 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
   const inactive={}
   const retained=[]
   const environments={}
+  function checkOwner({folder,marker,identity}) {
+    const info=fs.lstatSync(target(folder),{throwIfNoEntry:false})
+    if (info && (!info.isDirectory() || read(marker)!==identity))
+      throw Error('Move the existing '+folder+' environment before preparing tools.')
+  }
   for (const [lang,folder,manifest,lockfile] of [
     ['python','.venv','pyproject.toml','uv.lock'],
     ['typescript','node_modules','package.json','package-lock.json']
@@ -279,10 +284,8 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
         previous.set(file,text)
       }
     }
-    const info=fs.lstatSync(target(folder),{throwIfNoEntry:false})
-    if (info && (!info.isDirectory() || read(marker)!==identity))
-      throw Error('Move the existing '+folder+' environment before preparing tools.')
     environments[lang]={folder,marker,identity}
+    checkOwner(environments[lang])
   }
   const next=managed(selected)
   const paused={}
@@ -392,8 +395,10 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
         if (file!==policy && file!==receipt) replace(file,text)
       // Each restore owns its directory even when a later command fails and
       // the new policy and manifests roll back.
-      if (!prepareOnly) for (const [{folder,marker,identity},...args] of restore) {
+      if (!prepareOnly) for (const [environment,...args] of restore) {
+        checkOwner(environment)
         command(dir,...args)
+        const {folder,marker,identity}=environment
         if (!fs.lstatSync(target(folder),{throwIfNoEntry:false})?.isDirectory()) continue
         if (read(marker)===null) fs.writeFileSync(target(marker),identity,{flag:'wx'})
       }
