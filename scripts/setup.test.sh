@@ -425,6 +425,7 @@ out=$(new_project tsproj --language typescript) || fail "setup --language typesc
   set -e
   cd "$work/tsproj"
   # Stage a change to the installed reviewer alongside application code.
+  test -s .github/review-declaration && test -s .github/review-declaration.json || exit 1
   for file in .github/review-declaration*; do
     sed '1s/^/ /' "$file" > "$work/edit"
     mv "$work/edit" "$file"
@@ -432,10 +433,10 @@ out=$(new_project tsproj --language typescript) || fail "setup --language typesc
   echo 'export const count = 1;' > app.cjs
   git add .github/review-declaration* app.cjs
   mkdir "$work/formatter"
-  printf '%s\n' '#!/usr/bin/env bash' 'echo "$*"' > "$work/formatter/npx"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$calls"' > "$work/formatter/npx"
   chmod +x "$work/formatter/npx"
-  PATH="$work/formatter:$PATH" bash .githooks/pre-commit > "$work/formatted"
-  grep -Fxq -- '--no -- prettier --write --log-level warn -- app.cjs' "$work/formatted" || {
+  calls="$work/formatted" PATH="$work/formatter:$PATH" bash .githooks/pre-commit
+  [ "$(cat "$work/formatted")" = '--no -- prettier --write --log-level warn -- app.cjs' ] || {
     cat "$work/formatted" >&2
     exit 1
   }
