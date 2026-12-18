@@ -265,6 +265,9 @@ out=$(cd "$work/duplicate" && bash "$setup" --new --release v9.8.6 --release v9.
 grep -q 'one release tag' <<< "$out" && [ ! -e "$work/duplicate/AGENTS.md" ] ||
   fail "ambiguous release reached project files or lacked guidance"
 
+out=$(cd "$work" && bash "$setup" --existing --pre-commit no --yes 2>&1) && fail "release option reached adoption"
+grep -q 'release installations' <<< "$out" || fail "adoption did not reject release-only options"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
