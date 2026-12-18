@@ -710,6 +710,32 @@ test('Python cycle proof excludes project ignores while regular checks keep them
   }
 })
 
+test('the cycle proof follows the Python root and project checks keep the actual layer contract',t=>{
+  const {dir,put}=project(t,{...choices(['python']),boundaries:['python']},
+    ['pyproject.toml','uv.lock','ledger/__init__.py','ledger/ui.py','ledger/store.py'])
+  put('.importlinter','[importlinter]\nroot_package = ledger\n[importlinter:contract:cycles]\n'+
+    'name = No sibling cycles\ntype = acyclic_siblings\nancestors = ledger\n'+
+    '[importlinter:contract:layers]\nname = UI above storage\ntype = layers\nlayers =\n    ledger.ui\n    ledger.store\n')
+  put('inert.cjs',`
+    const fs=require('node:fs'),path=require('node:path')
+    require('node:child_process').spawnSync=(_,args,{cwd})=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      const read=file=>fs.readFileSync(path.join(cwd,file),'utf8')
+      const config=read('.importlinter')
+      const proof=fs.existsSync(path.join(cwd,'ledger/b.py'))
+      if(!config.includes('ancestors = ledger') || config.includes('type = layers')===proof) throw Error()
+      if(!proof && !fs.existsSync(path.join(cwd,'ledger/ui.py'))) throw Error()
+      const broken=proof && read('ledger/b.py').includes('import')
+      return {status:broken?1:0,stdout:'No sibling cycles '+(broken?'BROKEN':'KEPT')}
+    }
+  `)
+  for(const stage of ['prove','boundaries']) {
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],{cwd:dir,encoding:'utf8'})
+    assert.equal(result.status,0,result.stderr)
+  }
+})
+
 test('boundaries run locally with commit checks off and ignore the other language', t=>{
   const c={...choices(['python','typescript'],'lint'),commit:false,boundaries:['python']}
   const {dir}=project(t,c,['app/__init__.py','app/a.py','b.ts','.importlinter','pyproject.toml','uv.lock'])

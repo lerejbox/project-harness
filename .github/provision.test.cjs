@@ -845,6 +845,49 @@ test('verification accepts TypeScript known cycles without trusting edited JavaS
   assert.match(verify(dir).stderr,/\.dependency-cruiser\.cjs/)
 })
 
+test('a renamed Python package can add both example contracts without changing the cycle rule',t=>{
+  const {dir,apply,read}=fixture(t)
+  const selected={...policy(['python']),boundaries:['python']}
+  apply(selected)
+  const original=read('.importlinter')
+  const rules=original.replace('root_package = app','root_package = ledger')
+    .replace('ancestors = app','ancestors = ledger')+`
+ignore_imports =
+    ledger.store -> ledger.ui
+
+[importlinter:contract:layers]
+name = UI above storage
+type = layers
+layers =
+    ledger.ui
+    ledger.store
+
+[importlinter:contract:api]
+name = Enter through the API
+type = protected
+protected_modules = ledger.internal
+allowed_importers = ledger.api
+`
+  const write=data=>fs.writeFileSync(path.join(dir,'.importlinter'),data)
+  write(rules)
+  const off=policy([])
+  for (const choice of [selected,off,off,selected]) {
+    const result=verify(dir)
+    assert.equal(result.status,0,result.stderr)
+    apply(choice)
+    assert.equal(read('.importlinter'),rules)
+  }
+  for (const bad of [rules.replace('ancestors = ledger','ancestors = app'),
+    rules.replace('acyclic_siblings','layers'),rules.replace('ledger.store ->','ledger.* ->'),
+    rules.replace('contract:api','contract:cycles'),rules.replace('type = protected','type = other'),
+    rules+'unmatched_ignore_imports_alerting = none\n']) {
+    write(bad)
+    assert.match(verify(dir).stderr,/\.importlinter/)
+  }
+  write(original)
+  assert.equal(verify(dir).status,0)
+})
+
 test('verification allows only explicit Python ignore_imports in the cycle contract',t=>{
   const {dir,apply,read}=fixture(t)
   const file='.importlinter'
