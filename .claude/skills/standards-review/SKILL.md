@@ -134,9 +134,9 @@ Assign each finding to a separate fresh sub-agent. Run at most three security re
 
 ### 6. Aggregate
 
-Label each report (including Bug and each refuter) with the reviewed range. Include every skip record. Stop on missing or conflicting provenance.
+Label the level decision, local proof and each report (including Bug and each refuter) with the reviewed range. Include every skip record. Stop on missing or conflicting provenance.
 
-**Range check.** For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Stop if the branch is missing, differs or cannot be verified. Recompute `git merge-base <original-expression> HEAD` and `git rev-parse HEAD` from live refs. Compare both endpoints with every current report and skip record. A tip change alone leaves a matching range valid. If either endpoint changed, move stale results and skips to history under their original range and repeat affected reviews from step 1. Stop if the range is uncertain.
+**Range check.** For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Stop if the branch is missing, differs or cannot be verified. Recompute `git merge-base <original-expression> HEAD` and `git rev-parse HEAD` from live refs. Compare both endpoints with all current evidence, including skips. A tip change alone leaves a matching range valid. Stop if the range is uncertain. If either endpoint changed, archive the old evidence under its original range and restart at step 1 to reassess the diff and repeat all assignments required for the new range.
 
 Present `## Standards`, `## Issue`, `## Bug` (when requested) and `## Security` separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
 
