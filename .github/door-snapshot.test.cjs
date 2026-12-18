@@ -1,0 +1,48 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { scopeOf } = require('./door.cjs')
+const { snapshot } = require('./door-snapshot.cjs')
+
+const head = 'a'.repeat(40), tip = 'b'.repeat(40), mergeBase = 'c'.repeat(40)
+const repo = 'org/project'
+const pull = {
+  number: 7, state: 'open', draft: true, user: { login: 'author' },
+  head: { sha: head, ref: 'topic', repo: { full_name: 'fork/project' } },
+  base: { sha: tip, ref: 'main', repo: { full_name: repo } },
+  labels: [{ name: 'two-way-door' }, { name: 'docs' }]
+}
+
+function read({ paths = 'src/a\0', harness = '' } = {}) {
+  return snapshot(7, ['worker'], (command, args, input) => {
+    if (command === 'gh') {
+      if (args.join(' ') === 'repo view --json nameWithOwner') return JSON.stringify({ nameWithOwner: repo })
+      if (args[0] === 'api' && args[1] === 'repos/org/project/pulls/7') return JSON.stringify(pull)
+      if (args.join(' ') === 'api repos/org/project/issues/7/events --paginate --slurp') return '[[]]'
+    }
+    if (command === 'git') {
+      assert.equal(args[0], '--no-lazy-fetch')
+      if (args.includes('--is-shallow-repository')) return 'false\n'
+      if (args.includes('merge-base') && args.slice(-2).join(' ') === tip + ' ' + head) return mergeBase + '\n'
+      if (args.includes('diff') && args.includes('--no-renames') && args.includes('-z') &&
+          args.slice(-3).join(' ') === mergeBase + ' ' + head + ' --') return paths
+      if (args.includes('ls-tree')) return ''
+    }
+    if (command === 'bash') {
+      assert.deepEqual(args, ['.github/harness-files.sh'])
+      assert.equal(input, paths.replaceAll('\0', '\n'))
+      return harness
+    }
+    assert.fail('unexpected command ' + command + ' ' + args.join(' '))
+  })
+}
+
+test('an open fork draft without an issue yields a manual review scope', () => {
+  const s = read()
+  assert.match(s.generation, /^[a-f0-9]{64}$/)
+  assert.deepEqual(scopeOf(s), {
+    repo, pr: 7, author: 'author', implementers: ['worker'], head, base: 'main', tip,
+    mergeBase, generation: s.generation, definitions: [], scope: 'application'
+  })
+  assert.deepEqual(s.labels, ['docs', 'two-way-door'])
+  assert.deepEqual([s.state, s.draft, s.auto], ['open', true, false])
+})
