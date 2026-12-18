@@ -664,9 +664,84 @@ EOF
   prove "Tests (vitest)" "$ts_tests" setup-canary.test.js $'import { expect, test } from "vitest";\ntest("canary", () => expect(1).toBe(2));'
 }
 
+wire_catalogue() {
+  local file hash plan settings digest ci="" enabled
+  [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
+  case "$1" in
+    catalogue)
+      [ -s .github/tooling-files.json ] && [ -s .github/tooling.json ] ||
+        die "Restore the recorded tooling files before retrying."
+      [ -n "$tooling_policy" ] || tooling_policy=$(cat .github/tooling.json)
+      for file in $language_files; do
+        hash=$(git hash-object "$file") && grep -Fxq "$hash $file" .github/harness-configured ||
+          die "Review changes to $file before configuring tooling."
+      done ;;
+    "") for file in $language_files; do
+          cmp -s "$template_dir/$file" "$file" || die "Review $file before configuring tooling."
+        done ;;
+    *) die "Review existing language checks before changing tool sets." ;;
+  esac
+  plan=$(printf '%s' "$tooling_policy" | node .github/tooling.cjs plan) ||
+    die "Supply explicit tooling choices."
+  enabled=$(printf '%s' "$tooling_policy" | node -e '
+    const policy = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
+    console.log(policy.commit ? "yes" : "no")
+  ') || die "Check the commit choice."
+  [ "$enabled" = no ] || [ "$pre_commit" = yes ] ||
+    die "Resolve the conflicting commit choices before configuring tooling."
+  case "$plan" in *'"python":'*) command -v uv >/dev/null || die "Install uv for the approved Python checks." ;; esac
+  case "$plan" in *'"typescript":'*) command -v npm >/dev/null || die "Install npm for the approved TypeScript checks." ;; esac
+  printf '%s' "$tooling_policy" | node .github/provision.cjs "$(slug "$name")" ||
+    die "Tooling preparation failed. Restore the local dependencies before retrying."
+  digest=$(git hash-object .github/tooling.json) || die "Cannot record the tooling choices."
+  if [ "$1" = catalogue ]; then
+    grep -Fxq "# setup: catalogue $digest" scripts/check && return 0
+    for file in scripts/check .githooks/pre-commit .github/harness-paths .github/workflows/check.yml; do
+      cat "$template_dir/$file" > "$file" || die "Cannot restore $file from the release."
+    done
+  fi
+  settings=$(printf '%s' "$plan" | node -e '
+    const plan = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
+    for (const config of Object.values(plan).flatMap(entry => entry.configs)) console.log(config)
+  ') || die "Cannot read the selected tooling settings."
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    [ -s "$file" ] || die "Restore $file before wiring checks."
+    register_check_settings "$file"
+  done <<< "$settings"
+  case "$plan" in *'"python":'*)
+    append_missing_lines .gitignore ".venv/" "__pycache__/" || die "Cannot ignore the Python environment."
+    ci="$uv_ci_step" ;;
+  esac
+  case "$plan" in *'"typescript":'*)
+    append_missing_lines .gitignore "node_modules/" || die "Cannot ignore npm dependencies."
+    ci="${ci:+$ci
+}$npm_ci_step --ignore-scripts --no-audit --no-fund" ;;
+  esac
+  ci="      - name: Check tooling choices before restoring dependencies
+        run: git hash-object .github/tooling.json | grep -Fxq $digest
+$ci"
+  printf '%s\n' "$ci" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
+  if [ "$enabled" = yes ]; then
+    insert_after .githooks/pre-commit "$hook_marker" <<'HOOK' || die "Cannot wire staged checks."
+node .github/tooling.cjs commit || fail=1
+HOOK
+  fi
+  insert_after scripts/check "$check_marker" <<CHECK || die "Cannot wire CI checks."
+# setup: catalogue $digest
+if [ -n "\${CI:-}" ]; then
+  node .github/tooling.cjs ci || problem "Restore the enabled application checks."
+fi
+CHECK
+}
+
 set_language() {
   local wired
   wired=$(current_language)
+  if [ -n "$release" ] && [ "$mode" != existing ] && { [ -n "$tooling_policy" ] || [ "$wired" = catalogue ]; }; then
+    wire_catalogue "$wired"
+    return
+  fi
   [ "$language" = other ] || [ -n "$wired" ] && return 0
   "wire_$language"
 }
@@ -838,7 +913,9 @@ ask_choices() {
   ask name "Project name" "$(current_name || { $before_repo && say "${repo##*/}"; } || basename "$(pwd)")"
   ask description "One sentence: what is this project?" "$(current_description || true)"
   wired=$(current_language)
-  if [ -n "$wired" ]; then
+  if [ -n "$release" ] && [ "$mode" != existing ] && [ -n "$tooling_policy" ]; then
+    language=catalogue
+  elif [ -n "$wired" ]; then
     [ -z "$language" ] || [ "$language" = "$wired" ] || say "Language: already set up for $wired; change its tools by hand."
     language=$wired
   elif [ "$mode" = existing ]; then
@@ -874,7 +951,7 @@ apply_choices() {
   local previous_language
   previous_language=$(current_language)
   set_language
-  if [ -n "$release" ] && [ -z "$previous_language" ] && [ -n "$(current_language)" ]; then
+  if [ -n "$release" ] && { [ -z "$previous_language" ] || [ "$previous_language" = catalogue ]; } && [ -n "$(current_language)" ]; then
     local file hash
     for file in $language_files; do
       hash=$(git hash-object "$file") || die "Cannot record $file."
@@ -1077,6 +1154,7 @@ first_check() {
 }
 
 start_new_project() {
+  local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
   require_empty_clone
   skills=${skills:-none}
   validate_selection
@@ -1097,7 +1175,11 @@ start_new_project() {
   local sha
   sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
   local record
-  for record in .github/harness-version "$choices_file" .github/workflows/check.yml scripts/setup; do
+  local records=()
+  if [ "$(current_language)" = catalogue ]; then
+    records+=(.github/tooling.json .github/tooling-files.json .github/harness-configured)
+  fi
+  for record in .github/harness-version "$choices_file" .github/workflows/check.yml scripts/setup "${records[@]}"; do
     (set -o pipefail
      git show "$sha:$record" 2>/dev/null | cmp -s - "$record") ||
       die "The initial commit lacks the expected $record. Inspect Git ignore rules and the commit. Nothing was pushed."
@@ -1115,6 +1197,7 @@ start_new_project() {
 }
 
 reconfigure() {
+  local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
   local before after
   ask_choices
   check_language_prerequisites
