@@ -373,6 +373,11 @@ cp "$work/notes" "$doors" || exit 1
 out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail;Publish packages" --yes 2>&1 </dev/null) ||
   fail "setup rejected the same doors without a space after the separator: $out"
 cmp -s "$work/notes" "$doors" || fail "repeating the same list changed the hand-written document"
+printf '%s\n' '# Delivery' '- Deploy; notify customers' > "$work/notes" || exit 1
+cp "$work/notes" "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Deploy;notify customers" --yes 2>&1 </dev/null) &&
+  fail "setup treated one hand-written door as two selected doors"
+cmp -s "$work/notes" "$doors" || fail "setup replaced the single door"
 rm -f "$doors" || exit 1
 
 mkdir "$doors" || exit 1
