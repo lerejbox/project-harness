@@ -23,11 +23,11 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
 check_edit_rules() {
   local settings="$1/.claude/settings.json"
-  if grep -E '"(Edit|Write)([(]|")' "$settings"; then
-    fail "$settings gained a harness edit rule"
-  elif [ "$?" -ne 1 ]; then
-    fail "could not check $settings"
-  fi
+  node -e '
+    const {deny, ask = [], allow = []} = require(process.argv[1]).permissions
+    if (!deny.includes("Edit(**/.github/guardrail)") || deny.includes("Edit(**/AGENTS.md)") ||
+        [...ask, ...allow].some(rule => rule.startsWith("Edit("))) process.exit(1)
+  ' "$settings" || fail "expected enforcement denials without edit prompts in $settings"
 }
 
 # Git with no user or system config, so results do not depend on this machine.
@@ -383,6 +383,7 @@ has_tool_set() {
   for file in $3; do
     case "$file" in package.json | pyproject.toml) continue ;; esac
     grep -qxF "$file" "$repo/.github/harness-paths" || fail "$language: $file is not in .github/harness-paths"
+    grep -qF "Edit(**/$file)" "$repo/.claude/settings.json" || fail "$language: missing deny for $file"
   done
   check_edit_rules "$repo"
   grep -qF -- "$4" "$repo/scripts/check" || fail "$language: scripts/check does not run: $4"
@@ -453,7 +454,8 @@ else
   [ "$(git -C "$repo" branch --show-current)" = adopt-harness ] || fail "setup --existing did not work on an adopt-harness branch"
   [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
-  jq -e '.permissions == {"allow":["Bash(npm test)"],"ask":["Edit(private/**)"]}' "$repo/.claude/settings.json" >/dev/null 2>&1 \
+  jq -e '.permissions | .allow == ["Bash(npm test)"] and .ask == ["Edit(private/**)"] and
+    (.deny | contains(["Edit(**/scripts/check)", "Edit(**/ruff.toml)"]))' "$repo/.claude/settings.json" >/dev/null 2>&1 \
     || fail "existing: setup changed the project's permissions"
   grep -q "git-guardrail.sh" "$repo/.claude/settings.json" || fail "existing: .claude/settings.json did not gain the git guardrail hook"
   [ "$(grep -cx "node_modules/" "$repo/.gitignore")" -eq 1 ] && grep -qx '\*.pem' "$repo/.gitignore" \
