@@ -466,6 +466,21 @@ test('a mixed install retries after Python succeeds and npm fails',t=>{
   assert.match(read('package.json'),/prettier/)
 })
 
+test('an environment added during Python sync stops the following npm restore',t=>{
+  const {dir,apply,run,read,calls}=fixture(t)
+  const selected=policy(['python','typescript'],'format')
+  assert.throws(()=>apply(selected,(cwd,tool,args)=>{
+    if (args[0]==='sync') {
+      fs.mkdirSync(path.join(dir,'node_modules'))
+      fs.writeFileSync(path.join(dir,'node_modules','local'),'keep')
+    }
+    return run(cwd,tool,args)
+  }),/node_modules/)
+  assert.equal(calls.some(call=>call[1]==='ci'),false)
+  assert.equal(read('node_modules/local'),'keep')
+  assert.equal(fs.existsSync(path.join(dir,'node_modules','.harness-owner')),false)
+})
+
 test('128 policies prepare exactly the requested direct dependencies and settings',t=>{
   for (const languages of [[],['python'],['typescript'],['typescript','python']]) {
     for (const commit of [false,true]) for (let mask=0;mask<16;mask++) {
