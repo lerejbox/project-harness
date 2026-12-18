@@ -226,6 +226,12 @@ out=$(new_project enabledcaps --capabilities 3>"$work/enabled") || fail "enabled
 grep -qx 'required_checks=verified' "$work/enabled" && grep -qx 'dependabot=verified' "$work/enabled" ||
   fail "confirmed remote protections missing"
 
+for flag in --command-guardrails --protected-files; do
+  out=$(new_project "deny$flag" "$flag" no --capabilities 3>"$work/denied") && fail "silently changed mandatory enforcement"
+  grep -qx "$(echo "${flag#--}" | tr - _)=unsupported" "$work/denied" &&
+    grep -qx 'result=failed' "$work/denied" && [ ! -e "$work/deny$flag/AGENTS.md" ] || fail "missing safe refusal for $flag"
+done
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
