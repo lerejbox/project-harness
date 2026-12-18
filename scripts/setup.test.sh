@@ -113,7 +113,7 @@ case "$1" in
         [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] || exit 2
         [[ "$*" = *"ref=main"* ]] || exit 3
         echo 155; exit 0 ;;
-      *actions/runs/155/jobs*)
+      *actions/runs/155/attempts/1/jobs*)
         echo "Check success"; exit 0 ;;
       *actions/runs/155*)
         printf '155 workflow_dispatch .github/workflows/check.yml main %s completed success 1\n' "${GH_STUB_HEAD:-$(git rev-parse HEAD)}"
@@ -225,7 +225,7 @@ for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Se
   grep -qF "$step" <<< "$out" || fail "missing Orca owner step: $step"
 done
 [ "$(grep -c 'actions/workflows/check.yml/dispatches' "$GH_LOG")" = 1 ] &&
-  grep -q 'actions/runs/155/jobs' "$GH_LOG" &&
+  grep -q 'actions/runs/155/attempts/1/jobs' "$GH_LOG" &&
   grep -q 'Check run 155 passed' <<< "$out" || fail "missing exact Check dispatch or result"
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
