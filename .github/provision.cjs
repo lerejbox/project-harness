@@ -1,7 +1,7 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const {plan} = require('./tooling.cjs')
+const {plan,knownCycles,projectRules,validRules} = require('./tooling.cjs')
 const {managedFiles} = require('./managed-files.cjs')
 const policy = '.github/tooling.json'
 const json = obj => JSON.stringify(obj,null,2)+'\n'
@@ -33,14 +33,18 @@ ancestors = app
 # protected_modules = app.internal
 # allowed_importers = app.api
 `,
-  '.dependency-cruiser-known-violations.json': '[]\n',
+  [knownCycles]: '[]\n',
+  [projectRules]: '[]\n',
   '.dependency-cruiser.cjs': `module.exports = {
   forbidden: [
     { name: 'no-cycles', severity: 'error', from: {}, to: { circular: true } },
-    // Start with layers in a flat project.
-    // { name: 'storage-below-ui', severity: 'error', from: { path: '^src/store' }, to: { path: '^src/ui' } },
-    // Then allow only the public entry point to reach internals.
-    // { name: 'through-api', severity: 'error', from: { pathNot: '^src/api[.]ts$' }, to: { path: '^src/internal/' } },
+    // Add reviewed rules to the JSON array in ${projectRules}. Keep this file unchanged.
+    // In a flat project start with layers, then restrict access to internals.
+    // [
+    //   {"name":"storage-below-ui","severity":"error","from":{"path":"^src/store"},"to":{"path":"^src/ui"}},
+    //   {"name":"through-api","severity":"error","from":{"pathNot":"^src/api[.]ts$"},"to":{"path":"^src/internal/"}}
+    // ]
+    ...require('./${projectRules}')
   ],
   options: { doNotFollow: { path: 'node_modules' }, tsPreCompilationDeps: true }
 }
@@ -180,7 +184,7 @@ function pythonBaseline(text) {
     rest===original.replace('# ignore_imports =\n#     app.store -> app.ui\n','').trimEnd()
 }
 
-const knownCycles='.dependency-cruiser-known-violations.json'
+const editableBoundaries=['.importlinter',knownCycles,projectRules]
 function typescriptBaseline(text) {
   let entries
   try { entries=JSON.parse(text) } catch { return false }
@@ -220,6 +224,11 @@ function loadManaged(dir,run) {
       if (!typescriptBaseline(previous.get(knownCycles)))
         throw Error('List no-cycles violations with from, to and rule.name in '+knownCycles+'.')
       changed.delete(knownCycles)
+    }
+    if (changed.has(projectRules)) {
+      if (!validRules(previous.get(projectRules)))
+        throw Error('Use the error rules shown in .dependency-cruiser.cjs for '+projectRules+'.')
+      changed.delete(projectRules)
     }
     if (changed.has('package.json') && changed.has('package-lock.json') &&
         npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages,true)===hashes.npm) {
@@ -288,7 +297,7 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) 
   }
   const next=managed(selected)
   const paused={}
-  for (const file of ['.importlinter',knownCycles]) {
+  for (const file of editableBoundaries) {
     const prior=saved.paused?.[file]
     if (!next.has(file)) {
       if (previous.has(file) && previous.get(file)!==templates[file])
@@ -374,7 +383,7 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) 
     const hashes=Object.fromEntries([...Object.entries(files).map(([f,text])=>[f,hash(text)]),...retained])
     hashes.project=name
     // Keep receipts anchored to the starting rules so clearing exceptions also verifies.
-    for (const file of ['.importlinter',knownCycles])
+    for (const file of editableBoundaries)
       if (file in files && previous.has(file)) files[file]=previous.get(file)
     if (Object.keys(paused).length) hashes.paused=paused
     if (Object.keys(inactive).length) hashes.inactive=inactive

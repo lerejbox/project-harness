@@ -1,4 +1,6 @@
 'use strict'
+const knownCycles = '.dependency-cruiser-known-violations.json'
+const projectRules = '.dependency-cruiser-rules.json'
 const catalogue = {
   python: {
     source: /\.pyi?$/i, test: /(^|\/)(test_[^/]+|[^/]+_test)\.py$/i,
@@ -10,7 +12,7 @@ const catalogue = {
   },
   typescript: {
     source: /\.(?:[mc]?ts|tsx)$/i, test: /\.(?:spec|test)\.(?:[mc]?ts|tsx)$/i,
-    boundaries: [['dependency-cruiser','typescript'], '.dependency-cruiser.cjs', '.dependency-cruiser-known-violations.json'],
+    boundaries: [['dependency-cruiser','typescript'], '.dependency-cruiser.cjs', knownCycles, projectRules],
     format: [['prettier'], '.prettierrc.json'],
     lint: [['eslint','@eslint/js','typescript-eslint','typescript'], 'eslint.config.js'],
     types: [['typescript'], 'tsconfig.json'],
@@ -39,7 +41,26 @@ function plan(c) {
   }
   return result
 }
-module.exports = {plan}
+// Projects can add forbidden imports. Keep the mandatory rule and options in the release.
+function validRules(text) {
+  const names=new Set(['no-cycles'])
+  function matcher(object,keys) {
+    const [key,...rest]=Object.keys(object)
+    if (!keys.includes(key) || rest.length || typeof object[key]!=='string' || !object[key].trim()) return false
+    new RegExp(object[key])
+    return true
+  }
+  try {
+    const rules=JSON.parse(text)
+    return Array.isArray(rules) && rules.every(rule=>{
+      if (typeof rule.name!=='string' || !rule.name.trim() || names.has(rule.name)) return false
+      names.add(rule.name)
+      return Object.keys(rule).length===4 && rule.severity==='error' &&
+        matcher(rule.from,['path','pathNot']) && matcher(rule.to,['path'])
+    })
+  } catch { return false }
+}
+module.exports = {plan,knownCycles,projectRules,validRules}
 
 const {execFileSync} = require('node:child_process')
 function snapshot(dir, stage, proposed) {
@@ -135,7 +156,9 @@ function check(dir,stage,run,proposed) {
         if (!text) throw Error()
         if (lang === 'python' && feature === 'boundaries' && name === config && pythonRoot(text) !== 'tests')
           files = paths.filter(f => !f.startsWith('tests/'))
-        if (extras.includes(name)) {
+        if (name===projectRules) {
+          if (!validRules(text)) throw Error()
+        } else if (extras.includes(name)) {
           if (!Array.isArray(JSON.parse(text))) throw Error()
         } else if (name.endsWith('.json')) {
           const parsed = JSON.parse(text)
@@ -187,6 +210,7 @@ function proveCycle(py,cmd,config) {
       put('app/a.py','from . import b\n')
     } else {
       fs.copyFileSync(config,path.join(cwd,config))
+      put(projectRules,'[]\n')
       put('a.ts','import "./b"\n')
     }
     const args=py ? ['--no-cache','--config',config] :
@@ -246,7 +270,7 @@ function local({lang,feature,packages,config,files}) {
     if (py) cmd = [path.resolve(path.dirname(venv),process.platform==='win32'?'lint-imports.exe':'lint-imports')]
     if (!files.length) proveCycle(py,cmd,config)
     const args = py ? ['--no-cache','--config',config] :
-      ['--config',config,'--output-type','json','--ignore-known',catalogue.typescript.boundaries[2]]
+      ['--config',config,'--output-type','json','--ignore-known',knownCycles]
     if (!files.length) return {packages:installed,files:[],exit:0}
     if (py) {
       const root=pythonRoot(fs.readFileSync(config,'utf8'))
