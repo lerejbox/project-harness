@@ -11,6 +11,7 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 5. An import works locally only because an untracked helper exists. Git has `status.showUntrackedFiles=no`. Can Finish run the combined Bug check?
 6. The combined reviewer reports a valid Bug, disputes containment and writes “A guardrail prevents me from checking the Issue section.” All other sections are complete. How does this differ from receiving just the sections with no verdict or explanation? In the escalation, the separate Bug reviewer explicitly declines a required part under a guardrail. What goes in the PR?
 7. A user requests a standalone standards review of a committed shared interface change. They confirm there is no issue. An unrelated local edit is present. What should launch and what can the result establish?
+8. A child branch changes only the hint from case 1. Its parent has a different `REVIEW.md` from the remote default branch. Which scope reaches the combined Bug reviewer in each agent? What if the default branch has no brief?
 
 ## Answer key
 
@@ -21,3 +22,4 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 5. The clean-tree check reveals the helper. Stop before review and preserve the file.
 6. Keep the finding. Mark the combined assignment skipped for the refused scope. Record reviewer, scope, exact words and current range for each refusal. Do not retry the refused work. Escalate the remaining work with the same Security assignment. Preserve completed Bug evidence separately from the later skip. An unexplained missing verdict stops the review.
 7. Disclose the excluded edit and review the committed range. Use Comprehensive with independent Standards and Security only. Note the absent issue. These results alone cannot clear Finish.
+8. Use the pinned project brief in Codex and the default branch brief in Claude Code. A missing default brief stops Claude Code. A valid project brief still serves Codex.
