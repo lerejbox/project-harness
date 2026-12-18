@@ -1187,6 +1187,16 @@ grep -Fq 'first Check (unconfirmed this run)' <<< "$out" || fail "rerun did not 
 [ -z "$(git -C "$work/typed" status --porcelain)" ] || fail "accepting saved choices changed files"
 [ "$(grep -c 'check.yml/dispatches' "$GH_LOG")" = 1 ] || fail "saved wizard dispatched again"
 
+# Accepting a saved wizard needs no more input even if a door contains a semicolon.
+typed_doors="$work/typed/docs/agents/one-way-doors.md"
+printf '%s\n' '# Notifications' '- Deploy; notify customers' '  - Include the migration notes' > "$work/typed-original" || exit 1
+cp "$work/typed-original" "$typed_doors" || exit 1
+out=$(cd "$work/typed" && printf 'yes\n' | bash scripts/setup 2>&1) ||
+  fail "saved wizard asked for another answer after confirmation: $out"
+grep -Eq 'One-way doors[[:space:]]+Keep docs/agents/one-way-doors\.md' <<< "$out" ||
+  fail "saved wizard did not show the door document it would keep: $out"
+cmp -s "$work/typed-original" "$typed_doors" || fail "saved wizard rewrote a hand-edited door"
+
 # --- Rerunning setup to change a choice -------------------------------------------
 
 # Nothing to change: no files to review, and the ruleset setup added is not asked for again.
