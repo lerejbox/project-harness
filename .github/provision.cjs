@@ -6,6 +6,45 @@ const policy = '.github/tooling.json'
 const json = obj => JSON.stringify(obj,null,2)+'\n'
 
 const templates = {
+  '.importlinter': `[importlinter]
+root_package = app
+
+[importlinter:contract:cycles]
+name = No sibling cycles
+type = acyclic_siblings
+ancestors = app
+# For an existing cycle, list only the reviewed edge under this contract.
+# ignore_imports =
+#     app.store -> app.ui
+
+# In a flat package, add layers first. Higher layers may import lower ones.
+# [importlinter:contract:layers]
+# name = UI above storage
+# type = layers
+# layers =
+#     app.ui
+#     app.store
+
+# Once a public entry point exists, restrict access to internals.
+# [importlinter:contract:api]
+# name = Enter through the API
+# type = protected
+# protected_modules = app.internal
+# allowed_importers = app.api
+`,
+  '.dependency-cruiser-known-violations.json': '[]\n',
+  '.dependency-cruiser.cjs': `module.exports = {
+  forbidden: [
+    { name: 'no-cycles', severity: 'error', from: {}, to: { circular: true } },
+    // Start with layers in a flat project.
+    // { name: 'storage-below-ui', severity: 'error', from: { path: '^src/store' }, to: { path: '^src/ui' } },
+    // Then allow only the public entry point to reach internals.
+    // { name: 'through-api', severity: 'error', from: { pathNot: '^src/api[.]ts$' }, to: { path: '^src/internal/' } },
+  ],
+  options: { doNotFollow: { path: 'node_modules' }, tsPreCompilationDeps: true }
+}
+`,
+
   "ruff.toml": `[lint]
 select = [
   "F",     # undefined names, unused imports and variables
