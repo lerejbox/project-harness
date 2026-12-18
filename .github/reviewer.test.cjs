@@ -124,6 +124,20 @@ test('launch rejects malformed or ambiguous evidence without echoing it', t => {
   reject(JSON.stringify({ observed: { ...observed, model: 'private-marker' }, session: { model: 'other' } }))
 })
 
+test('missing inherited settings never mask invalid evidence or another mismatch', t => {
+  const observed = { provider: 'claude', axis: 'Standards', id: 'fresh' }
+  const args = ['launch', 'claude', '-', 'claude', 'Standards', 'fresh']
+  const launch = (session, child) => fixture(t, JSON.stringify({ session, observed: { ...observed, ...child } }))
+  assert.equal(launch(null, {}).ok(...args), 'unverified\n')
+  launch({}, { effort: false }).rejects(...args)
+  launch({ model: ' ' }, {}).rejects(...args)
+  launch({ effort: 'high' }, { effort: 'low' }).rejects(...args)
+  launch(null, {}).rejects(...args.slice(0, -1))
+  const fixed = launch(null, { model: 'sample', effort: 'high' })
+  fixed.save('saved', 'claude=sample:high\n')
+  assert.equal(fixed.ok('launch', 'claude', 'saved', ...args.slice(3)), 'verified\n')
+})
+
 test('verify and rerun reject corrupt records, verify also detects changed choices', t => {
   const { save, ok, rejects } = fixture(t)
   const rows = 'codex=example:xhigh\nclaude=session\n'
