@@ -1152,7 +1152,7 @@ verify() {
     if [ "$(current_language)" = catalogue ]; then
       catalogue_files >/dev/null || die "Review the saved tooling choices and settings."
       # A rerun can change the enabled checks before the user stages them.
-      if [ "$mode" = verify ]; then
+      if [ "$mode" != new ]; then
         node "$template_dir/.github/tooling.cjs" verify || die "Restore the enabled checks and retry --verify."
       fi
     fi
