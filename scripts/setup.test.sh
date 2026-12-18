@@ -425,6 +425,26 @@ JS
   bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output"
   grep -Fxq tsconfig.json .github/harness-paths
 
+  # Check both the absent and previously configured definitions before replacing either.
+  doors=docs/agents/one-way-doors.md
+  [ ! -e "$doors" ]
+  for state in absent configured; do
+    : > "$work/expected-doors"
+    if [ "$state" = configured ]; then
+      printf '%s\n' '# One-way doors' '' '- Send email' > "$doors"
+      cp "$doors" "$work/expected-doors"
+    fi
+    echo '# local edit' >> "$work/expected-doors"
+    : > "$work/npm.log"
+    if EDIT_DURING_CI="$doors" bash scripts/setup --yes >"$work/ts-output" 2>&1; then
+      echo "Accepted a concurrent edit to $doors ($state)" >&2
+      exit 1
+    fi
+    grep -Fxq ci "$work/npm.log"
+    grep -Fq "$doors" "$work/ts-output"
+    cmp "$work/expected-doors" "$doors"
+  done
+
   for project in tsmissing tsignored tsrefused; do
     empty_clone "$project"
     cd "$work/$project"
