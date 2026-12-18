@@ -525,7 +525,8 @@ HOOK
 [ "$?" = 0 ] || fail "verification, repair or migration of saved reviewers"
 
 for record in .github/harness-version .github/workflows/check.yml scripts/setup \
-    .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh \
+    .github/door.cjs .github/door-event.cjs .github/door-snapshot.cjs .github/door-review.cjs \
+    .github/door.test.cjs .github/door-snapshot.test.cjs .github/door.test.sh \
     .github/reviewer.cjs .github/reviewer-settings; do
   clone="missing-${record##*/}"
   empty_clone "$clone"
