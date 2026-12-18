@@ -22,7 +22,9 @@ let interrupted = false
 rl.on('SIGINT', () => { interrupted = true; rl.close() })
 
 async function ask(question, fallback = '') {
-  screen.write('  ' + bold(question) + (fallback ? ' [' + fallback + ']' : '') + '  ' + title('> '))
+  const prompt = '  ' + bold(question) + (fallback ? ' [' + fallback + ']' : '') + '  ' + title('> ')
+  rl.setPrompt(prompt)
+  rl.prompt()
   const answer = (await iterator.next()).value
   if (!terminal) line()
   if (interrupted) throw cancel
