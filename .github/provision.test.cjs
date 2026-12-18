@@ -60,6 +60,44 @@ test('npm application dependencies survive verification and tool changes',t=>{
   assert.equal(verify(dir).status,0)
 })
 
+test('uv application dependencies survive verification and tool changes',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  function runner(cwd,cmd,args) {
+    if (args[0]!=='lock') return run(cwd,cmd,args)
+    const manifest=fs.readFileSync(path.join(cwd,'pyproject.toml'),'utf8')
+    const tools=JSON.parse(manifest.match(/^dev = (.*)$/m)[1])
+    const app=manifest.includes('httpx') ? ['httpx'] : []
+    const refs=names=>names.map(n=>'{ name = "'+n+'" }').join(', ')
+    fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "demo"\n'+
+      'version = "0.1.0"\nsource = { virtual = "." }\ndependencies = ['+refs(app)+']\n'+
+      '[package.dev-dependencies]\ndev = ['+refs(tools)+']\n'+
+      '[package.metadata]\nrequires-dist = ['+refs(app)+']\n'+
+      [...app,...tools].map(n=>'[[package]]\nname = "'+n+'"\nversion = "1.0.0"\n').join(''))
+    return 0
+  }
+  const initial=policy(['python'],'tests')
+  apply(initial,runner)
+  const write=(file,text)=>fs.writeFileSync(path.join(dir,file),text)
+  const app=read('pyproject.toml').replace('dependencies = []','dependencies = [\n    "httpx",\n]')
+  write('pyproject.toml',app)
+  assert.equal(verify(dir).status,1)
+  runner(dir,'uv',['lock'])
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  const lock=read('uv.lock')
+  write('uv.lock',lock.replace(/pytest"\nversion = "1/,'pytest"\nversion = "2'))
+  assert.equal(verify(dir).status,1)
+  write('uv.lock',lock)
+  write('pyproject.toml',app.replace('"-q"','"-x"'))
+  assert.equal(verify(dir).status,1)
+  write('pyproject.toml',app)
+  apply(policy(['python'],'lint'),runner)
+  assert.match(read('pyproject.toml'),/"httpx"/)
+  assert.doesNotMatch(read('pyproject.toml'),/pytest/)
+  assert.match(read('uv.lock'),/"httpx"/)
+  assert.equal(verify(dir).status,0)
+})
+
 test('failed installation preserves concurrent edits to new and replaced manifests',t=>{
   const {dir,apply,read,run}=fixture(t)
   apply(policy(['python'],'format'))
