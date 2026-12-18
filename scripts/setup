@@ -1274,25 +1274,55 @@ run_wizard() {
 }
 
 install_release() {
-  local commit skill file_mode hash stage file
+  local commit skill
   local exclude=(':(exclude)README.md')
   for skill in grill retro maintain; do
     selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
   done
   plan_reviewers
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
+  git -C "$template_dir" ls-files -s -- . "${exclude[@]}" > "$template_dir/.git/release-files" ||
+    die "Cannot list the selected release files."
   require_destination
   require_empty_origin
   require_empty_clone
   (set -o pipefail
-   git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xkf -) &&
-    git add -A >/dev/null 2>&1 || die "Could not install $release in the empty clone."
-  # Preserve hook modes on filesystems where Git cannot infer them.
-  while read -r file_mode hash stage file; do
-    [ "$file_mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable."
-  done < <(git -C "$template_dir" ls-files -s)
+   git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xkf -) ||
+    die "Could not install $release in the empty clone."
   printf '%s\n' "$commit" > .github/harness-version || die "Cannot record the release."
   save_selection
+}
+
+stage_installation() {
+  local file_mode hash stage file
+  local generated=(.github/harness-version "$choices_file" "$reviewer_file")
+  [ "$one_way_doors" = none ] || generated+=(docs/agents/one-way-doors.md)
+  [ "$language" = other ] || generated+=(.github/harness-configured)
+  case "$language" in
+    catalogue)
+      local managed
+      managed=$(catalogue_files) || die "Review the saved tooling choices and settings."
+      while IFS= read -r file; do generated+=("$file"); done <<< "$managed" ;;
+    python)
+      generated+=(pyproject.toml ruff.toml pyrightconfig.json)
+      [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || generated+=(uv.lock) ;;
+    typescript)
+      generated+=(package.json eslint.config.js tsconfig.json .prettierrc.json)
+      [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || generated+=(package-lock.json) ;;
+  esac
+  # Intersect the plan with non-ignored files. Never collect a whole directory.
+  git diff --cached --quiet || die "The index changed during setup. Inspect git status."
+  (set -o pipefail
+   export LC_ALL=C
+   cut -f2- "$template_dir/.git/release-files" > "$planned" &&
+     printf '%s\n' "${generated[@]}" >> "$planned" &&
+     sort -u -o "$planned" "$planned" &&
+     git ls-files --others --exclude-standard | grep -Fxf "$planned" | git update-index --add --stdin) ||
+    die "Cannot stage the installation. Inspect git status."
+  # Preserve hook modes on filesystems where Git cannot infer them.
+  while read -r file_mode hash stage file; do
+    [ "$file_mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable. Inspect Git ignore rules."
+  done < "$template_dir/.git/release-files"
 }
 
 first_check() {
@@ -1354,11 +1384,19 @@ start_new_project() {
   install_release
   apply_choices
   say "Committing the initial project."
-  git add -A >/dev/null 2>&1 || die "Cannot stage the installation. Inspect git status."
+  local planned="$template_dir/.git/planned"
+  stage_installation
   git commit -qm "Configure project-harness" >/dev/null 2>&1 ||
     die "Commit failed. Check Git identity and run bash .githooks/pre-commit locally for diagnostics. Nothing was pushed."
   local sha
   sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
+  (set -o pipefail
+   git ls-tree -r --name-only "$sha" | LC_ALL=C sort | cmp -s - "$planned") || {
+    local missing
+    missing=$(git ls-tree -r --name-only "$sha" | grep -Fvxf - "$planned" | head -1)
+    [ -z "$missing" ] || die "The initial commit lacks $missing. Inspect Git ignore rules. Nothing was pushed."
+    die "The initial commit differs from the installation plan. Inspect git status and the commit. Nothing was pushed."
+  }
   verify_reviewers "$agents" "$reviewer_plan"
   local record
   local records=(.github/reviewer.cjs "$reviewer_file")
