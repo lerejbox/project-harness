@@ -179,6 +179,20 @@ function pythonBaseline(text) {
     rest===original.replace('# ignore_imports =\n#     app.store -> app.ui\n','').trimEnd()
 }
 
+const knownCycles='.dependency-cruiser-known-violations.json'
+function typescriptBaseline(text) {
+  let entries
+  try { entries=JSON.parse(text) } catch { return false }
+  const source=value=>typeof value==='string' && value.trim()!=='' && !/[\0\r\n*?]/.test(value)
+  const types=list=>list===undefined || (Array.isArray(list) && list.every(source))
+  const step=item=>source(item) || (source(item?.name) && types(item.dependencyTypes))
+  return Array.isArray(entries) && entries.every(item=>
+    source(item?.from) && source(item.to) &&
+    item.rule?.name==='no-cycles' && [undefined,'error'].includes(item.rule.severity) &&
+    types(item.dependencyTypes) &&
+    (item.cycle===undefined || (Array.isArray(item.cycle) && item.cycle.every(step))))
+}
+
 function loadManaged(dir,run) {
   const target = file=>path.join(dir,file)
   function read(file) {
@@ -205,6 +219,11 @@ function loadManaged(dir,run) {
       if (!pythonBaseline(previous.get('.importlinter')))
         throw Error('Restore .importlinter and list only explicit app.module -> app.module edges under ignore_imports.')
       changed.delete('.importlinter')
+    }
+    if (changed.has(knownCycles)) {
+      if (!typescriptBaseline(previous.get(knownCycles)))
+        throw Error('List no-cycles violations with from, to and rule.name in '+knownCycles+'.')
+      changed.delete(knownCycles)
     }
     if (changed.has('package.json') && changed.has('package-lock.json') &&
         npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages,true)===hashes.npm) {
