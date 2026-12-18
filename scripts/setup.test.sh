@@ -530,6 +530,14 @@ JS
     grep -Fq '.gitignore' "$work/ts-output"
   done
 
+  # Scanners can use an explicit base even when setup cannot classify the changes.
+  cp "$work/ignore-with-project" .gitignore
+  git remote set-head origin -d
+  BASE_REF=main bash scripts/setup --yes --tooling-policy "$off" >"$work/ts-output"
+  grep -Fq 'separate pull requests' "$work/ts-output"
+  grep -Fq 'Cannot list files for the application pull request' "$work/ts-output"
+  grep -Fq 'origin/HEAD' "$work/ts-output"
+
   # Unicode display names survive catalogue setup and switching the checks off.
   empty_clone unicode
   cd "$work/unicode"
