@@ -1,5 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const { execFileSync } = require('node:child_process')
+const fs = require('node:fs')
+const { join, resolve } = require('node:path')
 const { scopeOf } = require('./door.cjs')
 const { snapshot } = require('./door-snapshot.cjs')
 const { watch } = require('./door-review.cjs')
@@ -98,6 +101,44 @@ test('a rename across the harness boundary counts both names', () => {
   for (const paths of ['', 'partial', 'x\ny\0', 'x\ry\0', 'bad\ufffd\0']) {
     assert.throws(() => read({ paths }), /paths/)
   }
+})
+
+test('a registry edit protects both newly listed files and removed base entries', t => {
+  const cwd = fs.mkdtempSync(join(require('node:os').tmpdir(), 'door-'))
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
+  const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(cwd, 'empty') }
+  for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR']) {
+    delete env[name]
+  }
+  const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' })
+  const commit = () => {
+    git('add', '.')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture')
+    return git('rev-parse', 'HEAD').trim()
+  }
+  git('init', '-q')
+  fs.mkdirSync(join(cwd, '.github'))
+  const registry = join(cwd, '.github/harness-paths')
+  const original = fs.readFileSync(join(__dirname, 'harness-paths'), 'utf8')
+  fs.writeFileSync(registry, original)
+  const base = commit()
+  fs.writeFileSync(registry, original.replace(/^REVIEW\.md$/m, 'tsconfig.json'))
+  fs.writeFileSync(join(cwd, 'REVIEW.md'), 'Review')
+  fs.writeFileSync(join(cwd, 'tsconfig.json'), '{}')
+  const proposed = commit()
+  const bash = process.platform === 'win32'
+    ? resolve(git('--exec-path').trim(), '../../../bin/bash.exe') : 'bash'
+  const result = snapshot(7, ['worker'], (command, args, input) => {
+    if (command === 'git') return git(...args)
+    if (command === 'bash') return execFileSync(bash, args, {
+      cwd: resolve(__dirname, '..'), input, encoding: 'utf8'
+    })
+    if (args[1] === 'repos/org/project/pulls/7') {
+      return JSON.stringify({ ...pull, base: { ...pull.base, sha: base }, head: { ...pull.head, sha: proposed } })
+    }
+    return github()(command, args)
+  })
+  assert.equal(result.scope, 'harness')
 })
 
 test('custom definitions come from a regular file at the base tip', () => {
