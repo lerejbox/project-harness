@@ -3,7 +3,7 @@ name: standards-review
 description: "Review changes since a fixed point for standards, issue coverage and security. Use when reviewing a branch, a pull request or work in progress, or asked to \"review since X\"."
 ---
 
-Review the committed diff between a fixed point and `HEAD`. Include Bug at Finish or when explicitly requested.
+Review the committed diff between a fixed point and `HEAD`. Apply these scope rules throughout, including escalation and reporting. Include Bug at Finish or on explicit request. Include Issue when step 2 identifies one. Disclose omitted axes. A standalone review missing a required axis cannot clear Finish.
 
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Issue**: does the code faithfully implement the originating issue?
@@ -63,9 +63,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 Read the full pinned diff on every revision. Trace callers and consumers. Record who can be affected, what could go wrong, what persists after rollback, and which shared behaviours and contracts could change. Base the decision on that evidence. Neither line count nor a door label proves containment.
 
 - **Lightweight** requires proof that the effects are contained, reversible and nonsensitive, with shared behaviour and contracts preserved. Focused checks must demonstrate the change and its boundary.
-- **Comprehensive** applies otherwise, including critical changes such as permissions, persistent data migrations or shared release gates. Run broader integration checks across affected boundaries, including failure and recovery where relevant.
+- **Comprehensive** is mandatory for critical changes such as permissions, persistent data migrations or shared release gates, and whenever Lightweight eligibility is uncertain or unmet. Use broader integration checks across affected boundaries, including failure and recovery where relevant.
 
-For a standalone review use available evidence and report gaps. At Finish record the local results for this range. Prepare the briefs below before any launch.
+At Finish run the checks for the chosen level and record results for this range. In standalone reviews use available proof and report gaps. Prepare the briefs below before any launch.
 
 #### Reserve and schedule
 
@@ -82,8 +82,8 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 
 **Scheduling.** At both levels launch an independent Security reviewer. Start all primary assignments together when capacity allows. With fewer slots, start as many as fit, Bug first (combined when applicable), and fill each opening. With one slot, run sequentially.
 
-- **Lightweight** — Start one independent sub-agent for Issue, Standards and Bug together. Give it the applicable briefs below, the level criteria and the local proof. Have it independently trace impact from the diff and return its own level and reasons, then a separate result for each applicable axis. It performs Bug directly without a second launch.
-- **Comprehensive** — Start separate independent reviewers for Issue, Standards and Bug. For Bug use `BUG_REVIEW_HEAD=<head> bash scripts/bug-review --agent <agent> <fixed-point>` with the full IDs from step 1. Use `codex` in Codex and `claude` in Claude Code. Pass both explicit Codex settings as shown in the script’s usage when selected.
+- **Lightweight** — Start one independent sub-agent to cover the applicable Issue, Standards and Bug axes together. Give it the applicable briefs below, the level criteria and the local proof. Have it independently trace impact from the diff and return its own level and reasons, then a separate result for each applicable axis. When Bug applies, this reviewer covers it directly without a second launch.
+- **Comprehensive** — Start an independent reviewer for each applicable Issue, Standards and Bug axis. When Bug applies, use `BUG_REVIEW_HEAD=<head> bash scripts/bug-review --agent <agent> <fixed-point>` with the full IDs from step 1. Use `codex` in Codex and `claude` in Claude Code. Pass both explicit Codex settings as shown in the script’s usage when selected.
 
 **Decision for every assignment.** Attempt each applicable assignment once per range. Match each reply to its launch.
 
@@ -93,7 +93,7 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 
 **Escalation.** Accept Lightweight only with the combined reviewer’s independent confirmation. An explicit doubt about impact is a verdict. An unexplained missing verdict stops the review. After applying the stop and refusal rules, switch to Comprehensive for any disagreement about the level, uncertainty, wider impact or unconfirmed classification.
 
-On escalation within the same range, run the broader checks. Launch fresh separate reviewers for each applicable Issue, Standards and Bug section, even if the combined reviewer completed it. Leave refused scopes skipped and stop if they cannot be excluded. Retain combined findings and skips. Keep the reservation and independent Security assignment, including any refutations.
+On escalation within the same range, apply the broader check requirements above. Launch fresh separate reviewers for each applicable Issue, Standards and Bug section, even if the combined reviewer completed it. Leave refused scopes skipped and stop if they cannot be excluded. Retain combined findings and skips. Keep the reservation and independent Security assignment, including any refutations.
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
 
@@ -122,8 +122,6 @@ Completed Standards and Issue reports require findings or an explicit statement 
 - The issue number, or its fetched contents.
 - The brief: "Report: (a) requirements the issue asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the issue line for each finding. Under 400 words."
 
-If there is no issue, omit the Issue axis and note this in the final report.
-
 **Security sub-agent prompt** includes the diff command, commit list and the complete `## Find` section of [SECURITY.md](SECURITY.md). Include its `## Shared exclusions` in both the finder and every refuter prompt.
 
 ### 5. Check each security finding
@@ -138,6 +136,6 @@ Label the level decision, local proof and each report (including Bug and each re
 
 **Range check.** For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Stop if the branch is missing, differs or cannot be verified. Recompute `git merge-base <original-expression> HEAD` and `git rev-parse HEAD` from live refs. Compare both endpoints with all current evidence, including skips. A tip change alone leaves a matching range valid. Stop if the range is uncertain. If either endpoint changed, archive the old evidence under its original range and restart at step 1 to reassess the diff and repeat all assignments required for the new range.
 
-Present `## Standards`, `## Issue`, `## Bug` (when requested) and `## Security` separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
+Present the applicable sections (`## Standards`, `## Issue`, `## Bug`, `## Security`) separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
 
 Keep each reviewer's severity. After verification, rate each finding under [what warrants work](../../../docs/agents/issue-tracker.md#what-warrants-work). End with the count and worst finding for fully completed axes and name skipped assignments.

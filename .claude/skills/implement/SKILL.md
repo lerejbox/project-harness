@@ -26,7 +26,7 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 ## Finish
 
 1. Record the intended PR base branch as `<base>`. Use the default branch unless the PR targets a parent branch. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
-2. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the originating issue. Include Bug. As implementer, [choose the review level](../standards-review/SKILL.md#choose-the-review-level) and run its local checks on each revision before launching reviewers. Both levels require the same approvals and CI.
+2. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the originating issue. As implementer, [choose the review level](../standards-review/SKILL.md#choose-the-review-level) before any reviewer starts. Both levels require the same approvals and CI.
 
    Require a complete report or skip record for every assignment under standards-review step 4 on the current range before pushing. If that process stops, report the reason to the user.
 
