@@ -209,12 +209,13 @@ test('oversized pytest inputs collect and run one complete suite',t=>{
   const {dir,put}=project(t,choices(['python'],'tests'),[...files,'pyproject.toml','uv.lock'])
   put('inert.cjs',`
     require('node:child_process').spawnSync=(_,args)=>{
-      if(args.includes('-c')) return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
+      if(args.at(-1)==='pytest') return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
       if(args.join(' ').length>32000) return {status:null,error:{code:'E2BIG'}}
       const file=args.find(a=>a.startsWith('@')).slice(1)
       const paths=require('node:fs').readFileSync(file,'utf8').trimEnd().split('\\n')
       console.log(JSON.stringify([args.includes('--collect-only'),paths]))
-      return {status:0,stdout:paths.map(f=>f+'::test_ok').join('\\n')}
+      return {status:0,stdout:args.includes('--collect-only') ?
+        paths.map(f=>f+'::test_ok').join('\\n') : JSON.stringify(paths)}
     }
   `)
   const output=execFileSync(process.execPath,['--require',path.join(dir,'inert.cjs'),
@@ -332,14 +333,36 @@ test('format-only Ruff never calls check, lint-only never calls format', t => {
   }
 })
 
+test('pytest needs a passing test in each file even when the suite exits zero',t=>{
+  const files=['tests/test_good.py','tests/test_other.py']
+  const {dir,put}=project(t,choices(['python'],'tests'),[...files,'pyproject.toml','uv.lock'])
+  put('inert.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.at(-1)==='pytest') return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
+      if(args.includes('--collect-only')) return {status:0,stdout:
+        'tests/test_good.py::test_ok\\ntests/test_other.py::test_skip\\ntests/test_other.py::test_second'}
+      return {status:0,stdout:'..s\\n'+process.env.PASSED}
+    }
+  `)
+  for(const passed of [files,[files[0]],[]]) {
+    for(const stage of ['ci','commit']) {
+      const result=require('node:child_process').spawnSync(process.execPath,
+        ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],
+        {cwd:dir,encoding:'utf8',env:{...process.env,PASSED:JSON.stringify(passed)}})
+      assert.equal(result.status,passed.length===2?0:1,stage+' '+result.stderr)
+      if(passed.length<2) assert.match(result.stderr,/python tests: incomplete file coverage/)
+    }
+  }
+})
+
 test('pytest collection with the generated quiet setting must cover each test file', t => {
   const {dir,put,git} = project(t,choices(['python'],'tests'),['app/test_a.py','uv.lock'])
   put('pyproject.toml','[tool.pytest.ini_options]\naddopts = "-q"\n')
   git('add','pyproject.toml')
   put('inert.cjs',`
     require('node:child_process').spawnSync = (_,args) => {
-      if (args.includes('-c')) return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
-      if (!args.includes('--collect-only')) return {status:0,stdout:'.'}
+      if (args.at(-1)==='pytest') return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
+      if (!args.includes('--collect-only')) return {status:0,stdout:'.\\n["app/test_a.py","app/test_b.py"]'}
       // With two quiet flags pytest reports counts instead of test IDs.
       const quiet = require('node:fs').readFileSync('pyproject.toml','utf8').includes('addopts = "-q"')
       return {status:0,stdout:quiet && args.includes('-q') ? 'app/test_a.py: 1' : 'app/test_a.py::test_add'}
