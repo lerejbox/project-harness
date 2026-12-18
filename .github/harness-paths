@@ -1,5 +1,5 @@
 # The harness: the files that steer and check agents. One path per line.
-# A trailing / covers a folder. A filename starting with *. matches that suffix within its folder.
+# A trailing / covers a folder. Use folder/*.suffix for files directly inside that folder.
 # Other entries name one file. All entries match in any folder.
 # The rules for changing them are under "Harness issue" in docs/agents/issue-tracker.md.
 # Add the project's own check configuration (linter, formatter, test settings), and any other file that steers agents.
