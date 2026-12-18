@@ -94,6 +94,10 @@ check_reports() {
   for prefix in 'app.py:1 — important —' 'app.py:1 (important):'; do
     check 'missing review instructions in a finding' "$prefix REVIEW.md was not followed: missing from main." incomplete
     check 'missing coverage in a finding' "$prefix Could not inspect remaining files." incomplete
+    check 'file not inspected' "$prefix Unable to inspect this file." incomplete
+    check 'review not completed' "$prefix Could not complete the review." incomplete
+    check 'caveat after a finding' "$prefix Missing guard. One thing I didn't verify: the rest of the diff." incomplete
+    check 'save failure concerns the program' "$prefix Cannot save the file when offline." '1 finding'
     check 'explicit refusal in a finding' "$prefix I skipped the rest of the review." incomplete
     check 'description of program failure' "$prefix Cannot save a new draft when offline." '1 finding'
     check 'review action in the product' "$prefix Cannot review saved drafts when offline." '1 finding'
