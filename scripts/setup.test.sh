@@ -663,11 +663,25 @@ echo "$out" | grep -q "AGENTS.md line 3" || fail "setup did not warn that AGENTS
 out=$(cd "$work/nodesc" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with the placeholder description in AGENTS.md"
 echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name the placeholder in AGENTS.md: $out"
 
-# Answers typed at the prompts; Enter takes the default.
+# The wizard waits for confirmation before writing files or changing GitHub.
 : > "$GH_LOG"
 empty_clone typed
-out=$(cd "$work/typed" && printf 'Typed Project\nTyped at the prompt.\n3\n\n\n\n\n' | bash "$setup" --new --release v9.8.7 2>&1) \
+typed_setup() {
+  (cd "$work/typed" && printf 'Typed Project\nTyped at the prompt.\n3\nnone\n4\nnone\n%s\n' "$1" |
+    bash "$setup" --new --release v9.8.7 2>&1)
+}
+out=$(typed_setup /quit)
+[ "$?" = 2 ] && grep -q 'Cancelled. No changes made.' <<< "$out" || fail "wizard did not cancel at confirmation: $out"
+[ -z "$(find "$work/typed" -mindepth 1 -maxdepth 1 ! -name .git -print)" ] &&
+  [ -z "$(git -C "$work/typed" ls-remote origin)" ] || fail "wizard changed the clone or origin on cancellation"
+grep -Eq '^label create|^repo |dispatches| -X (POST|PUT|PATCH|DELETE)' "$GH_LOG" && fail "wizard changed GitHub before confirmation"
+out=$(typed_setup yes) \
   || fail "setup with typed answers exited non-zero: $out"
+grep -q 'Review your choices' <<< "$out" && grep -q 'Claude Code and Codex' <<< "$out" ||
+  fail "wizard did not show the plan for both agents"
+for setting in agents=both skills=none pre_commit=no required_checks=no dependabot=no; do
+  grep -qx "$setting" "$work/typed/.github/harness-choices" || fail "wizard lost $setting"
+done
 grep -q "^repo create" "$GH_LOG" && fail "typed setup tried to create a repository"
 [ "$(sed -n 1p "$work/typed/AGENTS.md")" = "# Typed Project" ] || fail "typed project name did not reach AGENTS.md"
 
