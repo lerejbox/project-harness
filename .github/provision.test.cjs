@@ -20,12 +20,46 @@ function fixture(t) {
       fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "ruff"\n')
     if (cmd==='npm' && args[0]==='install') {
       const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
-      fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages:{'':root}}))
+      const packages={'':root}
+      for (const name of Object.keys({...root.dependencies,...root.devDependencies}))
+        packages['node_modules/'+name]={version:'1.0.0'}
+      fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages}))
     }
     return 0
   }
   return {dir,read,calls,run,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
 }
+function verify(dir) {
+  return require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname,'provision.cjs'),'--verify'],{cwd:dir,encoding:'utf8'})
+}
+
+test('npm application dependencies survive verification and tool changes',t=>{
+  const {dir,apply,read,run,calls}=fixture(t)
+  const initial=policy(['typescript'],'format')
+  apply(initial)
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'^1.0.0'}
+  pkg.devDependencies.helper='1.0.0'
+  const write=(file,obj)=>fs.writeFileSync(path.join(dir,file),JSON.stringify(obj))
+  write('package.json',pkg)
+  assert.equal(verify(dir).status,1)
+  run(dir,'npm',['install'])
+  const lock=JSON.parse(read('package-lock.json'))
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  lock.packages['node_modules/prettier'].version='2.0.0'
+  write('package-lock.json',lock)
+  assert.equal(verify(dir).status,1)
+  run(dir,'npm',['install'])
+  calls.length=0
+  apply({...initial,commit:true})
+  assert.deepEqual(calls.map(c=>c[1]),['ci'])
+  apply(policy(['typescript'],'types'))
+  assert.deepEqual(JSON.parse(read('package.json')),{...pkg,devDependencies:{helper:'1.0.0',typescript:'*'}})
+  assert.equal(verify(dir).status,0)
+})
+
 test('failed installation preserves concurrent edits to new and replaced manifests',t=>{
   const {dir,apply,read,run}=fixture(t)
   apply(policy(['python'],'format'))
