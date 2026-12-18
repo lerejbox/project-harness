@@ -227,11 +227,9 @@ function loadManaged(dir,run) {
     }
     if (changed.has('package.json') && changed.has('package-lock.json') &&
         npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages,true)===hashes.npm) {
-      const {dependencies,devDependencies}=JSON.parse(previous.get('package.json'))
-      const app=Object.entries({...dependencies,...devDependencies}).filter(([name])=>!old.typescript.packages.includes(name))
-      if (app.some(([,spec])=>!exactVersion.test(spec)))
-        checkPair(previous,'package.json','package-lock.json',run,'npm',
-          ['ci','--dry-run','--offline','--ignore-scripts','--no-audit','--no-fund'])
+      // Exact direct versions say nothing about the rest of the dependency tree.
+      checkPair(previous,'package.json','package-lock.json',run,'npm',
+        ['ci','--dry-run','--offline','--ignore-scripts','--no-audit','--no-fund'])
       changed.delete('package.json')
       changed.delete('package-lock.json')
     }
