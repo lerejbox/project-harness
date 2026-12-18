@@ -480,6 +480,28 @@ test('empty-settings checks run the selected config even before source exists',t
   }
 })
 
+test('empty Python projects reject basedpyright settings diagnosed with exit zero',t=>{
+  const {dir,put,git}=project(t,choices(['python'],'types'),['pyproject.toml','uv.lock'])
+  put('double.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(args.includes('--version')) return {status:0,stdout:'1'}
+      const config=args[args.indexOf('--project')+1]
+      const {typeCheckingMode}=JSON.parse(require('node:fs').readFileSync(config))
+      return {status:0,stdout:'{"summary":{"filesAnalyzed":1}}',
+        stderr:typeCheckingMode==='broken'?'invalid "typeCheckingMode" value: "broken"':''}
+    }
+  `)
+  for(const typeCheckingMode of ['standard','broken']) {
+    put('pyrightconfig.json',JSON.stringify({typeCheckingMode}))
+    git('add','pyrightconfig.json')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',path.join(dir,'double.cjs'),path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+    assert.equal(result.status,typeCheckingMode==='standard'?0:1,result.stderr)
+    if(typeCheckingMode==='broken') assert.match(result.stderr,/python types: execution failed/)
+  }
+})
+
 test('empty TypeScript projects reject malformed ESLint settings',t=>{
   const {dir,put,git}=project(t,choices(['typescript'],'lint'),[])
   const deps=['eslint','@eslint/js','typescript-eslint','typescript']
@@ -627,16 +649,22 @@ test('boundaries also prove empty projects and require a registered config',t=>{
 })
 
 test('Python boundaries cover the app alongside a separate pytest suite',t=>{
-  const files=['app/__init__.py','app/a.py','app/test_internal.py','tests/test_app.py']
+  const suite=['tests/__init__.py','tests/conftest.py','tests/helpers.py','tests/test_app.py']
+  const files=['app/__init__.py','app/a.py','app/test_internal.py',...suite]
   const lint=`
     const exists=f=>require('node:fs').existsSync(require('node:path').join(opts.cwd,f))
     if(!exe.includes('lint-imports') || !exists('app/a.py') || !exists('app/test_internal.py') ||
-       exists('tests/test_app.py')) throw Error()
+       exists('tests')) throw Error()
     return {status:0,stdout:'No sibling cycles KEPT'}`
   const result=boundaryCLI(t,'python',files)('commit',lint)
   assert.equal(result.status,0,result.stderr)
-  const extra=boundaryCLI(t,'python',[...files,'tests/unrelated.py'])
+  const extra=boundaryCLI(t,'python',[...files,'other/unrelated.py'])
   assert.match(extra('commit',lint).stderr,/python boundaries: incomplete file coverage/)
+  const testsRoot=boundaryCLI(t,'python',suite)('commit',`
+    for(const file of ${JSON.stringify(suite)})
+      if(!require('node:fs').existsSync(require('node:path').join(opts.cwd,file))) throw Error()
+    return {status:0,stdout:'No sibling cycles KEPT'}`,{root:'tests'})
+  assert.equal(testsRoot.status,0,testsRoot.stderr)
 })
 
 test('boundaries reject an unrelated Python root even when a contract passes',t=>{

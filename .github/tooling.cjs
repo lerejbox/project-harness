@@ -131,7 +131,7 @@ function check(dir,stage,run) {
         const text = read(name).trim()
         if (!text) throw Error()
         if (lang === 'python' && feature === 'boundaries' && name === config && pythonRoot(text) !== 'tests')
-          files = paths.filter(f => !(f.startsWith('tests/') && catalogue.python.test.test(f)))
+          files = paths.filter(f => !f.startsWith('tests/'))
         if (extras.includes(name)) {
           if (!Array.isArray(JSON.parse(text))) throw Error()
         } else if (name.endsWith('.json')) {
@@ -282,11 +282,23 @@ function local({lang,feature,packages,config,files}) {
     if (p.error) throw p.error
     if (p.status === null) throw Error()
     if (p.status !== 0) throw new CheckFailed()
+    // basedpyright can diagnose invalid settings on stderr and still exit zero.
+    if (pkg === 'basedpyright' && !files.length && p.stderr.trim()) throw new CheckFailed()
     return p.stdout
   }
   if (!files.length && pkg === 'ruff') {
     invoke(feature === 'format' ? 'format' : 'check','--config',config,
       ...(feature === 'format' ? ['--check'] : []),'--stdin-filename','empty.py','-')
+    return {packages:installed,files:[],exit:0}
+  }
+  if (!files.length && pkg === 'basedpyright') {
+    const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'check-py-'))
+    try {
+      const probe = path.join(tmp,'empty.py')
+      fs.writeFileSync(probe,'')
+      const report = JSON.parse(invoke('--project',config,'--outputjson',probe))
+      if (report.summary?.filesAnalyzed !== 1) throw new CheckFailed()
+    } finally { fs.rmSync(tmp,{recursive:true,force:true}) }
     return {packages:installed,files:[],exit:0}
   }
   if (!files.length && pkg !== 'typescript') {
