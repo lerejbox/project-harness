@@ -684,12 +684,18 @@ for setting in agents=both skills=none pre_commit=no required_checks=no dependab
 done
 grep -q "^repo create" "$GH_LOG" && fail "typed setup tried to create a repository"
 [ "$(sed -n 1p "$work/typed/AGENTS.md")" = "# Typed Project" ] || fail "typed project name did not reach AGENTS.md"
+for line in 'Verified — installation, first Check' 'Disabled setup management — pre-commit' \
+    'Pending — risk assessment' 'Unsupported — auto-merge' 'Keep Codex supervised' '/hooks' 'bash scripts/setup --verify'; do
+  grep -Fq "$line" <<< "$out" || fail "missing wizard result: $line"
+done
+grep -Fq 'Manual configuration for every worktree' <<< "$out" && fail "wizard printed the full trust manual"
 
 # A saved installation opens on the summary. Accepting it keeps the project untouched.
 out=$(cd "$work/typed" && printf 'yes\n' | bash scripts/setup 2>&1) ||
   fail "wizard did not accept saved choices: $out"
 grep -q 'saved choices' <<< "$out" && grep -q 'Typed at the prompt.' <<< "$out" &&
   grep -q 'yes to apply' <<< "$out" || fail "saved wizard did not open on the summary"
+grep -Fq 'first Check (unconfirmed this run)' <<< "$out" || fail "rerun did not distinguish earlier Check evidence"
 [ -z "$(git -C "$work/typed" status --porcelain)" ] || fail "accepting saved choices changed files"
 [ "$(grep -c 'check.yml/dispatches' "$GH_LOG")" = 1 ] || fail "saved wizard dispatched again"
 
