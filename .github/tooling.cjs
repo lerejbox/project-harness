@@ -337,7 +337,20 @@ function local({lang,feature,packages,config,files}) {
     // pyproject.toml already requests -q. A second -q hides the collected test IDs.
     const collected = pytest('--collect-only')
     covered = reported(collected.split(/\r?\n/).filter(l => l.includes('::')).map(l => l.split('::')[0]))
-    pytest('-q')
+    // Collection and a zero exit can both include files with only skipped tests.
+    cmd = [venv,'-I','-c',`
+import json, pytest, sys
+passed = set()
+class Results:
+    def pytest_runtest_logreport(self, report):
+        if report.when == "call" and report.passed:
+            passed.add(report.nodeid.split("::", 1)[0])
+status = pytest.main(sys.argv[1:], plugins=[Results()])
+print("\\n" + json.dumps(sorted(passed)))
+sys.exit(status)
+`]
+    const passed = new Set(reported(JSON.parse(pytest('-q').trimEnd().split('\n').at(-1))))
+    covered = covered.filter(file => passed.has(file))
   } else if (py && feature === 'types') {
     const report = JSON.parse(invoke('--project',config,'--outputjson',...inputs))
     if (report.summary?.filesAnalyzed !== files.length) covered = []
