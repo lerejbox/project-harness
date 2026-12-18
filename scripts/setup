@@ -1389,6 +1389,19 @@ stage_installation() {
   while read -r file_mode hash stage file; do
     [ "$file_mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable. Inspect Git ignore rules."
   done < "$template_dir/.git/release-files"
+  # A concurrent edit made during provisioning is already in the index. Compare
+  # the files setup leaves untouched with the release, before repository writes.
+  local changed
+  changed=$(set -o pipefail
+    git ls-files -s | awk -F '\t' '
+      NR == FNR { release[$2] = $1; next }
+      $2 in release && release[$2] != $1 { print $2 }
+    ' "$template_dir/.git/release-files" -) || die "Cannot compare staged files with $release."
+  while IFS= read -r file; do
+    case "$file" in ""|AGENTS.md|docs/agents/issue-tracker.md) continue ;; esac
+    if [ "$language" != other ] && [[ " $language_files .gitignore " = *" $file "* ]]; then continue; fi
+    die "$file changed during setup. Save your edits separately and retry in an empty clone. Nothing was pushed."
+  done <<< "$changed"
 }
 
 first_check() {
