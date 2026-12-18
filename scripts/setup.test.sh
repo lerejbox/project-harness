@@ -278,7 +278,7 @@ echo "$out" | grep -q "gh auth login" || fail "setup did not say to run gh auth 
 grep -q "^repo create" "$GH_LOG" && fail "setup created a repo with a prerequisite missing"
 out=$(GH_STUB_VERSION=2.80.0 new_project oldgh) && fail "setup went ahead with gh 2.80.0"
 echo "$out" | grep -q "2.94" || fail "setup did not name the gh version it needs: $out"
-# The built-in review reads REVIEW.md from Claude Code 2.1.333; the patch number counts.
+# The Claude Code minimum includes the patch version.
 out=$(CLAUDE_STUB_VERSION=2.2.0 new_project newclaude) || fail "setup refused Claude Code 2.2.0: $out"
 # Either supported agent is sufficient. With neither, setup names both.
 # Each case runs on this PATH with the real claude and codex hidden, and the stubs it is given.
