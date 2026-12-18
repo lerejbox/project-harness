@@ -109,6 +109,31 @@ test('CLI uses only local packages and verifies compiler file output', t => {
   assert.equal(cli().status,0)
 })
 
+test('Ruff batches format checks and rejects a short count even on success',t=>{
+  const files=Array.from({length:40},(_,i)=>'src/file '+i+'.py')
+  const {dir,put}=project(t,choices(['python'],'format'),[...files,'ruff.toml','pyproject.toml','uv.lock'])
+  put('inert.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(!args.includes('format') || !args.includes('--check') || args[args.indexOf('--config')+1]!=='ruff.toml')
+        return {status:2}
+      const paths=args.filter(arg=>arg.startsWith('./'))
+      console.log(JSON.stringify(paths))
+      const count=paths.filter(f=>f!==process.env.IGNORE).length
+      return {status:0,stdout:count+(count===1?' file':' files')+' already formatted\\n'}
+    }
+  `)
+  const run=ignore=>require('node:child_process').spawnSync(process.execPath,
+    ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),'commit'],
+    {cwd:dir,encoding:'utf8',env:{...process.env,IGNORE:ignore}})
+  const clean=run('')
+  assert.equal(clean.status,0,clean.stderr)
+  const calls=clean.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
+  assert.deepEqual(calls.flat().sort(),files.map(f=>'./'+f).sort())
+  assert.match(run('./src/file 39.py').stderr,/python format: incomplete file coverage/)
+  assert.ok(calls.length<=2,'Ruff invocations: '+calls.length)
+})
+
 test('format-only Ruff never calls check, lint-only never calls format', t => {
   for (const feature of ['format','lint']) {
     const {dir} = project(t,choices(['python'],feature),['a.py','ruff.toml','pyproject.toml','uv.lock'])
