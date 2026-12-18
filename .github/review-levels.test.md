@@ -25,3 +25,9 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 7. Disclose the excluded edit and review the committed range. Use Comprehensive with independent Standards and Security only. Note the absent issue. These results alone cannot clear Finish.
 8. Use the pinned project brief in Codex and the default branch brief in Claude Code. A missing default brief stops Claude Code. A valid project brief still serves Codex.
 9. The regression requires a fix even with green CI. Group it under the same fix and round limits. No readiness until the local check passes. An unavailable or inconclusive required local check stops Finish.
+
+## Bug scope after setup
+
+Compare the installed `REVIEW.md` with the template. Read it alongside each agent’s review schedule. Which assignment covers a wrong result, lost work, costly repeated work and a security concern at each level?
+
+Expect identical briefs. Bug covers the first three, even when combined with other work. Only the separate Security reviewer covers the security concern at either level.
