@@ -1096,6 +1096,12 @@ start_new_project() {
     die "Commit failed. Check Git identity and run bash .githooks/pre-commit locally for diagnostics. Nothing was pushed."
   local sha
   sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
+  local record
+  for record in .github/harness-version "$choices_file"; do
+    (set -o pipefail
+     git show "$sha:$record" 2>/dev/null | cmp -s - "$record") ||
+      die "The initial commit lacks the expected $record. Inspect Git ignore rules and the commit. Nothing was pushed."
+  done
   git push -q origin "$sha:refs/heads/$branch" >/dev/null 2>&1 ||
     die "Push unconfirmed. Check origin and write access before retrying. Check has not been dispatched."
   recovery="The initial push completed. Verify branch protection before accepting changes."
