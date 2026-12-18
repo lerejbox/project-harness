@@ -258,6 +258,25 @@ JS
   done
   if grep -Eq 'dispatches|label create' "$GH_LOG"; then exit 1; fi
 
+  # Simulate a machine without package managers, even on a developer PATH.
+  without_managers() (
+    command() {
+      case "$*" in '-v npm'|'-v uv') return 1 ;; esac
+      builtin command "$@"
+    }
+    export -f command
+    "$@"
+  )
+  for manager in npm uv; do
+    empty_clone "missing-$manager"
+    cd "$work/missing-$manager"
+    choices=$policy
+    if [ "$manager" = uv ]; then choices=${policy/typescript/python}; fi
+    if policy="$choices" without_managers install_ts v9.8.7 >"$work/ts-output" 2>&1; then exit 1; fi
+    grep -Fq "Install $manager" "$work/ts-output"
+    [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .git)" ]
+  done
+
   empty_clone tsplan
   cd "$work/tsplan"
   install_ts v9.8.7 > "$work/ts-output"
@@ -348,6 +367,9 @@ JS
       EXPECT_RETRIEVAL=yes bash "$work/saved-setup" --new --release v9.8.7 >"$work/ts-output" 2>&1
   }
   if install_wizard /quit; then exit 1; fi
+  if without_managers install_wizard yes; then exit 1; fi
+  grep -Fq 'Install npm' "$work/ts-output"
+  [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .git)" ]
   [ ! -s "$work/npm.log" ]
   install_wizard yes
   grep -q 'download the selected tools' "$work/ts-output"
