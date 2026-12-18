@@ -1,0 +1,246 @@
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+const {plan} = require('./tooling.cjs')
+const policy = '.github/tooling.json'
+const json = obj => JSON.stringify(obj,null,2)+'\n'
+
+const templates = {
+  '.importlinter': `[importlinter]
+root_package = app
+
+[importlinter:contract:cycles]
+name = No sibling cycles
+type = acyclic_siblings
+ancestors = app
+# For an existing cycle, list only the reviewed edge under this contract.
+# ignore_imports =
+#     app.store -> app.ui
+
+# In a flat package, add layers first. Higher layers may import lower ones.
+# [importlinter:contract:layers]
+# name = UI above storage
+# type = layers
+# layers =
+#     app.ui
+#     app.store
+
+# Once a public entry point exists, restrict access to internals.
+# [importlinter:contract:api]
+# name = Enter through the API
+# type = protected
+# protected_modules = app.internal
+# allowed_importers = app.api
+`,
+  '.dependency-cruiser-known-violations.json': '[]\n',
+  '.dependency-cruiser.cjs': `module.exports = {
+  forbidden: [
+    { name: 'no-cycles', severity: 'error', from: {}, to: { circular: true } },
+    // Start with layers in a flat project.
+    // { name: 'storage-below-ui', severity: 'error', from: { path: '^src/store' }, to: { path: '^src/ui' } },
+    // Then allow only the public entry point to reach internals.
+    // { name: 'through-api', severity: 'error', from: { pathNot: '^src/api[.]ts$' }, to: { path: '^src/internal/' } },
+  ],
+  options: { doNotFollow: { path: 'node_modules' }, tsPreCompilationDeps: true }
+}
+`,
+
+  "ruff.toml": `[lint]
+select = [
+  "F",     # undefined names, unused imports and variables
+  "E4", "E7", "E9", # pycodestyle errors that are likely bugs
+  "B",     # likely bugs (flake8-bugbear)
+  "BLE",   # catching every exception
+  "S110", "S112", # swallowed exceptions: try-except-pass, try-except-continue
+  "ARG",   # unused arguments
+  "ERA",   # commented-out code
+  "C90",   # complexity
+  "PLR0911", "PLR0912", "PLR0913", "PLR0915", # too many returns, branches, arguments, statements
+]
+
+[lint.mccabe]
+max-complexity = 10
+`,
+  "pyrightconfig.json": `{
+  "typeCheckingMode": "standard",
+  "exclude": [".venv", "**/__pycache__", "**/node_modules"]
+}
+`,
+  "eslint.config.js": `// Linter settings. The rules enforce CODING_STANDARDS.md mechanically:
+// likely bugs, swallowed errors, unused code, complexity and file size. Never style.
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+
+export default [
+  { ignores: ["dist/", "coverage/"] },
+  js.configs.recommended,
+  ...tseslint.configs.recommended,
+  {
+    rules: {
+      complexity: ["error", 10],
+      "max-lines": ["error", 500],
+    },
+  },
+];
+`,
+  "tsconfig.json": `{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "exclude": ["node_modules", "dist"]
+}
+`,
+  ".prettierrc.json": `{}
+`,
+}
+
+const receipt = '.github/tooling-files.json'
+const hash = data=>require('node:crypto').createHash('sha256').update(data).digest('hex')
+function managed(selection) {
+  const files = new Set([policy])
+  for (const [lang,entry] of Object.entries(selection)) {
+    const pair = lang==='python' ? ['pyproject.toml','uv.lock'] : ['package.json','package-lock.json']
+    for (const file of [...pair,...entry.configs]) files.add(file)
+  }
+  return files
+}
+
+function loadManaged(dir) {
+  const target = file=>path.join(dir,file)
+  function read(file) {
+    const info=fs.lstatSync(target(file),{throwIfNoEntry:false})
+    if (!info) return null
+    if (!info.isFile() || info.nlink!==1) throw Error('Expected a regular file at '+file)
+    return fs.readFileSync(target(file),'utf8')
+  }
+  if (!fs.lstatSync(target('.github')).isDirectory()) throw Error('Restore the .github directory.')
+  const previous = new Map()
+  const saved = read(receipt)
+  if (saved!==null) {
+    const hashes=JSON.parse(saved)
+    const old=plan(JSON.parse(read(policy)))
+    for (const file of managed(old)) {
+      const text=read(file)
+      if (text===null || hash(text)!==hashes[file]) throw Error('Review changed or missing '+file)
+      previous.set(file,text)
+    }
+    previous.set(receipt,saved)
+  }
+  return {previous,target,read}
+}
+
+function provision(dir,name,choices,run,allowDownloads=false) {
+  const offline=allowDownloads ? [] : ['--offline']
+  const selected = plan(choices)
+  if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
+  const files = {[policy]:json(choices)}
+  const {previous,target,read}=loadManaged(dir)
+  for (const file of managed(selected))
+    if (!previous.has(file) && read(file)!==null) throw Error('Preserve existing '+file+' before configuring tooling.')
+  for (const [lang,folder,manifest] of [['python','.venv','pyproject.toml'],['typescript','node_modules','package.json']]) {
+    if (!selected[lang]) continue
+    const info=fs.lstatSync(target(folder),{throwIfNoEntry:false})
+    if (info && (!info.isDirectory() || !previous.has(manifest)))
+      throw Error('Move the existing '+folder+' environment before preparing tools.')
+  }
+  const restore = []
+  function command(cwd,tool,...args) {
+    try { if (run(cwd,tool,args)===0) return } catch {}
+    const hint=allowDownloads ? 'Check the package source and tool installation.' :
+      'Check the cache or authorize retrieval for this run with HARNESS_ALLOW_TOOL_DOWNLOADS=yes.'
+    throw Error('Cannot run '+tool+' '+args[0]+'. '+hint)
+  }
+  const work = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'prepare-'))
+  function lock(manifest,file,tool,...args) {
+    if (previous.get(manifest)===files[manifest]) {
+      files[file]=previous.get(file)
+      return
+    }
+    fs.writeFileSync(path.join(work,manifest),files[manifest])
+    command(work,tool,...args)
+    try {
+      const lockfile=path.join(work,file)
+      if (!fs.lstatSync(lockfile).isFile()) throw Error()
+      files[file]=fs.readFileSync(lockfile,'utf8')
+      if (tool==='npm') {
+        const root=JSON.parse(files[file]).packages['']
+        if (!require('node:util').isDeepStrictEqual(root.devDependencies,JSON.parse(files[manifest]).devDependencies))
+          throw Error()
+      } else if (!/^version = [1-9]\d*$/m.test(files[file]) || !/^\[\[package\]\]$/m.test(files[file])) throw Error()
+    } catch { throw Error('Check '+tool+' output. Missing or inconsistent '+file+'.') }
+  }
+  try {
+    if (selected.python) {
+      const {packages,checks}=selected.python
+      files['pyproject.toml']='[project]\nname = "'+name+'"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n\n[dependency-groups]\ndev = '+JSON.stringify(packages)+'\n'
+      if (checks.includes('tests')) files['pyproject.toml']+='\n[tool.pytest.ini_options]\naddopts = "-q"\n'
+      lock('pyproject.toml','uv.lock','uv','lock',...offline)
+      restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
+    }
+    if (selected.typescript) {
+      const devDependencies=Object.fromEntries(selected.typescript.packages.map(p=>[p,'*']))
+      files['package.json']=json({name,private:true,type:'module',devDependencies})
+      const flags=[...offline,'--ignore-scripts','--no-audit','--no-fund']
+      lock('package.json','package-lock.json','npm','install','--package-lock-only',...flags)
+      restore.push(['npm','ci',...flags])
+    }
+    for (const {configs,checks} of Object.values(selected)) {
+      for (const config of configs) {
+        if (config in files) continue
+        if (!templates[config]) throw Error('Missing check settings for '+config)
+        files[config]=config==='ruff.toml' && !checks.includes('lint') ? 'line-length = 88\n' : templates[config]
+      }
+    }
+    files[receipt]=json(Object.fromEntries(Object.entries(files).map(([f,text])=>[f,hash(text)])))
+    const updated=[]
+    function replace(file,text) {
+      const old=previous.get(file)??null
+      if (old===text) return
+      if (read(file)!==old) throw Error('Review concurrent changes to '+file)
+      if (text===null) fs.unlinkSync(target(file))
+      else fs.writeFileSync(target(file),text,{flag:old===null?'wx':'w'})
+      updated.push(file)
+    }
+    try {
+      for (const [file,text] of Object.entries(files))
+        if (file!==policy && file!==receipt) replace(file,text)
+      for (const args of restore) command(dir,...args)
+      for (const file of previous.keys()) if (!(file in files)) replace(file,null)
+      replace(policy,files[policy])
+      replace(receipt,files[receipt])
+    } catch (error) {
+      for (const file of updated.reverse()) {
+        if (previous.has(file)) fs.writeFileSync(target(file),previous.get(file))
+        else fs.unlinkSync(target(file))
+      }
+      throw error
+    }
+  } finally {
+    fs.rmSync(work,{recursive:true,force:true})
+  }
+}
+module.exports = {provision}
+
+if (require.main===module) {
+  try {
+    if (process.argv[2]==='--verify') {
+      const {previous}=loadManaged(process.cwd())
+      if (!previous.has(policy)) throw Error('Restore the tooling receipt.')
+      for (const file of previous.keys()) console.log(file)
+      return
+    }
+    const input=JSON.parse(fs.readFileSync(0,'utf8'))
+    provision(process.cwd(),process.argv[2],input,(cwd,tool,args)=>
+      require('node:child_process').spawnSync('bash',['--noprofile','--norc','-c','exec "$@"','tools',tool,...args],
+        {cwd,stdio:'ignore',timeout:120000,env:{...process.env,UV_PYTHON_DOWNLOADS:'never'}}).status,
+      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes')
+  } catch (e) {
+    console.error(e instanceof SyntaxError || e.code ? 'Check tooling choices, file access and the saved records.' : e.message)
+    process.exitCode=1
+  }
+}

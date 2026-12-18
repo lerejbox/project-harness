@@ -1,0 +1,113 @@
+const { lstatSync, readFileSync } = require('node:fs')
+
+function providers(agents) {
+  if (agents === 'both') return ['codex', 'claude']
+  if (agents === 'codex' || agents === 'claude') return [agents]
+  throw Error('Choose codex, claude or both.')
+}
+
+function parse(rows, active) {
+  const choices = new Map()
+  for (const row of rows) {
+    const match = typeof row === 'string' && /^(codex|claude)=(session|(?!session:)[a-zA-Z0-9][\w.-]*:[a-z][a-z0-9_-]*)$/.exec(row)
+    if (!match || !active.includes(match[1]) || choices.has(match[1])) {
+      throw Error('Use provider=session or provider=model:effort once per selected provider.')
+    }
+    choices.set(match[1], match[2])
+  }
+  return choices
+}
+
+function read(saved, agents) {
+  const active = providers(agents)
+  if (typeof saved !== 'string' || !saved.endsWith('\n')) throw Error('Missing or truncated settings.')
+  const choices = parse(saved.slice(0, -1).split('\n'), active)
+  if ([...choices.keys()].join() !== active.join()) throw Error('Expected selected providers in codex, claude order.')
+  return choices
+}
+
+function plan(agents, saved, changes, previousAgents = agents) {
+  const active = providers(agents)
+  const choices = saved === null ? new Map() : read(saved, previousAgents)
+  for (const [provider, value] of choices) {
+    if (!active.includes(provider) && value !== 'session') throw Error('Reset to session before removing a fixed reviewer.')
+  }
+  for (const [provider, value] of parse(changes, active)) choices.set(provider, value)
+  return active.map(p => p + '=' + (choices.get(p) ?? 'session') + '\n').join('')
+}
+
+function select(saved, agents, provider, axis, explicit) {
+  const value = read(saved, agents).get(provider)
+  if (!value || !['Standards', 'Issue'].includes(axis)) throw Error('Unexpected provider or assignment.')
+  if (explicit !== undefined) {
+    const { model, effort } = explicit ?? {}
+    if (provider !== 'codex' || typeof model !== 'string' || typeof effort !== 'string') {
+      throw Error('Supply both model and effort in Codex.')
+    }
+    const pair = parse(['codex=' + model + ':' + effort], ['codex']).get(provider)
+    if (value !== 'session' && value !== pair) throw Error('Conflicting reviewer settings.')
+    return { model, effort }
+  }
+  if (value === 'session') return {}
+  const [model, effort] = value.split(':')
+  return { model, effort }
+}
+
+const confirm = {
+  saved(planned, actual) {
+    if (!planned || planned !== actual) throw Error('Saved choices differ from the plan.')
+  },
+  launch(saved, agents, request, session, observed) {
+    const { provider, axis, id, explicit } = request
+    const choice = select(saved, agents, provider, axis, explicit)
+    const { model, effort } = choice.model ? choice : session ?? {}
+    let status = 'verified'
+    for (const [key, expected] of Object.entries({ provider, axis, id, model, effort })) {
+      const actual = observed?.[key]
+      if (expected == null || actual == null) {
+        if (choice.model) throw Error('Missing reviewer launch evidence.')
+        status = 'unverified'
+      } else if (typeof expected !== 'string' || !expected.trim() || actual !== expected) {
+        throw Error('Reviewer launch mismatch for ' + key + '.')
+      }
+    }
+    return status
+  }
+}
+
+function file(path) {
+  if (!lstatSync(path).isFile()) throw Error('Expected a regular file.')
+  return readFileSync(path, 'utf8')
+}
+
+function cli([action, agents, ...args]) {
+  if (action === 'select' && [3, 5].includes(args.length)) {
+    const [path, provider, axis, model, effort] = args
+    const saved = path === '-' ? plan(agents, null, []) : file(path)
+    const explicit = model === undefined ? undefined : { model, effort }
+    console.log(JSON.stringify(select(saved, agents, provider, axis, explicit)))
+    return
+  }
+  if (action === 'verify' && args.length <= 2) {
+    const [path, planned] = args
+    const actual = file(path)
+    read(actual, agents)
+    if (planned !== undefined) confirm.saved(file(planned), actual)
+    return
+  }
+  const [previous, path, ...changes] = args
+  if (action !== 'plan' || (previous === '-') !== (path === '-')) throw Error('Invalid plan arguments.')
+  const saved = path === '-' ? null : file(path)
+  process.stdout.write(plan(agents, saved, changes, previous))
+}
+
+if (require.main === module) {
+  try {
+    cli(process.argv.slice(2))
+  } catch (error) {
+    console.error('Reviewer settings:', error.code ? 'Cannot read file (' + error.code + ').' : error.message)
+    process.exitCode = 1
+  }
+}
+
+module.exports = { plan, select, confirm }

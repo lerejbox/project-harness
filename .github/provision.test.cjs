@@ -1,0 +1,252 @@
+'use strict'
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const {provision} = require('./provision.cjs')
+function policy(languages,...on) {
+  return {languages,commit:false,features:Object.fromEntries(
+    ['format','lint','types','tests'].map(k=>[k,on.includes(k)]))}
+}
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'tools-'))
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  fs.mkdirSync(path.join(dir,'.github'))
+  const read = f=>fs.readFileSync(path.join(dir,f),'utf8')
+  const calls = []
+  function run(cwd,cmd,args) {
+    calls.push([cmd,...args])
+    if (cmd==='uv' && args[0]==='lock')
+      fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "ruff"\n')
+    if (cmd==='npm' && args[0]==='install') {
+      const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
+      fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages:{'':root}}))
+    }
+    return 0
+  }
+  return {dir,read,calls,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
+}
+test('a cold cache needs explicit permission for selected dependencies only',t=>{
+  const {dir,read}=fixture(t)
+  const stub=path.join(dir,'packages.cjs')
+  fs.writeFileSync(stub,`
+    const fs=require('node:fs'),path=require('node:path')
+    require('node:child_process').spawnSync=(cmd,args,{cwd,env})=>{
+      const [tool,op,...flags]=args.slice(5)
+      fs.appendFileSync('calls',JSON.stringify([tool,op,...flags])+'\\n')
+      if (cmd!=='bash' || env.UV_PYTHON_DOWNLOADS!=='never' || flags.includes('--offline')) return {status:1}
+      if (op==='lock') fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\\n[[package]]\\nname = "ruff"\\n')
+      if (op==='install') {
+        const root=JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
+        fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({packages:{'':root}}))
+      }
+      return {status:0}
+    }
+  `)
+  const run=(choices,permission='')=>{
+    fs.writeFileSync(path.join(dir,'calls'),'')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',stub,path.join(__dirname,'provision.cjs'),'demo'],{
+        cwd:dir,encoding:'utf8',input:JSON.stringify(choices),
+        env:{...process.env,PATH:'',HARNESS_ALLOW_TOOL_DOWNLOADS:permission}
+      })
+    const calls=read('calls').split('\n').filter(Boolean).map(line=>JSON.parse(line))
+    return {status:result.status,stderr:result.stderr,calls}
+  }
+  const both=['python','typescript']
+  const selected=policy(both,'format')
+  for (const permission of ['','no']) {
+    const result=run(selected,permission)
+    assert.equal(result.status,1)
+    assert.deepEqual(result.calls,[['uv','lock','--offline']])
+    assert.equal(fs.existsSync(path.join(dir,'.github/tooling.json')),false)
+  }
+  const result=run(selected,'yes')
+  assert.equal(result.status,0,result.stderr)
+  assert.deepEqual(result.calls,[
+    ['uv','lock'],['npm','install','--package-lock-only','--ignore-scripts','--no-audit','--no-fund'],
+    ['uv','sync','--locked','--no-install-project'],['npm','ci','--ignore-scripts','--no-audit','--no-fund']
+  ])
+  assert.match(read('pyproject.toml'),/dev = \["ruff"\]/)
+  assert.doesNotMatch(read('ruff.toml'),/lint/)
+  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).devDependencies),['prettier'])
+  assert.deepEqual(JSON.parse(read('.github/tooling.json')),selected)
+  assert.deepEqual(run(selected).calls,[['uv','sync','--offline','--locked','--no-install-project']])
+  for (const disabled of [policy(both),policy([],'format')])
+    assert.deepEqual(run(disabled,'yes'),{status:0,stderr:'',calls:[]})
+})
+
+test('undecided and all disabled save explicit policy without dependencies', t=>{
+  for (const c of [policy([],'lint'),policy(['python','typescript'])]) {
+    const {dir,apply,calls,read}=fixture(t)
+    apply(c)
+    assert.deepEqual(JSON.parse(read('.github/tooling.json')),c)
+    assert.deepEqual(fs.readdirSync(dir),['.github'])
+    assert.deepEqual(calls,[])
+    assert.throws(()=>apply({...c,features:{lint:true}}),/choices/)
+  }
+})
+
+test('format-only prepares one Ruff without lint or pytest configuration', t=>{
+  const {apply,calls,read,dir}=fixture(t)
+  const c=policy(['python'],'format')
+  apply(c)
+  assert.match(read('pyproject.toml'),/dev = \["ruff"\]/)
+  assert.doesNotMatch(read('pyproject.toml'),/pytest|basedpyright/)
+  assert.doesNotMatch(read('ruff.toml'),/lint/)
+  assert.deepEqual(fs.readdirSync(dir).sort(),['.github','pyproject.toml','ruff.toml','uv.lock'])
+  assert.deepEqual(calls,[['uv','lock','--offline'],['uv','sync','--offline','--locked','--no-install-project']])
+  calls.length=0
+  apply(c)
+  assert.deepEqual(calls,[['uv','sync','--offline','--locked','--no-install-project']])
+})
+
+test('both languages share tools but enable only the approved features',t=>{
+  const {apply,dir,read,calls}=fixture(t)
+  apply(policy(['python','typescript'],'lint'))
+  assert.match(read('ruff.toml'),/\[lint\]/)
+  assert.doesNotMatch(read('ruff.toml'),/line-length|\[format\]/)
+  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).devDependencies).sort(),
+    ['@eslint/js','eslint','typescript','typescript-eslint'])
+  assert.match(read('eslint.config.js'),/typescript-eslint/)
+  assert.deepEqual(fs.readdirSync(dir).sort(),['.github','eslint.config.js','package-lock.json','package.json','pyproject.toml','ruff.toml','uv.lock'])
+  assert.deepEqual(calls.filter(c=>c[0]==='npm'),[
+    ['npm','install','--package-lock-only','--offline','--ignore-scripts','--no-audit','--no-fund'],
+    ['npm','ci','--offline','--ignore-scripts','--no-audit','--no-fund']])
+  const other=fixture(t)
+  other.apply(policy(['python','typescript'],'format','types','tests'))
+  assert.match(other.read('pyproject.toml'),/\["ruff","basedpyright","pytest"\]/)
+  assert.match(other.read('pyproject.toml'),/\[tool.pytest.ini_options\]/)
+  assert.equal(JSON.parse(other.read('pyrightconfig.json')).typeCheckingMode,'standard')
+  assert.equal(JSON.parse(other.read('tsconfig.json')).compilerOptions.strict,true)
+  assert.deepEqual(JSON.parse(other.read('.prettierrc.json')),{})
+  assert.deepEqual(Object.keys(JSON.parse(other.read('package.json')).devDependencies).sort(),['prettier','typescript','vitest'])
+  assert.equal(fs.existsSync(path.join(other.dir,'eslint.config.js')),false)
+})
+
+test('changes retire only owned files, preserve unrelated files and reject drift before installs',t=>{
+  const {dir,apply,calls,read}=fixture(t)
+  const put=(file,text)=>fs.writeFileSync(path.join(dir,file),text)
+  const all=policy(['python','typescript'],'format','lint','tests','types')
+  apply(all)
+  put('notes.txt','keep')
+  calls.length=0
+  apply(policy(['python'],'lint'))
+  assert.deepEqual(fs.readdirSync(dir).sort(),['.github','notes.txt','pyproject.toml','ruff.toml','uv.lock'])
+  assert.equal(read('notes.txt'),'keep')
+  assert.equal(calls.some(c=>c[0]==='npm'),false)
+  assert.doesNotMatch(read('pyproject.toml'),/pytest|basedpyright/)
+  put('package.json','mine')
+  calls.length=0
+  assert.throws(()=>apply(all),/package.json/)
+  assert.equal(read('package.json'),'mine')
+  put('ruff.toml','custom')
+  assert.throws(()=>apply(policy([])),/ruff.toml/)
+  assert.equal(read('ruff.toml'),'custom')
+  assert.deepEqual(calls,[])
+})
+
+test('failed lock or restore never publishes new choices and never echoes tool output',t=>{
+  const {dir,read,apply}=fixture(t)
+  const old=policy(['python'],'format')
+  apply(old)
+  const before=read('.github/tooling-files.json')
+  for (const failure of ['lock','restore','empty']) {
+    assert.throws(()=>apply(policy(['typescript'],'types'),(cwd,cmd,args)=>{
+      if (failure==='lock') return 7
+      if (args[0]==='ci') throw Error('secret-token')
+      fs.writeFileSync(path.join(cwd,'package-lock.json'),failure==='empty'?'':JSON.stringify({
+        lockfileVersion:3,packages:{'':JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))}}))
+      return 0
+    }),e=>/npm|package-lock/.test(e.message) && !e.message.includes('secret-token'))
+    assert.deepEqual(JSON.parse(read('.github/tooling.json')),old)
+    assert.equal(read('.github/tooling-files.json'),before)
+    assert.deepEqual(fs.readdirSync(dir).sort(),['.github','pyproject.toml','ruff.toml','uv.lock'])
+  }
+  apply(policy([]))
+  assert.deepEqual(fs.readdirSync(dir),['.github'])
+})
+
+test('a local environment outside the recorded selection is never replaced',t=>{
+  for (const [lang,folder] of [['python','.venv'],['typescript','node_modules']]) {
+    const {dir,calls,apply}=fixture(t)
+    fs.mkdirSync(path.join(dir,folder))
+    assert.throws(()=>apply(policy([lang],'format')),/environment/)
+    assert.deepEqual(calls,[])
+  }
+})
+
+test('128 policies prepare exactly the requested direct dependencies and settings',t=>{
+  for (const languages of [[],['python'],['typescript'],['typescript','python']]) {
+    for (const commit of [false,true]) for (let mask=0;mask<16;mask++) {
+      const {dir,calls,read,apply}=fixture(t)
+      const flags=['format','lint','types','tests'].filter((_,i)=>mask&(1<<i))
+      const c={...policy(languages,...flags),commit}
+      apply(c)
+      assert.deepEqual(JSON.parse(read('.github/tooling.json')),c)
+      const expected=['.github']
+      const py=languages.includes('python') && mask!==0
+      const ts=languages.includes('typescript') && mask!==0
+      assert.equal(calls.filter(a=>a[0]==='uv').length,py?2:0)
+      assert.equal(calls.filter(a=>a[0]==='npm').length,ts?2:0)
+      if (py) {
+        expected.push('pyproject.toml','uv.lock')
+        const deps=[]
+        if (mask&3) {deps.push('ruff');expected.push('ruff.toml')}
+        if (mask&4) {deps.push('basedpyright');expected.push('pyrightconfig.json')}
+        if (mask&8) deps.push('pytest')
+        assert.deepEqual(JSON.parse(read('pyproject.toml').match(/^dev = (.*)$/m)[1]),deps)
+      }
+      if (ts) {
+        expected.push('package.json','package-lock.json')
+        const deps=[]
+        if (mask&1) {deps.push('prettier');expected.push('.prettierrc.json')}
+        if (mask&2) {deps.push('eslint','@eslint/js','typescript-eslint');expected.push('eslint.config.js')}
+        if (mask&6) deps.push('typescript')
+        if (mask&4) expected.push('tsconfig.json')
+        if (mask&8) deps.push('vitest')
+        assert.deepEqual(Object.keys(JSON.parse(read('package.json')).devDependencies).sort(),deps.sort())
+      }
+      assert.deepEqual(fs.readdirSync(dir).sort(),expected.sort())
+    }
+  }
+})
+
+test('generated policy drives actual staged and committed inventory independently',t=>{
+  const {dir,apply}=fixture(t)
+  const git=(...args)=>require('node:child_process').execFileSync('git',args,{cwd:dir,stdio:'pipe'})
+  const put=(file,text)=>fs.writeFileSync(path.join(dir,file),text)
+  git('init','-q')
+  put('.github/harness-paths','.github/\neslint.config.js\n')
+  put('main.ts','export const x=1')
+  apply(policy(['typescript'],'lint'))
+  git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','fixture')
+  const check=require('./tooling.cjs').check
+  const events=[]
+  function run(job) {events.push(job.feature);return {...job,exit:0}}
+  check(dir,'commit',run)
+  assert.deepEqual(events,[])
+  check(dir,'ci',run)
+  assert.deepEqual(events,['lint'])
+  apply({...policy(['typescript'],'types'),commit:true})
+  git('add','-A')
+  check(dir,'commit',run)
+  assert.deepEqual(events,['lint','types'])
+  assert.throws(()=>check(dir,'ci',run),/mismatched/)
+})
+
+test('boundaries install only selected settings and retire unchanged files on opt-out', t=>{
+  const {apply,read,dir}=fixture(t)
+  const c=policy(['python','typescript'])
+  const before=fs.readdirSync(dir)
+  apply({...c,boundaries:c.languages})
+  assert.match(read('.importlinter'),/type = acyclic_siblings/)
+  assert.match(read('.importlinter'),/ignore_imports/)
+  const config=require(path.join(dir,'.dependency-cruiser.cjs'))
+  assert.equal(config.forbidden[0].to.circular,true)
+  assert.deepEqual(JSON.parse(read('.dependency-cruiser-known-violations.json')),[])
+  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).devDependencies),['dependency-cruiser','typescript'])
+  apply(c)
+  assert.deepEqual(fs.readdirSync(dir),before)
+})

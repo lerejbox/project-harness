@@ -1,0 +1,322 @@
+'use strict'
+const catalogue = {
+  python: {
+    source: /\.pyi?$/i, test: /(^|\/)(test_[^/]+|[^/]+_test)\.py$/i,
+    boundaries: [['import-linter'], '.importlinter'],
+    format: [['ruff'], 'ruff.toml'],
+    lint: [['ruff'], 'ruff.toml'],
+    types: [['basedpyright'], 'pyrightconfig.json'],
+    tests: [['pytest'], 'pyproject.toml']
+  },
+  typescript: {
+    source: /\.(?:[mc]?ts|tsx)$/i, test: /\.(?:spec|test)\.(?:[mc]?ts|tsx)$/i,
+    boundaries: [['dependency-cruiser','typescript'], '.dependency-cruiser.cjs', '.dependency-cruiser-known-violations.json'],
+    format: [['prettier'], '.prettierrc.json'],
+    lint: [['eslint','@eslint/js','typescript-eslint','typescript'], 'eslint.config.js'],
+    types: [['typescript'], 'tsconfig.json'],
+    tests: [['vitest'], 'package.json']
+  }
+}
+const features = ['format','lint','types','tests']
+const unique = values => [...new Set(values)]
+function plan(c) {
+  const boundaries = c?.boundaries === undefined ? [] : c.boundaries
+  if (!c || Object.keys(c).some(k => !['languages','commit','features','boundaries'].includes(k)) || typeof c.commit !== 'boolean' ||
+      !Array.isArray(c.languages) || unique(c.languages).length !== c.languages.length ||
+      !c.languages.every(l => typeof l === 'string' && Object.hasOwn(catalogue,l)) ||
+      !Array.isArray(boundaries) || unique(boundaries).length !== boundaries.length ||
+      !boundaries.every(l => c.languages.includes(l)) ||
+      !c.features || Object.keys(c.features).length !== features.length ||
+      !features.every(k => typeof c.features[k] === 'boolean'))
+    throw Error('Restore complete tooling choices with explicit feature flags.')
+  const result = {}
+  for (const lang of c.languages) {
+    const checks = features.filter(k => c.features[k])
+    if (boundaries.includes(lang)) checks.push('boundaries')
+    if (!checks.length) continue
+    const tools = checks.map(k => catalogue[lang][k])
+    result[lang] = {packages: unique(tools.flatMap(t => t[0])), configs: unique(tools.flatMap(t => t.slice(1))), checks}
+  }
+  return result
+}
+module.exports = {plan}
+
+const {execFileSync} = require('node:child_process')
+function snapshot(dir, stage) {
+  const working = stage === 'boundaries' || stage === 'prove'
+  if (!working && !['commit','ci'].includes(stage)) throw Error('Choose commit, ci, boundaries or prove.')
+  function git(...args) {
+    try { return execFileSync('git',args,{cwd:dir,encoding:'utf8',stdio:'pipe',maxBuffer:32*1024*1024}) }
+    catch { throw Error('Cannot inspect '+stage+' snapshot. Restore tracked tooling choices and harness paths.') }
+  }
+  const index = stage === 'commit'
+  const revision = index || working ? '' : git('rev-parse','--verify','HEAD').trim()
+  const read = file => working ? fs.readFileSync(path.join(dir,file),'utf8') : git('show',revision+':'+file)
+  let choices
+  try { choices = JSON.parse(read('.github/tooling.json')) }
+  catch { throw Error('Restore .github/tooling.json in the '+stage+' snapshot.') }
+  const planned = plan(choices)
+  if (stage === 'prove') {
+    for (const [lang,{checks}] of Object.entries(planned)) {
+      if (!checks.includes('boundaries')) continue
+      const [packages,config]=catalogue[lang].boundaries
+      try {
+        if (local({lang,feature:'boundaries',packages,config,files:[]}).exit!==0) throw Error()
+      } catch { throw Error(lang+': cannot prove the cycle rule. Check '+config+' and locked dependencies.') }
+    }
+    return {}
+  }
+  const enabled = working ? [] : features.filter(k => choices.features[k])
+  if ((index && !choices.commit) || (!enabled.length && !choices.boundaries?.length)) return {}
+  const list = working ? git('ls-files','-z','--cached','--others','--exclude-standard') : index ? git('ls-files','-z','--cached') : git('ls-tree','-rz','--name-only',revision)
+  const rules = read('.github/harness-paths').split(/\r?\n/).filter(r => r && !r.startsWith('#'))
+  for (const lang of choices.boundaries || []) {
+    for (const file of catalogue[lang].boundaries.slice(1))
+      if (!rules.includes(file)) throw Error(lang+': register '+file+' in harness-paths.')
+  }
+  const files = {python:[],typescript:[]}
+  const unsupported = new Set()
+  for (const file of list.split('\0').filter(Boolean)) {
+    if (rules.some(rule => {
+      if (rule.endsWith('/')) return ('/'+file).includes('/'+rule)
+      const star = rule.indexOf('/*.')
+      if (star < 0) return ('/'+file).endsWith('/'+rule)
+      const suffix = rule.slice(star+2)
+      return ('/'+path.posix.dirname(file)).endsWith('/'+rule.slice(0,star)) &&
+        path.posix.basename(file).length > suffix.length && file.endsWith(suffix)
+    })) continue
+    if (working && !fs.existsSync(path.join(dir,file))) continue
+    if (/(^|\/)(vendor|vendored|third_party|node_modules|dist|coverage|generated|__generated__|\.venv)\/|\.generated\./i.test(file)) continue
+    const lang = Object.keys(catalogue).find(l => catalogue[l].source.test(file))
+    if (lang) files[lang].push(file)
+    else if (/\.(?:[mc]?js|jsx|go|rs|rb|php|java|swift|kt|cs|cpp|c|h|scala|vue|svelte)$/i.test(file))
+      unsupported.add(file.split('.').pop().toLowerCase())
+  }
+  const jobs = []
+  for (const [lang,paths] of Object.entries(files)) {
+    if (working && !choices.boundaries.includes(lang)) continue
+    if ((!paths.length || !enabled.length) && !planned[lang]) continue
+    if (!planned[lang]) throw Error('Configure '+lang+' for '+enabled.join(', ')+' or review the saved opt-outs.')
+    for (const feature of working ? ['boundaries'] : planned[lang].checks) jobs.push({lang,feature,paths})
+  }
+  return {jobs,unsupported:working ? [] : [...unsupported],read,git,revision}
+}
+class CheckFailed extends Error {}
+function check(dir,stage,run) {
+  const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage)
+  for (const {lang,feature,paths} of jobs) {
+    const label = lang+' '+feature
+    const [packages,config,...extras] = catalogue[lang][feature]
+    const files = feature === 'tests' ? paths.filter(f => catalogue[lang].test.test(f)) : paths
+    const manifests = lang === 'python' ? ['pyproject.toml','uv.lock'] : ['package.json','package-lock.json']
+    for (const name of unique([config,...extras,...manifests])) {
+      try {
+        const text = read(name).trim()
+        if (!text) throw Error()
+        if (extras.includes(name)) {
+          if (!Array.isArray(JSON.parse(text))) throw Error()
+        } else if (name.endsWith('.json')) {
+          const parsed = JSON.parse(text)
+          if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw Error()
+        }
+      } catch { throw Error(label+': restore valid '+name+' in the '+stage+' snapshot.') }
+    }
+    if (paths.length && !files.length) throw Error(label+': add a discoverable test file.')
+    const args = revision ? [revision] : []
+    if (stage!=='boundaries' && git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...paths,config,...extras,...manifests))
+      throw Error(label+': resolve unstaged or mismatched inputs before checking.')
+    let result
+    try { result = run({lang,feature,packages,config,files}) }
+    catch (error) {
+      if (!(error instanceof CheckFailed)) throw Error(label+': execution unavailable. Check local dependencies and settings.')
+      result = {packages,exit:1}
+    }
+    if (!Array.isArray(result?.packages) || packages.some(p => !result.packages.includes(p)))
+      throw Error(label+': missing or mismatched dependency. Restore the locked environment.')
+    if (result.exit !== 0) throw Error(label+': execution failed. Run the selected check locally.')
+    if (!Array.isArray(result.files) || files.some(f => !result.files.includes(f)))
+      throw Error(label+': incomplete file coverage. Check include and ignore rules.')
+  }
+  return unsupported
+}
+module.exports.check = check
+
+// Run installed tools only. Never resolve a missing tool through a package manager.
+const fs = require('node:fs')
+const path = require('node:path')
+const {spawnSync} = require('node:child_process')
+// A startup error cannot prove a rule. Exercise both directions outside the project.
+function proveCycle(py,cmd,config) {
+  const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cycle-'))
+  try {
+    fs.copyFileSync(config,path.join(cwd,config))
+    const put=(file,text)=>fs.writeFileSync(path.join(cwd,file),text)
+    if (py) {
+      fs.mkdirSync(path.join(cwd,'app'))
+      put('app/__init__.py','')
+      put('app/a.py','from . import b\n')
+    } else put('a.ts','import "./b"\n')
+    const args=py ? ['--no-cache','--config',config] :
+      ['--config',config,'--output-type','json','--no-ignore-known','a.ts','b.ts']
+    for (const broken of [false,true]) {
+      put(py?'app/b.py':'b.ts',broken ? (py?'from . import a\n':'import "./a"\n') : '')
+      const {status,stdout}=spawnSync(cmd[0],[...cmd.slice(1),...args],{cwd,encoding:'utf8',timeout:30000})
+      if (status===null || (broken ? status===0 : status!==0)) throw Error()
+      if (py) {
+        if (!stdout.includes('No sibling cycles '+(broken?'BROKEN':'KEPT'))) throw Error()
+      } else {
+        const {modules,summary}=JSON.parse(stdout)
+        if (!['a.ts','b.ts'].every(f=>modules.some(m=>m.source===f)) ||
+            (broken ? !(summary.error>0 && summary.violations.some(v=>v.rule.name==='no-cycles')) : summary.error!==0))
+          throw Error()
+      }
+    }
+  } finally { fs.rmSync(cwd,{recursive:true,force:true}) }
+}
+function local({lang,feature,packages,config,files}) {
+  const py = lang === 'python'
+  const venv = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+  const json = file => JSON.parse(fs.readFileSync(file,'utf8'))
+  const installed = packages.filter(pkg => {
+    try {
+      if (py) {
+        const query = [
+          'import importlib.metadata as m, json, sys, tomllib, re',
+          'name = sys.argv[1]',
+          'with open("pyproject.toml","rb") as f: dev = tomllib.load(f)["dependency-groups"]["dev"]',
+          'if not any(re.match(r"[a-zA-Z0-9_.-]+",d)[0].lower()==name for d in dev if isinstance(d,str)): sys.exit(1)',
+          'with open("uv.lock","rb") as f: entries = tomllib.load(f)["package"]',
+          'print(json.dumps([m.version(name),[p["version"] for p in entries if p["name"]==name]]))'
+        ].join('\n')
+        const result = spawnSync(venv,['-I','-c',query,pkg],{encoding:'utf8',timeout:30000})
+        if (result.status!==0) return false
+        const [version,locked] = JSON.parse(result.stdout)
+        return Array.isArray(locked) && locked.includes(version)
+      }
+      const root = 'node_modules/'+pkg
+      const entry = json(root+'/package.json')
+      const locked = json('package-lock.json').packages?.[root]?.version
+      return Object.hasOwn(json('package.json').devDependencies || {},pkg) &&
+        entry.name === pkg && typeof locked === 'string' && locked.length > 0 && entry.version === locked
+    } catch { return false }
+  })
+  if (installed.length !== packages.length) return {packages:installed}
+  const pkg = packages[0]
+  let cmd = [venv,'-I','-m',pkg]
+  if (!py) {
+    const root = 'node_modules/'+pkg
+    const bin = json(root+'/package.json').bin
+    cmd = [process.execPath,path.resolve(root,typeof bin === 'string' ? bin : bin[pkg === 'typescript' ? 'tsc' : pkg])]
+  }
+  if (feature === 'boundaries') {
+    if (py) cmd = [path.resolve(path.dirname(venv),process.platform==='win32'?'lint-imports.exe':'lint-imports')]
+    if (!files.length) proveCycle(py,cmd,config)
+    const args = py ? ['--no-cache','--config',config] :
+      ['--config',config,'--output-type','json','--ignore-known',catalogue.typescript.boundaries[2]]
+    if (!files.length) return {packages:installed,files:[],exit:0}
+    if (py) {
+      const root=/^root_package\s*=\s*(\w+)\s*$/m.exec(fs.readFileSync(config,'utf8'))?.[1]
+      const inputs=new Set(files)
+      for (const file of files) {
+        const parts=file.split('/')
+        if (!root || parts[0]!==root || !file.endsWith('.py') ||
+            parts.some((_,i)=>i && !inputs.has(parts.slice(0,i).join('/')+'/__init__.py')))
+          return {packages:installed,files:[],exit:0}
+      }
+    }
+    const options={encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024}
+    let result
+    if (py) {
+      // Import Linter walks packages, so expose only files selected by the catalogue.
+      const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'imports-'))
+      try {
+        for (const file of [config,...files]) {
+          const target=path.join(cwd,file)
+          fs.mkdirSync(path.dirname(target),{recursive:true})
+          fs.copyFileSync(file,target)
+        }
+        result=spawnSync(cmd[0],args,{...options,cwd})
+      } finally { fs.rmSync(cwd,{recursive:true,force:true}) }
+    } else {
+      result=spawnSync(cmd[0],[...cmd.slice(1),...args,...files.map(f=>'./'+f)],options)
+    }
+    if (result.status !== 0) throw new CheckFailed()
+    if (py) {
+      if (!/^No sibling cycles KEPT\b/m.test(result.stdout)) throw new CheckFailed()
+      return {packages:installed,files,exit:0}
+    }
+    const report=JSON.parse(result.stdout)
+    if (report.summary?.error!==0) throw new CheckFailed()
+    return {packages:installed,files:report.modules.map(m=>m.source),exit:0}
+  }
+  function invoke(...args) {
+    const p = spawnSync(cmd[0],[...cmd.slice(1),...args],{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
+    if (p.error || p.status === null) throw Error()
+    if (p.status !== 0) throw new CheckFailed()
+    return p.stdout
+  }
+  if (!files.length && pkg === 'ruff') {
+    invoke(feature === 'format' ? 'format' : 'check','--config',config,
+      ...(feature === 'format' ? ['--check'] : []),'--stdin-filename','empty.py','-')
+    return {packages:installed,files:[],exit:0}
+  }
+  if (!files.length && pkg !== 'typescript') {
+    invoke('--version')
+    return {packages:installed,files:[],exit:0}
+  }
+  const inputs = files.map(f => './'+f)
+  const reported = lines => lines.filter(Boolean).map(f => path.relative('.',f).split(path.sep).join('/'))
+  let covered = files
+  if (py && feature === 'tests') {
+    const collected = invoke('--collect-only','-q',...inputs)
+    covered = reported(collected.split(/\r?\n/).filter(l => l.includes('::')).map(l => l.split('::')[0]))
+    invoke('-q',...inputs)
+  } else if (py && feature === 'types') {
+    const report = JSON.parse(invoke('--project',config,'--outputjson',...inputs))
+    if (report.summary?.filesAnalyzed !== files.length) covered = []
+  } else if (py && feature === 'format') {
+    covered = files.filter(file => /^1 file already formatted$/m.test(
+      invoke('format','--config',config,'--check','./'+file)))
+  } else if (py) {
+    covered = reported(invoke('check','--config',config,'--show-files',...inputs).split(/\r?\n/))
+    invoke('check','--config',config,...inputs)
+  } else if (feature === 'types') {
+    // Preserve compiler options but give tsc only the roots from this Git snapshot.
+    const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'check-ts-'))
+    try {
+      const project = path.join(tmp,'tsconfig.json')
+      fs.writeFileSync(project, JSON.stringify({
+        extends:path.resolve(config), include:[], files:files.map(f=>path.resolve(f))
+      }))
+      covered = reported(invoke('--project',project,'--noEmit','--listFiles').split(/\r?\n/))
+    } finally {
+      fs.rmSync(tmp,{recursive:true,force:true})
+    }
+  } else if (feature === 'lint') {
+    const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...inputs))
+    covered = reported(rows.map(row => row.filePath))
+  } else if (feature === 'format') {
+    covered = files.filter(f => JSON.parse(invoke('--file-info','./'+f)).ignored === false)
+    invoke('--config',config,'--check',...inputs)
+  } else {
+    const report = JSON.parse(invoke('run','--reporter=json',...inputs))
+    covered = reported(report.testResults.filter(r => r.status === 'passed' && r.assertionResults.some(a => a.status === 'passed')).map(r => r.name))
+  }
+  return {packages:installed,files:covered,exit:0}
+}
+if (require.main === module) {
+  try {
+    const stage = process.argv[2]
+    if (stage === 'plan') {
+      let c
+      try { c = JSON.parse(fs.readFileSync(0,'utf8')) } catch { throw Error('Invalid tooling choices.') }
+      console.log(JSON.stringify(plan(c)))
+    } else {
+      for (const ext of check(process.cwd(),stage,local))
+        console.error('tooling: unsupported application extension .'+ext)
+    }
+  } catch (err) {
+    console.error('tooling: '+err.message)
+    process.exitCode = 1
+  }
+}
