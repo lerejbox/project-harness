@@ -46,3 +46,12 @@ test('an open fork draft without an issue yields a manual review scope', () => {
   assert.deepEqual(s.labels, ['docs', 'two-way-door'])
   assert.deepEqual([s.state, s.draft, s.auto], ['open', true, false])
 })
+
+test('a rename across the harness boundary counts both names', () => {
+  const harness = '.github/check\n'
+  assert.equal(read({ paths: '.github/check\0src/$(name)\0', harness }).scope, 'mixed')
+  assert.equal(read({ paths: '.github/check\0', harness }).scope, 'harness')
+  for (const paths of ['', 'partial', 'x\ny\0', 'x\ry\0', 'bad\ufffd\0']) {
+    assert.throws(() => read({ paths }), /paths/)
+  }
+})
