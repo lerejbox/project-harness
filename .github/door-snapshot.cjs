@@ -17,6 +17,16 @@ function changedScope(git, run, mergeBase, head) {
   return !matches.length ? 'application' : remaining.size ? 'mixed' : 'harness'
 }
 
+function definitionsAt(git, tip) {
+  const file = 'docs/agents/one-way-doors.md'
+  const entry = git('ls-tree', '-z', tip, file)
+  if (!entry) return []
+  if (!/^100(644|755) blob [a-f0-9]{40}\t/.test(entry)) throw Error('invalid definitions file')
+  const text = git('cat-file', 'blob', tip + ':' + file).trim()
+  if (/[\0\ufffd]/.test(text)) throw Error('invalid definitions text')
+  return text ? [text] : []
+}
+
 function snapshot(pr, implementers, run) {
   if (!Number.isSafeInteger(pr) || pr < 1) throw Error('invalid PR number')
   const gh = (...args) => JSON.parse(run('gh', args))
@@ -38,7 +48,7 @@ function snapshot(pr, implementers, run) {
   if (!/^[a-f0-9]{40}$/.test(mergeBase)) throw Error('expected one merge base')
   const s = {
     repo, pr, author: p.user.login, implementers, head, base, tip, mergeBase,
-    generation, definitions: [], scope: changedScope(git, run, mergeBase, head),
+    generation, definitions: definitionsAt(git, tip), scope: changedScope(git, run, mergeBase, head),
     labels, state, draft, auto: false
   }
   scopeOf(s)
