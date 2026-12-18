@@ -358,6 +358,14 @@ grep -q "two-way-door" "$repo/docs/agents/issue-tracker.md" && fail "auto-merge 
 [ -f "$repo/docs/agents/one-way-doors.md" ] && fail "one-way doors none left docs/agents/one-way-doors.md"
 git -C "$repo" checkout -q -- . && git -C "$repo" clean -qfd
 
+# Hand-written one-way doors
+doors="$repo/docs/agents/one-way-doors.md"
+printf '%s\n' '# Release decisions' '' 'A rollback cannot recall a message.' '- Send mail' '  - Includes receipts' > "$work/notes" || exit 1
+cp "$work/notes" "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --yes 2>&1 </dev/null) || fail "accepting saved doors failed: $out"
+cmp -s "$work/notes" "$doors" || fail "accepting saved doors changed the hand-written document"
+rm -f "$doors" || exit 1
+
 # --- Verifying the harness ----------------------------------------------------------
 
 (cd "$repo" && bash scripts/setup --verify >/dev/null 2>&1) || fail "setup --verify failed on a freshly set-up project"
