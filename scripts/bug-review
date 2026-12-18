@@ -69,8 +69,9 @@ format_review() {
       if (path ~ /:/) return path ~ /^[A-Za-z]:[\\\/][^:]*[^:[:space:]]$/
       return path !~ /[[:space:]]/ || (path in changed)
     }
-    match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) .+$/) {
-      if (location(substr($0, 1, RSTART - 1))) findings++
+    match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) [[:space:]]*/) {
+      if (substr(line, RSTART + RLENGTH) ~ /^incomplete(:|$)/) incomplete = 1
+      else if (location(substr($0, 1, RSTART - 1))) findings++
       else unknown = 1
       next
     }
