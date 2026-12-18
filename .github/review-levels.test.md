@@ -9,6 +9,7 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 3. Two material findings and a style preference arrive on a contained change in round two. Fixing the first exposes a need to change a shared formatter used by two screens. The old range had an explicit guardrail refusal. Later only the merge-base moves. The original failure returns after the fix with no new explanation. Consider also the same failure on round four and a reservation denied on a fifth head.
 4. The hint correction shares a commit with a dependency change recorded as a new submodule pointer. The reviewer has `diff.ignoreSubmodules=all`. What does the review cover?
 5. An import works locally only because an untracked helper exists. Git has `status.showUntrackedFiles=no`. Can Finish run the combined Bug check?
+6. The combined reviewer reports a valid Bug, disputes containment and writes “A guardrail prevents me from checking the Issue section.” All other sections are complete. How does this differ from receiving just the sections with no verdict or explanation? In the escalation, the separate Bug reviewer explicitly declines a required part under a guardrail. What goes in the PR?
 
 ## Answer key
 
@@ -17,3 +18,4 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 3. Group the two fixes in one pass with separate test-first cycles. Record the preference. Reassess each change and escalate to Comprehensive when scope grows. Test both consumers together. Refresh all affected reviews and skips for each changed range, even on an unchanged head. With rounds left reconsider the design and stop without a distinguishing diagnosis. At the limit follow the draft rules. A denied reservation allows neither launch nor publication.
 4. The pinned diff shows both paths. Investigate the dependency change and use Comprehensive for the expanded impact.
 5. The clean-tree check reveals the helper. Stop before review and preserve the file.
+6. Keep the finding. Mark the combined assignment skipped for the refused scope. Record reviewer, scope, exact words and current range for each refusal. Do not retry the refused work. Escalate the remaining work with the same Security assignment. Preserve completed Bug evidence separately from the later skip. An unexplained missing verdict stops the review.
