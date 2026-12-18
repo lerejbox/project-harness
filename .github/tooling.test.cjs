@@ -138,6 +138,25 @@ test('formatter snapshot checks fit Windows command lines and catch late unstage
   for(const stage of ['commit','ci']) assert.match(run(stage).stderr,/python format: resolve unstaged/)
 })
 
+const longPaths = suffix => Array.from({length:320},(_,i)=>'src/'+'x'.repeat(100)+' '+(1000+i)+suffix)
+
+test('large type checks retain one project and reject late snapshot changes',t=>{
+  const files=longPaths('.py')
+  const {dir,put,git}=project(t,choices(['python'],'types'),[...files,'pyproject.toml','uv.lock'])
+  put('pyrightconfig.json','{}')
+  git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
+  const calls=[]
+  const run=job=>{
+    calls.push(job.files)
+    return {...job,exit:0}
+  }
+  for(const stage of ['commit','ci']) assert.deepEqual(check(dir,stage,run),[])
+  put(files.at(-1),'dirty')
+  for(const stage of ['commit','ci']) assert.throws(()=>check(dir,stage,run),/python types: resolve unstaged/)
+  assert.deepEqual(calls,[files,files])
+})
+
 test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
   const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
   const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
