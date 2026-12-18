@@ -106,6 +106,7 @@ check_reports() {
     check 'file not inspected' "$prefix Unable to inspect this file." incomplete
     check 'review status alone' "$prefix Not reviewed." incomplete
     check 'partial scope' "$prefix I reviewed only README.md." incomplete
+    check 'documentation-only claim inside a mixed-diff finding' "$prefix The diff only changes README.md." incomplete $'README.md\napp.py'
     check 'unreviewed Windows path' "$prefix Could not inspect src\My File.ts." incomplete
     check 'unread changed file with a relative prefix' "$prefix Could not read \`./app.py\` because the diff was truncated." incomplete
     check 'drive colon in review target' "$prefix Could not inspect \`C:\repo\app.py\` because the diff was truncated." incomplete
