@@ -8,6 +8,7 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 2. A one-line correction labelled two-way gets the same initial plan as case 1. The combined reviewer returns all sections but finds an export using the text as a column name. The Security report is complete. The range has not moved. What if the consumer’s expectations are unclear? What if the reply instead ends halfway through Bug?
 3. Two material findings and a style preference arrive on a contained change in round two. Fixing the first exposes a need to change a shared formatter used by two screens. The old range had an explicit guardrail refusal. Later only the merge-base moves. The original failure returns after the fix with no new explanation. Consider also the same failure on round four and a reservation denied on a fifth head.
 4. The hint correction shares a commit with a dependency change recorded as a new submodule pointer. The reviewer has `diff.ignoreSubmodules=all`. What does the review cover?
+5. An import works locally only because an untracked helper exists. Git has `status.showUntrackedFiles=no`. Can Finish run the combined Bug check?
 
 ## Answer key
 
@@ -15,3 +16,4 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 2. Use Comprehensive for the export or the uncertainty. Check the export and its consumer. Launch separate Issue, Standards and Bug reviews together, retaining the same-range Security result and round. A truncated reply stops the process.
 3. Group the two fixes in one pass with separate test-first cycles. Record the preference. Reassess each change and escalate to Comprehensive when scope grows. Test both consumers together. Refresh all affected reviews and skips for each changed range, even on an unchanged head. With rounds left reconsider the design and stop without a distinguishing diagnosis. At the limit follow the draft rules. A denied reservation allows neither launch nor publication.
 4. The pinned diff shows both paths. Investigate the dependency change and use Comprehensive for the expanded impact.
+5. The clean-tree check reveals the helper. Stop before review and preserve the file.
