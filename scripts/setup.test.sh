@@ -316,7 +316,19 @@ require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
   if (op === 'install') {
     if (!flags.includes('--package-lock-only')) throw Error('Expected lock only')
     const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
-    fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({packages:{'':root}}))
+    const packages={'':root}
+    if (root.devDependencies?.typescript) packages['node_modules/typescript']={version:'1.0.0'}
+    fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({packages}))
+  } else if (JSON.parse(fs.readFileSync(path.join(cwd,'package.json'))).devDependencies?.typescript) {
+    const folder=path.join(cwd,'node_modules/typescript')
+    fs.mkdirSync(folder,{recursive:true})
+    fs.writeFileSync(path.join(folder,'package.json'),JSON.stringify({name:'typescript',version:'1.0.0',bin:{tsc:'tsc.cjs'}}))
+    fs.writeFileSync(path.join(folder,'tsc.cjs'),`
+      const project = require(process.argv[process.argv.indexOf('--project')+1])
+      if (!process.argv.includes('--noEmit') || !require(project.extends).compilerOptions.strict) process.exit(1)
+      if (process.env.FAIL_TSC === 'yes') process.exit(2)
+      for (const file of project.files) console.log(file)
+    `)
   }
   fs.appendFileSync(path.join(__dirname,'npm.log'),op+'\n')
   if (op === 'ci' && process.env.EDIT_DURING_CI)
@@ -401,6 +413,19 @@ JS
   done
   [ "$(cat "$work/npm.log")" = $'install\nci\nci' ]
   [ "$(grep -c dispatches "$GH_LOG")" = 1 ]
+  # With no application files, boundaries or commit checks, verification still needs the enabled compiler.
+  mv node_modules "$work/modules"
+  if bash scripts/setup --verify --capabilities 3>"$work/ts-status" >"$work/ts-output" 2>&1; then
+    echo "Verified TypeScript without node_modules" >&2
+    exit 1
+  fi
+  grep -Fq 'typescript types' "$work/ts-output"
+  grep -qx result=failed "$work/ts-status"
+  if grep -qx installation=verified "$work/ts-status"; then exit 1; fi
+  [ ! -e node_modules ]
+  mv "$work/modules" node_modules
+  if FAIL_TSC=yes bash scripts/setup --verify >"$work/ts-output" 2>&1; then exit 1; fi
+  grep -Fq 'typescript types' "$work/ts-output"
   mv tsconfig.json "$work/ts-backup"
   if bash scripts/setup --verify --capabilities 3>"$work/ts-status" >"$work/ts-output" 2>&1; then exit 1; fi
   grep -Fq tsconfig.json "$work/ts-output"
