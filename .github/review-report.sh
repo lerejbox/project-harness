@@ -58,7 +58,7 @@ format_review() {
       quoted = text ~ /^`[^`]+`$/
       if (quoted) text = substr(text, 2, length(text) - 2)
       if (text in mentioned || (quoted && !read_action)) return 1
-      return text ~ /^((the|a|this|these|any|all|some|one|[0-9]+|entire|full|whole|remaining|changed|other|rest of) )*(diff|scope|patch|review|changes?|files?)$/
+      return text ~ /^((the|a|this|these|any|all|some|one|[0-9]+|entire|full|whole|remaining|changed|other|(part|parts|rest) of) )*(diff|scope|patch|review|changes?|files?)$/
     }
     function refused(text, description, skipped, read_action, speaker) {
       if (text ~ /^(review[.]md was not followed:|review aborted)/) return 1
