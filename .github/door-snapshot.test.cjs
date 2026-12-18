@@ -13,19 +13,19 @@ const pull = {
 }
 
 const file = 'docs/agents/one-way-doors.md'
-function read({ pages = [[]], later = pages, mode, paths = 'src/a\0', harness = '' } = {}) {
-  let histories = 0
+function read({ first = pull, last = first, shallow = false, pages = [[]], later = pages, mode, paths = 'src/a\0', harness = '' } = {}) {
+  let histories = 0, pulls = 0
   return snapshot(7, ['worker'], (command, args, input) => {
     if (command === 'gh') {
       if (args.join(' ') === 'repo view --json nameWithOwner') return JSON.stringify({ nameWithOwner: repo })
-      if (args[0] === 'api' && args[1] === 'repos/org/project/pulls/7') return JSON.stringify(pull)
+      if (args[0] === 'api' && args[1] === 'repos/org/project/pulls/7') return JSON.stringify(pulls++ ? last : first)
       if (args.join(' ') === 'api repos/org/project/issues/7/events --paginate --slurp') {
         return JSON.stringify(histories++ ? later : pages)
       }
     }
     if (command === 'git') {
       assert.equal(args[0], '--no-lazy-fetch')
-      if (args.includes('--is-shallow-repository')) return 'false\n'
+      if (args.includes('--is-shallow-repository')) return String(shallow) + '\n'
       if (args.includes('merge-base') && args.slice(-2).join(' ') === tip + ' ' + head) return mergeBase + '\n'
       if (args.includes('diff') && args.includes('--no-renames') && args.includes('-z') &&
           args.slice(-3).join(' ') === mergeBase + ' ' + head + ' --') return paths
@@ -77,4 +77,16 @@ test('a label removal and restoration on a later page invalidates a review', () 
   for (const partial of [[], [null], [...pages, ...pages], [[{ event: 'labeled' }]]]) {
     assert.throws(() => read({ pages: partial }), /events/)
   }
+})
+
+test('only a stable open PR with full local history yields a snapshot', () => {
+  for (const change of [
+    { head: { ...pull.head, sha: 'e'.repeat(40) } },
+    { base: { ...pull.base, sha: 'f'.repeat(40) } },
+    { labels: [] }, { draft: false }, { state: 'closed' }, { number: 8 }
+  ]) {
+    assert.throws(() => read({ last: { ...pull, ...change } }), /PR/)
+  }
+  assert.throws(() => read({ first: { ...pull, state: 'closed' } }), /open PR/)
+  assert.throws(() => read({ shallow: true }), /history/)
 })
