@@ -33,4 +33,13 @@ done
 revision
 message="review limit reached"
 begin 3
+
+# Replaying approval for one extra round must not grant a second one.
+message="round 5 of 5"
+begin 0 --extra-rounds 1
+begin 0
+revision
+message="review limit reached"
+begin 3 --extra-rounds 1
+begin 3
 echo "review rounds: passed."
