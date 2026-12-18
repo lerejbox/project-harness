@@ -67,7 +67,7 @@ format_review() {
       sub(/[.]$/, "", text)
       n = split(text, parts, /[.][[:space:]]+/)
       for (i = 1; i <= n; i++) {
-        if (parts[i] == "review complete") continue
+        if (parts[i] == "review complete" || parts[i] ~ /^(i|we) reviewed the (entire |full )?diff$/) continue
         if (parts[i] == "(none)") markers++
         else if (parts[i] ~ /^no (issues|findings|bugs)( found)?$/) plain = 1
         else return 0
