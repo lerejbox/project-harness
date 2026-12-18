@@ -109,6 +109,42 @@ test('CLI uses only local packages and verifies compiler file output', t => {
   assert.equal(cli().status,0)
 })
 
+test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
+  const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
+  const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
+  put('package.json','{"devDependencies":{"prettier":"3"}}')
+  put('package-lock.json','{"packages":{"node_modules/prettier":{"version":"3"}}}')
+  put('.prettierrc.json','{}')
+  git('add','.')
+  put('node_modules/prettier/package.json','{"name":"prettier","version":"3","bin":"index.js"}')
+  put('node_modules/prettier/index.js',`
+    const fs=require('node:fs')
+    fs.appendFileSync('starts','x')
+    const args=process.argv.slice(2)
+    const info=file=>({ignored:file.endsWith('file 9.ts') && fs.existsSync('.prettierignore')})
+    exports.getFileInfo=async(file,{ignorePath})=>{
+      if(!['.gitignore','.prettierignore'].every(f=>ignorePath.includes(f))) throw Error()
+      return info(file)
+    }
+    if(require.main===module) {
+      if(args[0]==='--file-info') console.log(JSON.stringify(info(args[1])))
+      else {
+        if(!args.includes('--check') || args[args.indexOf('--config')+1]!=='.prettierrc.json') process.exit(2)
+        fs.appendFileSync('checked',args.filter(a=>a.startsWith('./')).join('\\n')+'\\n')
+      }
+    }
+  `)
+  const run=()=>require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+  const clean=run()
+  assert.equal(clean.status,0,clean.stderr)
+  const starts=fs.statSync(path.join(dir,'starts')).size
+  assert.deepEqual(fs.readFileSync(path.join(dir,'checked'),'utf8').trim().split('\n').sort(),files.map(f=>'./'+f).sort())
+  put('.prettierignore','src/file 9.ts')
+  assert.match(run().stderr,/typescript format: incomplete file coverage/)
+  assert.ok(starts<=2,'Prettier invocations: '+starts)
+})
+
 test('Ruff batches format checks and rejects a short count even on success',t=>{
   const files=Array.from({length:40},(_,i)=>'src/file '+i+'.py')
   const {dir,put}=project(t,choices(['python'],'format'),[...files,'ruff.toml','pyproject.toml','uv.lock'])
