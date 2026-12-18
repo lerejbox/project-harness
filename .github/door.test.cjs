@@ -164,6 +164,30 @@ test('a local reviewer can answer without seeing labels, but only for the same P
   assert.equal(complete(begin(snapshot()), reply, snapshot()).status, 'blocked')
 })
 
+test('the manual command compares the observed reviewer and live PR before accepting a label', () => {
+  const { runReview } = require('./door-review.cjs')
+  let live = snapshot()
+  const read = (number, workers) => {
+    assert.equal(number, live.pr)
+    assert.deepEqual(workers, live.implementers)
+    return live
+  }
+  const ticket = runReview(['start', '7', 'worker'], read)
+  const report = response(ticket.request)
+  const load = file => (file === 'ticket.json' ? ticket : report)
+  const finish = id => runReview(['finish', 'ticket.json', id], read, load)
+  assert.equal(finish('other').status, 'blocked')
+  assert.equal(finish('reader').status, 'current')
+  live = {...live, labels: ['one-way-door']}
+  assert.equal(finish('reader').status, 'blocked')
+  const renewed = runReview(['start', '7', 'worker'], read)
+  const verdict = runReview(['finish', 'second', 'reader'], read,
+    file => file === 'second' ? renewed : response(renewed.request))
+  assert.equal(verdict.status, 'label-required')
+  assert.equal(verdict.door, 'two-way-door')
+  assert.equal(verdict.eligible, false)
+})
+
 test('auto off binds a published advisory to the labels, head and generation it saw', async () => {
   const old = await run({}, req => {
     assert.equal(req.scope.labels, undefined)
