@@ -1,42 +1,30 @@
 {
   "permissions": {
-    "ask": [
-      "Edit(**/.agents/skills/**)",
-      "Edit(**/.codex/**)",
-      "Edit(**/.claude/.gitignore)",
-      "Edit(**/.claude/agents/**)",
-      "Edit(**/.claude/commands/**)",
-      "Edit(**/.claude/hooks/**)",
-      "Edit(**/.claude/rules/**)",
+    "deny": [
+      "Edit(**/.github/guardrail)",
+      "Edit(**/.github/run-hook)",
+      "Edit(**/.github/package.json)",
+      "Edit(**/.github/harness-paths)",
+      "Edit(**/.github/harness-files.sh)",
+      "Edit(**/.github/workflows/**)",
+      "Edit(**/.github/optional/auto-merge.yml)",
       "Edit(**/.claude/settings.json)",
       "Edit(**/.claude/settings.local.json)",
-      "Edit(**/.claude/skills/**)",
+      "Edit(**/.claude/hooks/git-guardrail.sh)",
+      "Edit(**/.codex/hooks.json)",
+      "Edit(**/.codex/config.toml)",
       "Edit(**/.githooks/**)",
-      "Edit(**/.github/**)",
-      "Edit(**/AGENTS.md)",
-      "Edit(**/REVIEW.md)",
-      "Edit(**/CLAUDE.md)",
-      "Edit(**/CODING_STANDARDS.md)",
-      "Edit(**/docs/agents/**)",
-      "Edit(**/scripts/bug-review)",
-      "Edit(**/scripts/bug-review.test.sh)",
-      "Edit(**/scripts/check)",
-      "Edit(**/scripts/scan-base.sh)",
-      "Edit(**/scripts/scan-code)",
-      "Edit(**/scripts/scan-code.test.sh)",
-      "Edit(**/scripts/scan-fixture.sh)",
-      "Edit(**/scripts/scan-secrets)",
-      "Edit(**/scripts/scan-secrets.test.sh)",
-      "Edit(**/scripts/setup)",
-      "Edit(**/scripts/setup.test.sh)",
-      "Edit(**/scripts/wait-for-checks)",
-      "Edit(**/scripts/wait-for-checks.test.sh)"
+      "Edit(**/.gitleaks.toml)",
+      "Edit(**/.gitleaksignore)",
+      "Edit(**/.semgrepignore)",
+      "Edit(**/.lycheeignore)",
+      "Edit(**/lychee.toml)"
     ]
   },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "^(Bash|PowerShell|Edit|Write)$",
         "hooks": [
           {
             "type": "command",

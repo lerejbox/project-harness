@@ -468,26 +468,13 @@ append_missing_lines() { # file, line...
   for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
 }
 
-# Lists a file as a harness file, with the ask rule scripts/check requires.
-protect() {
-  local file=$1
-  append_missing_lines .github/harness-paths "$file"
-  grep -qF "\"Edit(**/$file)\"" .claude/settings.json && return 0
-  grep -q '"ask"[[:space:]]*:[[:space:]]*\[' .claude/settings.json || die ".claude/settings.json has no permissions.ask list to add Edit(**/$file) to."
-  RULE="Edit(**/$file)" awk '
-    { lines[NR] = $0 }
-    END {
-      for (i = 1; i <= NR; i++) if (lines[i] ~ /"ask"[ \t]*:[ \t]*\[/) { start = i; break }
-      if (!start) exit 1
-      for (i = start + 1; i <= NR; i++) if (lines[i] ~ /^[ \t]*\]/) { close_at = i; break }
-      if (!close_at) exit 1
-      for (i = 1; i <= NR; i++) {
-        line = lines[i]
-        if (i == close_at - 1 && i > start && line !~ /,[ \t]*$/) line = line ","
-        print line
-        if (i == close_at - 1) print "      \"" ENVIRON["RULE"] "\""
-      }
-    }' .claude/settings.json | replace_file .claude/settings.json
+# Check settings change in a harness PR. They remain editable on work branches.
+register_check_settings() {
+  append_missing_lines .github/harness-paths "$@" || die "Could not register check settings."
+  local file
+  for file in "$@"; do
+    grep -qxF -- "$file" .github/harness-paths || die "Missing harness classification for $file."
+  done
 }
 
 # Runs a check clean, then with a planted violation, which it must catch.
@@ -547,8 +534,7 @@ EOF
   printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
   formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" | insert_after .githooks/pre-commit "$hook_marker"
   append_missing_lines .gitignore ".venv/" "__pycache__/"
-  protect ruff.toml
-  protect pyrightconfig.json
+  register_check_settings ruff.toml pyrightconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing ruff, basedpyright and pytest with uv..."
   uv add --quiet --dev basedpyright pytest ruff || die "uv could not install the Python tools."
@@ -612,9 +598,7 @@ EOF
   formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx'" |
     insert_after .githooks/pre-commit "$hook_marker"
   append_missing_lines .gitignore "node_modules/"
-  protect .prettierrc.json
-  protect eslint.config.js
-  protect tsconfig.json
+  register_check_settings .prettierrc.json eslint.config.js tsconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing prettier, eslint, typescript and vitest with npm..."
   npm install --silent --save-dev @eslint/js eslint prettier typescript typescript-eslint vitest ||
@@ -747,7 +731,7 @@ $uv_ci_step"
   [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker"
   for config in ruff.toml .ruff.toml pyrightconfig.json mypy.ini eslint.config.js eslint.config.mjs eslint.config.cjs \
     .eslintrc.json .eslintrc.js .eslintrc.cjs tsconfig.json .prettierrc .prettierrc.json prettier.config.js; do
-    [ -f "$config" ] && protect "$config"
+    [ -f "$config" ] && register_check_settings "$config"
   done
   say "Tools: scripts/check now runs:$found."
   say "  Tools setup does not recognise stay unwired; add them under \"Project checks\" in scripts/check."
@@ -787,7 +771,7 @@ adopt_existing() {
   say ""
   say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
   say "Then run bash scripts/setup again to require the checks before merging."
-  say "Have the owner or Claude Code with reviewed edit prompts reconcile protected files."
+  say "For remaining harness changes, follow 'Harness issue' in docs/agents/issue-tracker.md."
   say "It is agent work, so review its pull request line by line."
 }
 
@@ -948,7 +932,8 @@ On each machine, approval applies to the project, account home and hook definiti
    git worktree list --porcelain
 2. After merge, update the main checkout through your normal workflow. Linked worktrees
    can load its .codex/hooks.json. Compare it and the worker's own .github/run-hook,
-   .github/guardrail, .github/package.json and .github/harness-paths with the reviewed versions.
+   .github/guardrail, .github/package.json, .claude/settings.json and .github/harness-paths
+   with the reviewed versions.
 3. Open interactive PowerShell as the same user and substitute the recorded paths.
    Set-Location -LiteralPath '<worker directory>'
    $env:CODEX_HOME = '<recorded home>'

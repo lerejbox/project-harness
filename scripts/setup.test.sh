@@ -21,6 +21,21 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
+check_edit_rules() {
+  local settings="$1/.claude/settings.json"
+  shift
+  node -e '
+    const {deny, ask = [], allow = []} = require(process.argv[1]).permissions
+    if (!deny.includes("Edit(**/.github/guardrail)")) throw Error("Missing guard denial")
+    const existing = process.argv[2] === "--existing"
+    const files = existing ? process.argv.slice(3) : ["AGENTS.md", ...process.argv.slice(2)]
+    for (const file of ["scripts/setup", "scripts/check", ...files]) {
+      if (deny.includes("Edit(**/" + file + ")")) throw Error("Unexpected edit denial for " + file)
+    }
+    if (!existing && [...ask, ...allow].some(rule => /^(Edit|Write)(\(|$)/.test(rule))) process.exit(1)
+  ' "$settings" "$@" || fail "unexpected harness edit permissions in $settings"
+}
+
 # Git with no user or system config, so results do not depend on this machine.
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$work/gitconfig"
 git config --file "$work/gitconfig" init.defaultBranch main
@@ -140,6 +155,7 @@ for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Se
 done
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
+check_edit_rules "$repo"
 for rule in pull_request non_fast_forward deletion required_status_checks; do
   grep -q "\"type\": \"$rule\"" "$GH_LOG.rules" || fail "missing default branch rule $rule"
 done
@@ -367,14 +383,16 @@ rm -r "$repo/packages"
 # has_tool_set REPO LANGUAGE "settings files" "line in scripts/check" "line in check.yml" "line in pre-commit" "line in .gitignore"
 has_tool_set() {
   local repo=$1 language=$2 file
+  local -a configs=()
   for file in $3; do
     [ -f "$repo/$file" ] || fail "$language: setup did not write $file"
   done
   for file in $3; do
     case "$file" in package.json | pyproject.toml) continue ;; esac
     grep -qxF "$file" "$repo/.github/harness-paths" || fail "$language: $file is not in .github/harness-paths"
-    grep -qF "\"Edit(**/$file)\"" "$repo/.claude/settings.json" || fail "$language: $file has no ask rule in .claude/settings.json"
+    configs+=("$file")
   done
+  check_edit_rules "$repo" "${configs[@]}"
   grep -qF -- "$4" "$repo/scripts/check" || fail "$language: scripts/check does not run: $4"
   grep -qF -- "$5" "$repo/.github/workflows/check.yml" || fail "$language: check.yml does not run: $5"
   grep -qF -- "$6" "$repo/.githooks/pre-commit" || fail "$language: the commit hook does not run: $6"
@@ -411,7 +429,7 @@ existing_project() {
   printf '# %s\n' "$1" > "$repo/README.md"
   printf 'node_modules/\n.env*\n' > "$repo/.gitignore"
   mkdir -p "$repo/.claude"
-  printf '{\n  "permissions": {\n    "allow": ["Bash(npm test)"]\n  }\n}\n' > "$repo/.claude/settings.json"
+  printf '{\n  "permissions": {\n    "allow": ["Bash(npm test)"], "ask": ["Edit(private/**)"], "deny": ["Edit(**/AGENTS.md)"]\n  }\n}\n' > "$repo/.claude/settings.json"
   printf '{\n  "name": "%s",\n  "scripts": { "lint": "eslint .", "test": "vitest run" }\n}\n' "$1" > "$repo/package.json"
   printf '{}\n' > "$repo/package-lock.json"
   printf '[lint]\nselect = ["F"]\n' > "$repo/ruff.toml"
@@ -443,10 +461,10 @@ else
   [ "$(git -C "$repo" branch --show-current)" = adopt-harness ] || fail "setup --existing did not work on an adopt-harness branch"
   [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
-  jq -e '.permissions.allow | index("Bash(npm test)")' "$repo/.claude/settings.json" >/dev/null 2>&1 \
-    || fail "existing: the project's own allow rule was lost from .claude/settings.json"
-  jq -e '.permissions.ask | index("Edit(**/scripts/check)")' "$repo/.claude/settings.json" >/dev/null 2>&1 \
-    || fail "existing: .claude/settings.json did not gain the harness's ask rules"
+  check_edit_rules "$repo" --existing ruff.toml
+  jq -e '.permissions | .allow == ["Bash(npm test)"] and .ask == ["Edit(private/**)"] and
+    (.deny | index("Edit(**/AGENTS.md)"))' "$repo/.claude/settings.json" >/dev/null 2>&1 \
+    || fail "existing: setup changed the project's permissions"
   grep -q "git-guardrail.sh" "$repo/.claude/settings.json" || fail "existing: .claude/settings.json did not gain the git guardrail hook"
   [ "$(grep -cx "node_modules/" "$repo/.gitignore")" -eq 1 ] && grep -qx '\*.pem' "$repo/.gitignore" \
     || fail "existing: .gitignore is not the project's lines plus the harness's: $(cat "$repo/.gitignore")"

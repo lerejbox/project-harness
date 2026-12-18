@@ -9,7 +9,7 @@ fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture"/{.github,.codex,.claude/hooks}
 echo '{"type":"module"}' > "$fixture/package.json"
-cp .github/{package.json,guardrail,guardrail-tests,run-hook,harness-paths} "$fixture/.github/"
+cp .github/{package.json,guardrail,guardrail-tests,run-hook} "$fixture/.github/"
 cp .claude/settings.json "$fixture/.claude/"
 cp .claude/hooks/git-guardrail.sh "$fixture/.claude/hooks/"
 cp .codex/hooks.json "$fixture/.codex/"

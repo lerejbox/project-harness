@@ -1,8 +1,8 @@
 # The harness: the files that steer and check agents. One path per line.
-# A line ending in / covers everything under that folder; any other line is one file. Either matches in any folder.
+# A trailing / covers a folder. Use folder/*.suffix for files directly inside that folder.
+# Other entries name one file. All entries match in any folder.
 # The rules for changing them are under "Harness issue" in docs/agents/issue-tracker.md.
 # Add the project's own check configuration (linter, formatter, test settings), and any other file that steers agents.
-# Each line needs its ask rule in .claude/settings.json; scripts/check names a missing one.
 .agents/skills/
 .codex/
 .claude/.gitignore
@@ -20,16 +20,12 @@ REVIEW.md
 CLAUDE.md
 CODING_STANDARDS.md
 docs/agents/
+scripts/*.test.sh
 scripts/bug-review
-scripts/bug-review.test.sh
 scripts/check
 scripts/scan-base.sh
 scripts/scan-code
-scripts/scan-code.test.sh
 scripts/scan-fixture.sh
 scripts/scan-secrets
-scripts/scan-secrets.test.sh
 scripts/setup
-scripts/setup.test.sh
 scripts/wait-for-checks
-scripts/wait-for-checks.test.sh
