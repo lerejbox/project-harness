@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Sets up project-harness in a new or existing project, asking each choice in the terminal.
-# Start a project (from anywhere):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.2.0/scripts/setup)
+# Inside an empty clone, use --new --release TAG with the tag from the onboarding command.
 # Change a choice later, from inside the project: bash scripts/setup
 # Every question has a flag (bash scripts/setup --help), so it also runs without prompts.
 # Written for bash 3.2 (macOS) and Git Bash (Windows): no mapfile, no sed -i.
@@ -23,9 +22,8 @@ Usage: bash scripts/setup [options]
 
 Asks each choice in the terminal. A flag answers its question; --yes takes the default for the rest.
 
-  --new REPO              start a new project: create the GitHub repo REPO from the template
+  --new --release TAG     install the README release in the current empty clone
   --existing              add the harness to the git repo in the current directory
-  --visibility private|public   the new repo's visibility (default: private)
   --name TEXT             project name, the title of AGENTS.md
   --description TEXT      one sentence: what the project is
   --language python|typescript|other   installs and wires a formatter, linter, type checker and tests
@@ -155,7 +153,7 @@ trap '[ -z "$fetched_dir" ] || rm -rf "$fetched_dir"' EXIT
 
 # Fetches the template at a ref (branch, tag or commit) into template_dir.
 fetch_template() {
-  if [ -n "${HARNESS_TEMPLATE_DIR:-}" ]; then
+  if [ -z "$release" ] && [ -n "${HARNESS_TEMPLATE_DIR:-}" ]; then
     template_dir=$HARNESS_TEMPLATE_DIR
     return 0
   fi
@@ -836,7 +834,13 @@ apply_choices() {
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
   local problems="" file target lost label placeholder check_output state
-  fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
+  if [ -n "$release" ]; then
+    [ -n "$template_dir" ] || load_release
+    [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
+      die "The recorded commit disagrees with $release. Review the release before continuing."
+  else
+    fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
+  fi
   for file in $(template_files); do
     target=$file
     [ "$file" = .github/optional/auto-merge.yml ] && [ -f .github/workflows/auto-merge.yml ] && target=.github/workflows/auto-merge.yml
@@ -879,29 +883,62 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 
 # --- Modes -----------------------------------------------------------------------------
 
+choices_file=.github/harness-choices
+saved_choice() { sed -n "s/^$1=//p" "$choices_file"; }
+
+load_release() {
+  [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Give the README tag with --release vX.Y.Z."
+  fetch_template "refs/tags/$release"
+  grep -Fq "https://raw.githubusercontent.com/$template_repo/$release/scripts/setup" "$template_dir/README.md" ||
+    die "The README in $release selects a different setup release."
+  [ -f "$template_dir/.codex/hooks.json" ] && [ -f "$template_dir/.agents/skills/standards-review/SKILL.md" ] ||
+    die "$release predates the shared agent guardrails. Choose a compatible release."
+}
+
+require_empty_clone() {
+  local refs files
+  [ -d .git ] && [ -n "$top" ] && [ -z "$(git rev-parse --show-prefix)" ] ||
+    die "Run setup in the root of an empty clone."
+  files=$(find . -mindepth 1 -maxdepth 1 ! -name .git -print) || die "Cannot inspect the clone."
+  refs=$(git for-each-ref) && [ -z "$refs$files" ] && git diff --cached --quiet ||
+    die "Setup needs an empty clone with no files, staged changes or refs."
+  branch=$(git symbolic-ref --short HEAD) || die "Choose the initial branch first."
+  local url push_url
+  url=$(git remote get-url origin) && push_url=$(git remote get-url --push --all origin) &&
+    [ "$url" = "$push_url" ] || die "Use one origin for fetching and pushing."
+  refs=$(git ls-remote origin) || die "Cannot read origin. Check the clone and your access."
+  [ -z "$refs" ] || die "Origin is not empty. Setup stopped before changing the clone."
+}
+
+install_release() {
+  local commit
+  load_release
+  commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
+  (set -o pipefail
+   git -C "$template_dir" archive "$commit" -- . ':(exclude)README.md' | tar -xf -) &&
+    git add -A || die "Could not install $release in the empty clone."
+  # Preserve hook modes on filesystems where Git cannot infer them.
+  while read -r mode hash stage file; do
+    [ "$mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable."
+  done < <(git -C "$template_dir" ls-files -s)
+  printf '%s\n' "$commit" > .github/harness-version &&
+    printf 'source=%s\nrelease=%s\n' "$template_repo" "$release" > "$choices_file" ||
+    die "Cannot record the release."
+}
+
 start_new_project() {
-  ask repo "GitHub repo name for the new project" ""
-  [ -n "$repo" ] || die "a repo name is needed. Give it as a flag: --new <repo>"
-  choose visibility "Repo visibility:" private private public
+  require_empty_clone
+  repo=$(basename "$PWD")
   before_repo=true
   ask_choices
   before_repo=false
   check_language_prerequisites
-  fetch_template "$template_ref"
-  gh repo create "$repo" --template "$template_repo" "--$visibility" --clone || die "could not create $repo."
-  cd "${repo##*/}" || die "gh did not clone $repo into ./${repo##*/}."
-  # GitHub copies the template in the background; wait for the files to arrive.
-  local tries=0
-  while [ ! -f .github/harness-paths ] && [ "$tries" -lt 10 ]; do
-    sleep 3
-    git pull -q origin HEAD 2>/dev/null
-    tries=$((tries + 1))
-  done
-  [ -f .github/harness-paths ] || die "the new repo is still empty. Wait a minute, then run bash scripts/setup inside it."
-  git -C "$template_dir" rev-parse HEAD > .github/harness-version
+  say "Installing $template_repo $release."
+  install_release
   apply_choices
   git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
-  git push -q origin HEAD || die "could not push the setup to $repo."
+  git push -q -u origin "HEAD:refs/heads/$branch" || die "could not push the setup."
+  git remote set-head origin "$branch" || die "Cannot set the local origin HEAD."
   set_required_checks
   verify
   finish
@@ -974,12 +1011,12 @@ finish() {
 
 # --- Main ------------------------------------------------------------------------------
 
-mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
+mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --new) mode=new; repo=${2:-}; shift ;;
+    --new) mode=new ;;
     --existing) mode=existing ;;
-    --visibility) visibility=${2:-}; shift ;;
+    --release) release=${2:?give a release tag}; shift ;;
     --name) name=${2:-}; shift ;;
     --description) description=${2:-}; shift ;;
     --language) language=${2:-}; shift ;;
@@ -1000,10 +1037,18 @@ top=$(git rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$mode" ]; then
   if [ -n "$top" ] && [ -f "$top/.github/harness-paths" ]; then
     mode=reconfigure
-  elif [ -n "$top" ]; then
-    choose mode "Start a new project, or add the harness to this one ($top)?" existing new existing
   else
     mode=new
+  fi
+fi
+if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
+  cd "${top:?run setup inside the project}" || exit 1
+  if [ -f "$choices_file" ]; then
+    [ "$(saved_choice source)" = "$template_repo" ] || die "The saved release source differs."
+    release=$(saved_choice release)
+    load_release
+    [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
+      die "The recorded commit disagrees with $release."
   fi
 fi
 case "$mode" in
