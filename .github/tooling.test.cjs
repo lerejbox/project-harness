@@ -278,3 +278,10 @@ test('empty-settings checks run the selected config even before source exists',t
     }
   }
 })
+
+test('suffix-only filenames remain application files under harness globs',t=>{
+  const {dir,put,git}=project(t,choices([],'format'),['checks/.tool.py'])
+  put('.github/harness-paths','.github/\nchecks/*.tool.py\n')
+  git('add','.')
+  assert.throws(()=>check(dir,'commit'),/python.*format/)
+})
