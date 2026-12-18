@@ -503,6 +503,24 @@ JS
 [ "$?" = 0 ] || fail "selective TypeScript install, rerun or failure handling"
 
 
+# Existing-project adoption uses the default branch and cannot honor a release pin.
+(
+  set -e
+  empty_clone taggedadoption
+  cd "$work/taggedadoption"
+  git commit --allow-empty -qm existing
+  before=$(git rev-parse HEAD)
+  : > "$GH_LOG"
+  if bash "$setup" --existing --release v9.8.7 --yes --push no >"$work/adopt-log" 2>&1; then
+    echo "Accepted a release pin for adoption" >&2
+    exit 1
+  fi
+  grep -Fq -- '--release' "$work/adopt-log"
+  [ "$(git rev-parse HEAD)" = "$before" ] && [ "$(git branch --show-current)" = main ] &&
+    [ -z "$(git status --porcelain)" ] && ! grep -q 'label create' "$GH_LOG"
+)
+[ "$?" = 0 ] || fail "an unsupported release pin reached existing-project adoption"
+
 empty_clone unavailable
 out=$(cd "$work/unavailable" && bash "$setup" --new --release v9.8.6 --yes 2>&1) && fail "accepted unavailable tag"
 grep -q 'could not fetch' <<< "$out" && [ ! -e "$work/unavailable/AGENTS.md" ] ||
