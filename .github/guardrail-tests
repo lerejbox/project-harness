@@ -7,6 +7,8 @@ const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard test '))
 const cwd = path.join(repo, 'src')
 const cases = [
   ["allowed", "echo changed > AGENTS.md"],
+  ['allowed', 'echo ">"'],
+  ['allowed', 'Write-Output ">"', 'PowerShell'],
   ["allowed", "git status"],
   ['allowed', '*** Update File: ../.github/guardrail\n+new policy', 'apply_patch'],
   ['allowed', 'echo text >> ../.github/run-hook'],
