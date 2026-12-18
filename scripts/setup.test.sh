@@ -1093,6 +1093,20 @@ grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
 )
 [ "$?" = 0 ] || fail "the installed skills and references differ from the selected release"
 
+# Missing references can leave both skill directories identical.
+(
+  set -e
+  cd "$work/skills-none"
+  for root in .agents/skills .claude/skills; do
+    mv "$root/implement/TDD.md" "$work/$(dirname "$root")-TDD.md"
+  done
+  diff -qr .agents/skills .claude/skills
+  if bash scripts/setup --verify >"$work/skills-output" 2>&1; then exit 1; fi
+  grep -Fq '.agents/skills/implement/TDD.md' "$work/skills-output"
+  grep -Fq '.claude/skills/implement/TDD.md' "$work/skills-output"
+)
+[ "$?" = 0 ] || fail "verification missed the removed implementation references"
+
 # Invalid skill selections leave both clone and origin empty.
 (
   set -e
