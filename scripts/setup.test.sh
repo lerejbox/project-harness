@@ -132,7 +132,7 @@ JSON
 esac
 exit 0
 STUB
-for tool in gitleaks semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
+for tool in semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
 printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude"
 printf '#!/usr/bin/env bash\necho scanner-noise >&2\nexit "${SCAN_EXIT:-0}"\n' > "$bin/gitleaks"
 chmod +x "$bin"/*

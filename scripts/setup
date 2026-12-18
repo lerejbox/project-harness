@@ -177,7 +177,7 @@ fetch_template() {
   template_dir=$(mktemp -d)
   fetched_dir=$template_dir
   git init -q "$template_dir" &&
-    git -C "$template_dir" fetch -q --depth 1 "https://github.com/$template_repo.git" "$1" &&
+    git -C "$template_dir" fetch -q --depth 1 "https://github.com/$template_repo.git" "$1" 2>/dev/null &&
     git -C "$template_dir" checkout -q FETCH_HEAD ||
     die "could not fetch $template_repo at $1. Check your connection and that the repo is reachable."
 }
@@ -837,7 +837,8 @@ language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .
 
 apply_choices() {
   write_agents_md
-  git config core.hooksPath .githooks
+  git config core.hooksPath .githooks && [ "$(git config --get core.hooksPath)" = .githooks ] ||
+    die "Cannot activate .githooks in this clone."
   agent_trust
   local previous_language
   previous_language=$(current_language)
@@ -972,7 +973,7 @@ require_empty_clone() {
   local url push_url
   url=$(git remote get-url origin) && push_url=$(git remote get-url --push --all origin) &&
     [ "$url" = "$push_url" ] || die "Use one origin for fetching and pushing."
-  refs=$(git ls-remote origin) || die "Cannot read origin. Check the clone and your access."
+  refs=$(git ls-remote origin 2>/dev/null) || die "Cannot read origin. Check the clone and your access."
   [ -z "$refs" ] || die "Origin is not empty. Setup stopped before changing the clone."
 }
 
@@ -986,7 +987,7 @@ install_release() {
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   (set -o pipefail
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
-    git add -A || die "Could not install $release in the empty clone."
+    git add -A >/dev/null 2>&1 || die "Could not install $release in the empty clone."
   # Preserve hook modes on filesystems where Git cannot infer them.
   while read -r mode hash stage file; do
     [ "$mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable."
@@ -1034,11 +1035,16 @@ start_new_project() {
   say "Installing $template_repo $release."
   install_release
   apply_choices
-  git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
+  say "Committing the initial project."
+  git add -A >/dev/null 2>&1 || die "Cannot stage the installation. Inspect git status."
+  git commit -qm "Configure project-harness" >/dev/null 2>&1 ||
+    die "Commit failed. Check Git identity and run bash .githooks/pre-commit locally for diagnostics. Nothing was pushed."
   local sha
   sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
-  git push -q -u origin "$sha:refs/heads/$branch" || die "could not push the setup."
+  git push -q origin "$sha:refs/heads/$branch" >/dev/null 2>&1 ||
+    die "Push unconfirmed. Check origin and write access before retrying. Check has not been dispatched."
   recovery="The initial push completed. Verify branch protection before accepting changes."
+  git branch --set-upstream-to="origin/$branch" "$branch" >/dev/null || die "Cannot set the upstream branch."
   git remote set-head origin "$branch" || die "Cannot set the local origin HEAD."
   first_check "$sha"
   set_required_checks
