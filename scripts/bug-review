@@ -2,10 +2,55 @@
 # Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
 # Example: bash scripts/bug-review --agent codex --model gpt-6.3-astra --effort medium origin/main
 # Each run is one attempt, stopped after 15 minutes.
-# Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
+# --begin-round reserves the pinned head for all reviewers without launching one.
+# Both modes exit 3 at the branch limit. A reservation alone is no review evidence.
 # The last line names the reviewer, its version and the finding count, for the pull request body.
 set -u
-usage() { echo "usage: bash scripts/bug-review --agent claude|codex [--model MODEL --effort EFFORT (Codex only)] <fixed point>" >&2; exit 2; }
+usage() {
+  echo "usage: bash scripts/bug-review --agent claude|codex [--model MODEL --effort EFFORT (Codex only)] <fixed point>" >&2
+  echo "       bash scripts/bug-review --begin-round <full head SHA>" >&2
+  exit 2
+}
+
+stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
+
+# Keep one local history per branch, even across linked worktrees. Lock the
+# read and append together so two launches cannot spend the last round twice.
+review_round() (
+  local head=$1 branch dir key log reviewed count=0 seen=no
+  branch=$(git symbolic-ref -q HEAD) || stop "start the review on a branch."
+  dir=$(git rev-parse --path-format=absolute --git-common-dir) || stop "cannot find Git metadata."
+  key=$(printf '%s\n' "$branch" | git hash-object --stdin) || stop "cannot identify the branch."
+  log="$dir/review-rounds-$key"
+  mkdir "$log.lock" || stop "review history busy. Check $log.lock before retrying."
+  trap 'rmdir "$log.lock"' EXIT
+  touch "$log" || stop "cannot open review history."
+  while IFS= read -r reviewed || [ -n "$reviewed" ]; do
+    [[ $reviewed =~ ^[0-9a-f]+$ && ${#reviewed} = ${#head} ]] || stop "invalid review history."
+    [ "$reviewed" != "$head" ] || seen=yes
+    count=$((count + 1))
+  done < "$log" || stop "cannot read review history."
+  if [ "$seen" = yes ]; then
+    echo "round $count of 4 (already counted)"
+    exit 0
+  fi
+  if [ "$count" -ge 4 ]; then
+    echo "bug-review: review limit reached on ${branch#refs/heads/}. Keep unreviewed changes local." >&2
+    exit 3
+  fi
+  printf '%s\n' "$head" >> "$log" || stop "cannot save review history."
+  echo "round $((count + 1)) of 4"
+)
+
+state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal; }
+if [ "${1:-}" = --begin-round ]; then
+  [ "$#" -eq 2 ] || usage
+  before=$(state) || stop "could not inspect the working tree."
+  [[ $before != *$'\n'* && $before = "$2" ]] || stop "expected the pinned head and a clean tree."
+  review_round "$before"
+  exit $?
+fi
+
 [ "$#" -ge 3 ] && [ "$1" = --agent ] || usage
 agent=$2
 shift 2
@@ -19,31 +64,6 @@ if [ "$#" -eq 5 ] && [ "$agent" = codex ]; then
 fi
 [[ $# -eq 1 && -n $1 && $1 != -* ]] || usage
 base=$1
-
-stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
-
-# Keep one local history per branch, even across linked worktrees. Lock the
-# read and append together so two launches cannot spend the last round twice.
-review_round() (
-  local head=$1 branch dir key log reviewed count=0
-  branch=$(git symbolic-ref -q HEAD) || stop "start the review on a branch."
-  dir=$(git rev-parse --path-format=absolute --git-common-dir) || stop "cannot find Git metadata."
-  key=$(printf '%s\n' "$branch" | git hash-object --stdin) || stop "cannot identify the branch."
-  log="$dir/review-rounds-$key"
-  mkdir "$log.lock" || stop "review history busy. Check $log.lock before retrying."
-  trap 'rmdir "$log.lock"' EXIT
-  touch "$log" || stop "cannot open review history."
-  while IFS= read -r reviewed || [ -n "$reviewed" ]; do
-    [[ $reviewed =~ ^[0-9a-f]+$ && ${#reviewed} = ${#head} ]] || stop "invalid review history."
-    [ "$reviewed" != "$head" ] || exit 0
-    count=$((count + 1))
-  done < "$log" || stop "cannot read review history."
-  if [ "$count" -ge 4 ]; then
-    echo "bug-review: review limit reached on ${branch#refs/heads/}. Keep unreviewed changes local." >&2
-    exit 3
-  fi
-  printf '%s\n' "$head" >> "$log" || stop "cannot save review history."
-)
 
 case $agent in
   claude | codex) command -v "$agent" >/dev/null 2>&1 || stop "$agent is not installed, so no review ran." ;;
@@ -182,10 +202,9 @@ If you cannot complete the review, report why on a line beginning INCOMPLETE. On
 review_md="$(git rev-parse --show-toplevel)/REVIEW.md"
 [ -f "$review_md" ] || stop "REVIEW.md is missing from the repository root, so the review has no scope. Restore it from the template."
 scope=$(cat "$review_md") && [ -n "$scope" ] || stop "could not read review instructions."
-state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal; }
 before=$(state) || stop "could not inspect the working tree."
 [[ $before != *$'\n'* ]] || stop "review requires a clean working tree. Preserve pending work before reviewing."
-review_round "$before" || exit $?
+review_round "$before" >/dev/null || exit $?
 # The review and its version lookup share one deadline.
 SECONDS=0
 "${agent}_review"
