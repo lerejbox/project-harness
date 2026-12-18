@@ -62,12 +62,21 @@ format_review() {
       return text ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|unverified|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) /
     }
     refused(line, 0) { incomplete = 1; next }
-    line ~ /^review complete[.]?$/ { next }
-    line ~ /^(review complete[.] +)?(\(none\)|no (issues|findings|bugs)( found)?)([.] +review complete)?[.]?$/ {
-      if (line ~ /\(none\)/) clean++
-      else summary = 1
-      next
+    # Accept the same complete statements on one line or several.
+    function summary_line(text, parts, n, i, markers, plain) {
+      sub(/[.]$/, "", text)
+      n = split(text, parts, /[.][[:space:]]+/)
+      for (i = 1; i <= n; i++) {
+        if (parts[i] == "review complete") continue
+        if (parts[i] == "(none)") markers++
+        else if (parts[i] ~ /^no (issues|findings|bugs)( found)?$/) plain = 1
+        else return 0
+      }
+      clean += markers
+      if (plain) summary = 1
+      return n > 0
     }
+    summary_line(line) { next }
     line ~ /^(\(none\)|no (findings|bugs|issues)[:., ])/ { conflict = 1; next }
 
     # A relative name with spaces can be prose. Compare it with the forward slashes Git uses.
