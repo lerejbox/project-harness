@@ -1,13 +1,15 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const {plan,knownCycles,projectRules,validRules} = require('./tooling.cjs')
+const {plan,knownCycles,projectRules,validRules,pythonRoot} = require('./tooling.cjs')
 const {managedFiles} = require('./managed-files.cjs')
 const policy = '.github/tooling.json'
 const json = obj => JSON.stringify(obj,null,2)+'\n'
 
 const templates = {
   '.importlinter': `[importlinter]
+# Use one top-level package with __init__.py in each package directory.
+# Set root_package and ancestors to its name. Use that name in added rules too.
 root_package = app
 
 [importlinter:contract:cycles]
@@ -165,23 +167,39 @@ function checkPair(previous,manifest,lock,run,tool,args) {
   }
 }
 
-// The generated contract accepts concrete edges only. Keep every other setting fixed.
-function pythonBaseline(text) {
-  const lines=text.replaceAll('\r\n','\n').split('\n')
-  const start=lines.findIndex(line=>/^ignore_imports[ \t]*=/.test(line))
-  if (start<=lines.indexOf('ancestors = app')) return false
-  const edges=[]
-  const first=lines[start].slice(lines[start].indexOf('=')+1).trim()
-  if (first) edges.push(first)
-  let end=start+1
-  while (/^[ \t]/.test(lines[end])) edges.push(lines[end++].trim())
-  const edge=/^app(?:\.[A-Za-z_]\w*)+ +-> +app(?:\.[A-Za-z_]\w*)+$/
-  if (!edges.length || !edges.every(item=>edge.test(item))) return false
-  lines.splice(start,end-start)
-  const original=templates['.importlinter']
-  const rest=lines.join('\n').trimEnd()
-  return rest===original.trimEnd() ||
-    rest===original.replace('# ignore_imports =\n#     app.store -> app.ui\n','').trimEnd()
+// Keep the cycle contract first. Accept only concrete exceptions and the two
+// native contract forms shown in the installed file.
+function pythonRules(text) {
+  const root=pythonRoot(text)
+  if (!root) return false
+  const settings=s=>s.split(/\r?\n/).filter(line=>line.trim() && !line.startsWith('#'))
+  const lines=settings(text)
+  for (const line of settings(templates['.importlinter']))
+    if (lines.shift()!==line.replace(/\bapp\b/g,root)) return false
+  const module=name=>name.startsWith(root+'.') && /^\w+(?:\.[A-Za-z_]\w*)+$/.test(name)
+  function list(key,valid,min=1) {
+    const line=lines.shift()
+    if (line?.split('=')[0].trim()!==key || !line.includes('=')) return false
+    const first=line.slice(line.indexOf('=')+1).trim()
+    const values=first?[first]:[]
+    while (/^[ \t]/.test(lines[0])) values.push(lines.shift().trim())
+    return values.length>=min && values.every(valid)
+  }
+  if (/^ignore_imports[ \t]*=/.test(lines[0]) && !list('ignore_imports',edge=>{
+    const pair=edge.split(/ +-> +/)
+    return pair.length===2 && pair.every(module)
+  })) return false
+  const ids=new Set(['[importlinter:contract:cycles]'])
+  while (lines.length) {
+    const id=lines.shift()
+    if (!/^\[importlinter:contract:[\w-]+\]$/.test(id) || ids.has(id) || !/^name = \S/.test(lines.shift())) return false
+    ids.add(id)
+    const type=lines.shift()
+    if (type==='type = layers') {
+      if (!list('layers',module,2)) return false
+    } else if (type!=='type = protected' || !list('protected_modules',module) || !list('allowed_importers',module)) return false
+  }
+  return true
 }
 
 const editableBoundaries=['.importlinter',knownCycles,projectRules]
@@ -216,8 +234,8 @@ function loadManaged(dir,run) {
       previous.set(file,text)
     }
     if (changed.has('.importlinter')) {
-      if (!pythonBaseline(previous.get('.importlinter')))
-        throw Error('Restore .importlinter and list only explicit app.module -> app.module edges under ignore_imports.')
+      if (!pythonRules(previous.get('.importlinter')))
+        throw Error('Keep the .importlinter cycle contract first, with matching root_package and ancestors. Use explicit ignore_imports and the layer and protected examples.')
       changed.delete('.importlinter')
     }
     if (changed.has(knownCycles)) {

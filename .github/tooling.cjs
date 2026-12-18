@@ -60,7 +60,10 @@ function validRules(text) {
     })
   } catch { return false }
 }
-module.exports = {plan,knownCycles,projectRules,validRules}
+function pythonRoot(text) {
+  return /^root_package[ \t]*=[ \t]*([A-Za-z_]\w*)[ \t]*\r?$/m.exec(text)?.[1]
+}
+module.exports = {plan,knownCycles,projectRules,validRules,pythonRoot}
 
 const {execFileSync} = require('node:child_process')
 function snapshot(dir, stage, proposed) {
@@ -142,7 +145,6 @@ function* batches(paths) {
   }
   if (batch.length) yield batch
 }
-const pythonRoot = text => /^root_package\s*=\s*(\w+)\s*$/m.exec(text)?.[1]
 function check(dir,stage,run,proposed) {
   const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage,proposed)
   for (const {lang,feature,paths} of jobs) {
@@ -201,13 +203,19 @@ function proveCycle(py,cmd,config) {
   const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cycle-'))
   try {
     const put=(file,text)=>fs.writeFileSync(path.join(cwd,file),text)
+    let second='b.ts'
     if (py) {
-      // Project exceptions can be unmatched or hide the synthetic cycle.
+      // The probe contains only two siblings. Project rules and exceptions
+      // belong to the actual package check.
       const ignores=/^ignore_imports[ \t]*=.*(?:\r?\n[ \t]+.*)*\r?\n?/m
-      put(config,fs.readFileSync(config,'utf8').replace(ignores,''))
-      fs.mkdirSync(path.join(cwd,'app'))
-      put('app/__init__.py','')
-      put('app/a.py','from . import b\n')
+      const cycle=fs.readFileSync(config,'utf8').split(/^\[importlinter:contract:(?!cycles\])/m)[0]
+      const root=pythonRoot(cycle)
+      if (!root) throw Error()
+      put(config,cycle.replace(ignores,''))
+      fs.mkdirSync(path.join(cwd,root))
+      second=root+'/b.py'
+      put(root+'/__init__.py','')
+      put(root+'/a.py','from . import b\n')
     } else {
       fs.copyFileSync(config,path.join(cwd,config))
       put(projectRules,'[]\n')
@@ -216,7 +224,7 @@ function proveCycle(py,cmd,config) {
     const args=py ? ['--no-cache','--config',config] :
       ['--config',config,'--output-type','json','--no-ignore-known','a.ts','b.ts']
     for (const broken of [false,true]) {
-      put(py?'app/b.py':'b.ts',broken ? (py?'from . import a\n':'import "./a"\n') : '')
+      put(second,broken ? (py?'from . import a\n':'import "./a"\n') : '')
       const {status,stdout}=spawnSync(cmd[0],[...cmd.slice(1),...args],{cwd,encoding:'utf8',timeout:30000})
       // dependency-cruiser can exit 0 with violations in its JSON report.
       if (status===null || (broken ? py && status===0 : status!==0)) throw Error()
