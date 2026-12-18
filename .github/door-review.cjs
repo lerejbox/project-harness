@@ -23,7 +23,7 @@ function runReview([action, target, ...ids], read, load) {
   if (action !== 'finish' || !target || ids.length !== 1) throw Error('invalid arguments')
   const ticket = load(target)
   const report = load(0)
-  if (!ids[0] || report.reviewer !== ids[0]) {
+  if (!ids[0] || report?.reviewer !== ids[0]) {
     return { status: 'blocked', reason: 'reviewer mismatch', eligible: false, action: 'owner' }
   }
   const { pr, implementers } = ticket.request.scope
