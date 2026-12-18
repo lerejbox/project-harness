@@ -121,6 +121,47 @@ function npmTools(manifest,lock,tools) {
   return hash(json([settings,lockfileVersion,entries]))
 }
 
+// Only replace the generated arrays of quoted requirements. Keep the rest byte-for-byte.
+const requirements=/^(dependencies|dev) = \[(?:\s*"(?:[^"\\]|\\.)*"\s*,?)*\s*\]$/gm
+function pythonParts(manifest,tools) {
+  const lists={}
+  const settings=manifest.replace(requirements,(line,key)=>{
+    lists[key]=JSON.parse(line.slice(line.indexOf('[')).replace(/,\s*\]$/,']'))
+    return key+' = []'
+  })
+  if (!lists.dependencies || !lists.dev || !tools.every(name=>lists.dev.includes(name)))
+    throw Error('Review dependencies in pyproject.toml.')
+  return {settings,dependencies:lists.dependencies,extra:lists.dev.filter(name=>!tools.includes(name))}
+}
+
+function uvTools(manifest,lock,tools) {
+  const {settings}=pythonParts(manifest,tools)
+  const [header,...blocks]=lock.split(/^\[\[package\]\]$/m)
+  const entries=blocks.filter(block=>tools.includes(block.match(/^name = "([^"]+)"$/m)?.[1]))
+  return hash(json([settings,header.trim(),entries.map(block=>block.trim())]))
+}
+
+function checkUvPair(manifest,lock) {
+  // Read uv's TOML with the standard library only when reconciling external edits.
+  const query=[
+    'import json, re, sys, tomllib',
+    'project, lock = map(tomllib.loads, json.load(sys.stdin))',
+    'packages = {p["name"]: p for p in lock["package"]}',
+    'root = packages[project["project"]["name"]]',
+    'def check(requested, refs):',
+    '    names = {re.sub(r"[-_.]+", "-", re.match(r"[\\w.-]+", dep)[0].lower()) for dep in requested}',
+    '    if names != {ref["name"] for ref in refs} or not names <= packages.keys(): sys.exit(1)',
+    'check(project["project"]["dependencies"], root.get("dependencies", []))',
+    'check(project["dependency-groups"]["dev"], root["dev-dependencies"]["dev"])'
+  ].join('\n')
+  for (const python of process.platform==='win32'?['python','python3']:['python3','python']) {
+    const result=require('node:child_process').spawnSync(python,['-I','-B','-c',query],
+      {input:JSON.stringify([manifest,lock]),stdio:['pipe','ignore','ignore'],timeout:10000})
+    if (result.status===0) return
+  }
+  throw Error('Check uv.lock against pyproject.toml with Python 3.11 or newer on PATH.')
+}
+
 function loadManaged(dir) {
   const target = file=>path.join(dir,file)
   function read(file) {
@@ -147,6 +188,12 @@ function loadManaged(dir) {
         npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages)===hashes.npm) {
       changed.delete('package.json')
       changed.delete('package-lock.json')
+    }
+    if (changed.has('pyproject.toml') && changed.has('uv.lock') &&
+        uvTools(previous.get('pyproject.toml'),previous.get('uv.lock'),old.python.packages)===hashes.uv) {
+      checkUvPair(previous.get('pyproject.toml'),previous.get('uv.lock'))
+      changed.delete('pyproject.toml')
+      changed.delete('uv.lock')
     }
     if (changed.size) throw Error('Review changed or missing '+[...changed].join(', '))
     previous.set(receipt,saved)
@@ -195,8 +242,16 @@ function provision(dir,name,choices,run,allowDownloads=false) {
   try {
     if (selected.python) {
       const {packages,checks}=selected.python
-      files['pyproject.toml']='[project]\nname = "'+name+'"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n\n[dependency-groups]\ndev = '+JSON.stringify(packages)+'\n'
+      const before=previous.get('pyproject.toml')
+      const {extra}=before ? pythonParts(before,old.python.packages) : {extra:[]}
+      const dev=JSON.stringify([...packages,...extra])
+      files['pyproject.toml']='[project]\nname = "'+name+'"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n\n[dependency-groups]\ndev = '+dev+'\n'
       if (checks.includes('tests')) files['pyproject.toml']+='\n[tool.pytest.ini_options]\naddopts = "-q"\npythonpath = ["."]\n'
+      if (before) {
+        const deps=before.match(requirements)[0]
+        files['pyproject.toml']=files['pyproject.toml'].replace('dependencies = []',()=>deps)
+        if (equal(old.python.packages,packages)) files['pyproject.toml']=before
+      }
       lock('pyproject.toml','uv.lock','uv','lock',...offline)
       restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
     }
@@ -223,6 +278,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
     }
     const hashes=Object.fromEntries(Object.entries(files).map(([f,text])=>[f,hash(text)]))
     if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)
+    if (selected.python) hashes.uv=uvTools(files['pyproject.toml'],files['uv.lock'],selected.python.packages)
     files[receipt]=json(hashes)
     const updated=[]
     function replace(file,text) {
