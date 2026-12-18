@@ -85,7 +85,7 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 - For each applicable AXIS (`Standards` or `Issue`), run `node .github/reviewer.cjs select AGENTS FILE PROVIDER AXIS [MODEL EFFORT]`. Include both optional arguments only for an explicit Codex request in Codex. Stop on a partial request. Pass the request to step 5 refuters too. For a separate Bug launch follow **Scheduling** below.
 - For `{}` inherit by omitting both settings. Otherwise pass the returned pair as `model` and `reasoning_effort` with Codex `spawn_agent` (`fork_turns="none"`), or `model` and `effort` with Claude Code. Keep provider defaults elsewhere. Stop and report unsupported pairs at launch.
 - For each applicable AXIS, run `node .github/reviewer.cjs launch AGENTS FILE PROVIDER AXIS ID [MODEL EFFORT]` with the same arguments and the fresh child ID returned by the launcher. Pipe only `{"session":...,"observed":...}` on stdin. Use trusted session records or launch metadata. Prompts, flags and reviewer claims cannot establish settings. Supply parent `model` and `effort` (or a null session) and child `provider`, `axis`, `id`, `model` and `effort`. Omit unavailable settings.
-- For Standards and Issue, include the name, observed model, effort and verification result in the report and PR evidence. Proceed on `verified`, or on `unverified` only for missing inherited settings. Mark missing values unknown. Stop on any mismatch (including model aliases), uncertain identity or missing result.
+- For Standards and Issue, record the observed model, effort and verification result in the report. Proceed on `verified`, or on `unverified` only for missing inherited settings. Mark missing values unknown. Stop on any mismatch (including model aliases), uncertain identity or missing result.
 
 **Scheduling.** At both levels launch an independent Security reviewer. Start all primary assignments together when capacity allows. With fewer slots, start as many as fit, Bug first (combined when applicable), and fill each opening. With one slot, run sequentially.
 
@@ -141,7 +141,7 @@ Assign each finding to a separate fresh sub-agent. Run at most three security re
 
 ### 6. Aggregate
 
-Label the level decision, local proof and each report (including Bug and each refuter) with the reviewed range. Include every skip record. Stop on missing or conflicting provenance.
+Label the level decision, local proof and each report (including Bug and each refuter) with the reviewed range. Name each reviewer. Include the launch evidence required by step 4 and every skip record. Stop on missing or conflicting provenance.
 
 **Range check.** For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Stop if the branch is missing, differs or cannot be verified. Recompute `git merge-base <original-expression> HEAD` and `git rev-parse HEAD` from live refs. Compare both endpoints with all current evidence, including skips. A tip change alone leaves a matching range valid. Stop if the range is uncertain. If either endpoint changed, archive the old evidence under its original range and restart at step 1 to reassess the diff and repeat all assignments required for the new range.
 
