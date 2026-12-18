@@ -1777,7 +1777,9 @@ while [ $# -gt 0 ]; do
     *) scripted=yes ;;
   esac
   case "$1" in
-    --new) mode=new ;;
+    --new|--existing|--verify)
+      [ -z "$mode" ] || [ "--$mode" = "$1" ] || die "Choose one of --new, --existing or --verify."
+      mode=${1#--} ;;
     --capabilities|--capabilities=2)
       : >&3 || die "Open descriptor 3 for setup results."
       [ "$capabilities" = no ] || die "Request one capability report."
@@ -1803,7 +1805,6 @@ while [ $# -gt 0 ]; do
     --agents) agents=${2:?select agents}; shift ;;
     --reviewer) reviewer_changes+=("${2:?supply provider=session or provider=model:effort}"); shift ;;
     --skills) skills=${2:?select skills}; shift ;;
-    --existing) mode=existing ;;
     --release)
       [ -z "$release" ] || die "Give exactly one release tag."
       release=${2:?give a release tag}; shift ;;
@@ -1816,7 +1817,6 @@ while [ $# -gt 0 ]; do
     --dependabot) dependabot=${2:-}; shift ;;
     --push) push=${2:-}; shift ;;
     --yes) assume_yes=true ;;
-    --verify) mode=verify ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
   esac
