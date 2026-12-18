@@ -816,6 +816,9 @@ ask_choices() {
   fi
   choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
     "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
+  if [ "$auto_merge" = yes ] && { [ "$mode" = new ] || [ -n "$release" ]; }; then
+    die "Automatic merging needs an independent risk assessment on every pull request. Use --auto-merge no until that check is available."
+  fi
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
   choose required_checks "Protect the default branch with a PR, Check and Harness, block force pushes and deletion, and allow pull_request_target for harness.yml in public repos?" yes yes no
   if $before_repo; then
