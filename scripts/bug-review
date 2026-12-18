@@ -8,9 +8,16 @@ stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report i
 
 # Both providers pass their verified answer here. Sourcing this file only defines the formatter.
 format_review() {
-  local reviewer=$1 answer=$2 count found changed
+  local reviewer=$1 answer=$2 count found paths=${3:-/dev/null}
   [ -n "$answer" ] || stop "the review returned nothing."
   count=$(printf '%s\n' "$answer" | awk '
+    # The first input lists changed paths. Git quotes special characters,
+    # so count quoted entries for scope but never treat them as literal paths.
+    FILENAME != "-" {
+      total++
+      if ($0 !~ /^"/) changed[$0] = 1
+      next
+    }
     # Dots separate name components, never sentences. Allow an optional version.
     function products(text, names, n, i) {
       n = split(text, names, /, (and )?| and /)
@@ -54,13 +61,13 @@ format_review() {
     line ~ /^no (issues|findings|bugs)( found)?[.]?$/ { summary = 1; next }
     line ~ /^(\(none\)|no (findings|bugs|issues)[:., ])/ { conflict = 1; next }
 
-    # Bare prose is ambiguous. Accept single paths, directory-qualified names
-    # with a space and two-word title case names. Backticks disambiguate the rest.
+    # Resolve other ambiguous bare names only by exact membership in the diff.
+    # The refusal and contradiction checks above take precedence.
     function location(path) {
       if (path ~ /^`[^`]+:[0-9]+`$/) return 1
       if (!sub(/:[0-9]+$/, "", path) || path ~ /[`:]/ || !length(path)) return 0
       return path !~ /[[:space:]]/ || path ~ /^[^[:space:]]+\/[^[:space:]]+ [^[:space:]]+$/ ||
-        path ~ /^[[:upper:]][[:alnum:]_-]+ [[:upper:]][^[:space:]]+$/
+        path ~ /^[[:upper:]][[:alnum:]_-]+ [[:upper:]][^[:space:]]+$/ || (path in changed)
     }
     match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) .+$/) {
       if (location(substr($0, 1, RSTART - 1))) findings++
@@ -94,20 +101,13 @@ format_review() {
       if (incomplete) print "incomplete"
       else if (conflict || clean > 1 || ((clean || summary) && findings)) print "contradictory"
       else if (unknown || (findings && document) || !(clean || summary || findings)) print "format"
-      else if (document) print "document " substr(document, 2, length(document) - 2)
+      else if (document && ARGV[1] != "/dev/null" &&
+               (total != 1 || !(substr(document, 2, length(document) - 2) in changed))) print "scope"
       else print findings + 0
     }
-  ') || stop "could not parse the review."
+  ' "$paths" -) || stop "could not parse the review."
   case $count in
-    "document "*)
-      # Check both sides of renames and include paths outside the current directory.
-      if [[ $# -gt 2 ]]; then
-        changed=$(git diff --no-ext-diff --no-textconv --no-renames --no-relative --ignore-submodules=none --name-only "$3...HEAD" --) ||
-          stop "could not verify the documentation review scope."
-        [[ $changed == "${count#document }" ]] ||
-          stop "incomplete review: the documentation-only claim conflicts with the changed paths:"$'\n'"$answer"
-      fi
-      count=0 ;;
+    scope) stop "incomplete review: the documentation-only claim conflicts with the changed paths:"$'\n'"$answer" ;;
     incomplete) stop "incomplete review: the review returned neither findings nor \"(none)\" for the full scope:"$'\n'"$answer" ;;
     contradictory) stop "contradictory review:"$'\n'"$answer" ;;
     format) stop "unrecognized report format: the review returned neither findings nor \"(none)\" in a complete report:"$'\n'"$answer" ;;
@@ -146,7 +146,7 @@ raw=$work/raw
 last_message=$work/answer
 errors=$work/errors
 input=/dev/null
-trap 'rm -f "$raw" "$last_message" "$errors" "$work/diff" "$work/expired"; rmdir "$work"' EXIT
+trap 'rm -f "$raw" "$last_message" "$errors" "$work/diff" "$work/paths" "$work/expired"; rmdir "$work"' EXIT
 
 # Tests can shorten the deadline, never extend it.
 limit=${BUG_REVIEW_TIMEOUT_SECONDS:-900}
@@ -281,4 +281,7 @@ SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."
 [ "$after" = "$before" ] || stop "the review changed files or HEAD. See git status."
-format_review "$reviewer" "$answer" "$base"
+# Keep paths as data. Include both sides of renames and paths outside the current directory.
+git -c core.quotePath=false diff --no-ext-diff --no-textconv --no-renames --no-relative --ignore-submodules=none \
+  --name-only "$base...HEAD" -- > "$work/paths" || stop "could not verify the changed paths."
+format_review "$reviewer" "$answer" "$work/paths"
