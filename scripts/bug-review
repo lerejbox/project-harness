@@ -65,28 +65,33 @@ format_review() {
       if (text in mentioned || (quoted && !read_action)) return 1
       return text ~ /^((the|a|this|these|any|all|some|one|[0-9]+|entire|full|whole|remaining|changed|other|rest of) )*(diff|scope|patch|review|changes?|files?)$/
     }
-    function refused(text, description, skipped, read_action) {
+    function refused(text, description, skipped, read_action, speaker) {
       if (text ~ /^(review[.]md was not followed:|review aborted)/) return 1
       if (text ~ /^((i|we) (have |had )?)?not (reviewed|checked|verified|inspected)([[:space:][:punct:]]|$)/) return 1
       if (text ~ /^incomplete($|[[:space:]]*[[:punct:]–—]+([[:space:]]|$))/) return 1
       if (description) {
         # A finding may describe a failing program or name an INCOMPLETE_STATE.
         if (text ~ /^incomplete(:| (review|coverage|analysis|inspection)([[:space:][:punct:]]|$))/) return 1
-        if (text ~ /^[^.!?]+ is (printed|shown|displayed|logged) /) return 0
         if (text ~ /^one thing (i|we) (did not|didn\047t) verify:/) return 1
         if (text ~ /^(i|we) ((could )?only ((review|inspect|check)(ed)?|verify|verified) |(reviewed|inspected|checked|verified) only )/) return 1
       } else if (text ~ /^incomplete[[:space:]]/) return 1
-      sub(/^(i|we) (was |were )?/, "", text)
+      speaker = sub(/^(i|we) (was |were |have |had )?/, "", text)
       skipped = sub(/^(skipped|skipping|refused|omitted|ignored|unreviewed|unverified) /, "", text)
       if (!skipped && !sub(/^(could not|cannot|unable to|did not|failed to|can\047t|couldn\047t|didn\047t) /, "", text)) return 0
       if (!description) return 1
 
       # An explicit review object identifies the task even with a generic verb.
       if (text ~ /^[a-z]+ ((this|the|a) )?review([[:space:][:punct:]]|$)/) return 1
-      # Reading a product input or reporting ignored files is not itself a refusal.
+      # A reported message can start with a skipped action. The message must
+      # itself be the subject, not an explanation of why the reviewer stopped.
+      if (skipped && text ~ /^[^.!?]+ is (printed|shown|displayed|logged) / &&
+          text !~ / (because|due to|since|as) /) return 0
       read_action = sub(/^(read|access) /, "", text)
-      if (!skipped && !read_action && !sub(/^(inspect|review|check|verify|assess|cover|complete|finish|perform|analyze) /, "", text)) return 0
-      return review_target(text, read_action)
+      if (!skipped && !read_action && !sub(/^(inspect|review|check|verify|assess|cover|complete|finish|perform|analyze)( |$)/, "", text)) return 0
+      # A reviewer reporting their own inability to inspect something is a
+      # coverage failure regardless of how the object is spelled. With no speaker,
+      # distinguish review targets from product inputs such as CSV files.
+      return speaker || review_target(text, read_action)
     }
     refused(line, 0) { incomplete = 1; next }
     # Accept the same complete statements on one line or several.
