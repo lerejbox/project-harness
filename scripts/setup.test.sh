@@ -166,6 +166,23 @@ new_project() { # name, then any extra flags
     --language other --auto-merge no --one-way-doors none --required-checks yes --yes "$@" 2>&1 </dev/null)
 }
 
+# Windows instructions must name this installation, even when plain bash opens WSL.
+case "$OSTYPE" in
+  msys*) bash "$setup" --help | grep -Fq "$(cygpath -am /)/bin/bash.exe" ||
+    fail "setup does not identify the Git Bash executable" ;;
+esac
+
+# --- Refusals -------------------------------------------------------------------
+empty_clone occupied
+echo keep > "$work/occupied/.draft"
+: > "$GH_LOG"
+out=$(cd "$work/occupied" && bash "$setup" --new --release v9.8.7 --yes 2>&1) &&
+  fail "accepted a clone containing a hidden file"
+[ ! -s "$GH_LOG" ] && [ "$(cat "$work/occupied/.draft")" = keep ] || fail "changed the occupied clone"
+git clone -q --bare "$template" "$GH_REMOTES/source.git" && git clone -q "$GH_REMOTES/source.git" "$work/source" || exit 1
+out=$(cd "$work/source" && bash "$setup" --yes 2>&1) && fail "reconfigured the release source as a project"
+[ ! -s "$GH_LOG" ] || fail "contacted GitHub outside an installed project"
+
 # --- From scratch ----------------------------------------------------------------
 
 : > "$GH_LOG"
