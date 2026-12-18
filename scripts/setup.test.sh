@@ -1394,7 +1394,7 @@ git -C "$repo" checkout -- scripts/bug-review
 
 # A CLAUDE.md hides AGENTS.md from Claude Code, so scripts/check and --verify fail on one, at the root or in a
 # subfolder, and name the fix. A CLAUDE.md that only imports AGENTS.md passes.
-says_fold_claude_md() { echo "$1" | grep "CLAUDE.md" | grep "AGENTS.md" | grep -q "delete"; }
+says_fold_claude_md() { echo "$1" | grep "CLAUDE.md" | grep "Claude Code" | grep "AGENTS.md" | grep -q "delete"; }
 printf '# Our notes\n\nUse tabs.\n' > "$repo/CLAUDE.md"
 out=$(cd "$repo" && bash scripts/check 2>&1) && fail "scripts/check passed with a CLAUDE.md beside AGENTS.md"
 says_fold_claude_md "$out" || fail "scripts/check did not say to move CLAUDE.md's rules into AGENTS.md and delete it: $out"
