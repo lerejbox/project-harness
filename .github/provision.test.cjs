@@ -26,6 +26,56 @@ function fixture(t) {
   }
   return {dir,read,calls,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
 }
+test('a cold cache needs explicit permission for selected dependencies only',t=>{
+  const {dir,read}=fixture(t)
+  const stub=path.join(dir,'packages.cjs')
+  fs.writeFileSync(stub,`
+    const fs=require('node:fs'),path=require('node:path')
+    require('node:child_process').spawnSync=(cmd,args,{cwd,env})=>{
+      const [tool,op,...flags]=args.slice(5)
+      fs.appendFileSync('calls',JSON.stringify([tool,op,...flags])+'\\n')
+      if (cmd!=='bash' || env.UV_PYTHON_DOWNLOADS!=='never' || flags.includes('--offline')) return {status:1}
+      if (op==='lock') fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\\n[[package]]\\nname = "ruff"\\n')
+      if (op==='install') {
+        const root=JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
+        fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({packages:{'':root}}))
+      }
+      return {status:0}
+    }
+  `)
+  const run=(choices,permission='')=>{
+    fs.writeFileSync(path.join(dir,'calls'),'')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',stub,path.join(__dirname,'provision.cjs'),'demo'],{
+        cwd:dir,encoding:'utf8',input:JSON.stringify(choices),
+        env:{...process.env,PATH:'',HARNESS_ALLOW_TOOL_DOWNLOADS:permission}
+      })
+    const calls=read('calls').split('\n').filter(Boolean).map(line=>JSON.parse(line))
+    return {status:result.status,stderr:result.stderr,calls}
+  }
+  const both=['python','typescript']
+  const selected=policy(both,'format')
+  for (const permission of ['','no']) {
+    const result=run(selected,permission)
+    assert.equal(result.status,1)
+    assert.deepEqual(result.calls,[['uv','lock','--offline']])
+    assert.equal(fs.existsSync(path.join(dir,'.github/tooling.json')),false)
+  }
+  const result=run(selected,'yes')
+  assert.equal(result.status,0,result.stderr)
+  assert.deepEqual(result.calls,[
+    ['uv','lock'],['npm','install','--package-lock-only','--ignore-scripts','--no-audit','--no-fund'],
+    ['uv','sync','--locked','--no-install-project'],['npm','ci','--ignore-scripts','--no-audit','--no-fund']
+  ])
+  assert.match(read('pyproject.toml'),/dev = \["ruff"\]/)
+  assert.doesNotMatch(read('ruff.toml'),/lint/)
+  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).devDependencies),['prettier'])
+  assert.deepEqual(JSON.parse(read('.github/tooling.json')),selected)
+  assert.deepEqual(run(selected).calls,[['uv','sync','--offline','--locked','--no-install-project']])
+  for (const disabled of [policy(both),policy([],'format')])
+    assert.deepEqual(run(disabled,'yes'),{status:0,stderr:'',calls:[]})
+})
+
 test('undecided and all disabled save explicit policy without dependencies', t=>{
   for (const c of [policy([],'lint'),policy(['python','typescript'])]) {
     const {dir,apply,calls,read}=fixture(t)
