@@ -197,7 +197,8 @@ echo '# another installer revision' >> "$work/different"
 out=$(setup="$work/different" new_project mismatched) && fail "accepted a different installer"
 grep -q 'installer differs' <<< "$out" && [ ! -e "$work/mismatched/AGENTS.md" ] ||
   fail "installer mismatch reached project files or lacked a diagnosis"
-out=$(new_project unavailable --release v9.8.6) && fail "accepted unavailable tag"
+empty_clone unavailable
+out=$(cd "$work/unavailable" && bash "$setup" --new --release v9.8.6 --yes 2>&1) && fail "accepted unavailable tag"
 grep -q 'could not fetch' <<< "$out" && [ ! -e "$work/unavailable/AGENTS.md" ] ||
   fail "missing release reached project files or lacked a diagnosis"
 
@@ -257,6 +258,12 @@ grep -qx 'pre_commit=yes' "$opt/.github/harness-choices" &&
 out=$(cd "$opt" && bash scripts/setup --verify --capabilities 3>"$work/current" 2>&1) ||
   fail "verification of saved choices failed"
 cmp -s "$work/changed" "$work/current" || fail "read-only verification changed the capability record"
+
+empty_clone duplicate
+out=$(cd "$work/duplicate" && bash "$setup" --new --release v9.8.6 --release v9.8.7 --yes --required-checks no 2>&1) &&
+  fail "another release flag replaced the download tag"
+grep -q 'one release tag' <<< "$out" && [ ! -e "$work/duplicate/AGENTS.md" ] ||
+  fail "ambiguous release reached project files or lacked guidance"
 
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
