@@ -21,6 +21,7 @@ function fixture(t, input) {
       assert.equal(result.status, 1)
       assert.equal(result.stdout, '')
       assert.match(result.stderr, /reviewer/i)
+      assert.doesNotMatch(result.stderr, /private-marker/)
     }
   }
 }
@@ -111,6 +112,16 @@ test('launch checks the selected pair against the assigned child on stdin', t =>
   const incomplete = fixture(t, JSON.stringify({ session: null, observed }))
   assert.equal(incomplete.ok(...args), 'unverified\n')
   assert.equal(incomplete.ok(...args, 'sample', 'high'), 'verified\n')
+})
+
+test('launch rejects malformed or ambiguous evidence without echoing it', t => {
+  const observed = { provider: 'claude', axis: 'Standards', id: 'fresh' }
+  const reject = input => fixture(t, input).rejects('launch', 'claude', '-', 'claude', 'Standards', 'fresh')
+  reject('private-marker')
+  reject(JSON.stringify({ observed }))
+  reject(JSON.stringify({ observed, session: 'private-marker' }))
+  reject(JSON.stringify({ observed, session: null, request: 'private-marker' }))
+  reject(JSON.stringify({ observed: { ...observed, model: 'private-marker' }, session: { model: 'other' } }))
 })
 
 test('verify and rerun reject corrupt records, verify also detects changed choices', t => {
