@@ -481,6 +481,38 @@ test('an environment added during Python sync stops the following npm restore',t
   assert.equal(fs.existsSync(path.join(dir,'node_modules','.harness-owner')),false)
 })
 
+test('an interrupted npm ci can retry only in the same owned directory',t=>{
+  for (const replaced of [false,true]) {
+    const {dir,run,read,apply,calls}=fixture(t)
+    const selected=policy(['typescript'],'types')
+    const modules=path.join(dir,'node_modules')
+    apply(selected,(cwd,tool,args)=>{
+      if (args[0]==='ci') fs.mkdirSync(modules,{recursive:true})
+      return run(cwd,tool,args)
+    })
+    assert.throws(()=>apply(selected,()=>{
+      if (replaced) {
+        fs.renameSync(modules,modules+'.saved')
+        fs.mkdirSync(modules)
+        fs.writeFileSync(path.join(modules,'local'),'keep')
+      } else {
+        // npm ci clears the contents of node_modules before installing.
+        for (const file of fs.readdirSync(modules)) fs.unlinkSync(path.join(modules,file))
+      }
+      return 1
+    }),/npm ci/)
+    calls.length=0
+    if (replaced) {
+      assert.throws(()=>apply(selected),/node_modules/)
+      assert.equal(read('node_modules/local'),'keep')
+      assert.deepEqual(calls,[])
+    } else {
+      apply(selected)
+      assert.deepEqual(calls.map(call=>call[1]),['ci'])
+    }
+  }
+})
+
 test('128 policies prepare exactly the requested direct dependencies and settings',t=>{
   for (const languages of [[],['python'],['typescript'],['typescript','python']]) {
     for (const commit of [false,true]) for (let mask=0;mask<16;mask++) {
