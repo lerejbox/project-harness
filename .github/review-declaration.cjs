@@ -1,6 +1,6 @@
 const { readFileSync } = require('node:fs')
 const schema = require('./review-declaration.json')
-const [source, reviewer] = process.argv.slice(2)
+const [source, reviewer, paths] = process.argv.slice(2)
 const raw = readFileSync(source)
 
 function reject(message) {
@@ -34,6 +34,11 @@ function report() {
   }
   if (!valid(review, schema)) return reject('format error. Invalid review declaration.')
   if (review.status !== 'complete') return reject('incomplete review.')
+  const reviewed = new Set(review.reviewed_files)
+  const changed = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(paths))
+  for (const file of changed.split('\0')) {
+    if (file && !reviewed.has(file)) return reject('missing changed file: ' + file)
+  }
   console.log(review.reason)
   for (const item of review.findings) {
     console.log(item.file + ':' + item.line + ' — ' + item.severity + ' — ' + item.description)
