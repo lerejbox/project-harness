@@ -101,6 +101,10 @@ check_reports() {
     check 'missing coverage in a finding' "$prefix Could not inspect remaining files." incomplete
     check 'file not inspected' "$prefix Unable to inspect this file." incomplete
     check 'a path identifies review scope' "$prefix Could not inspect app.py." incomplete
+    check 'reason after a path' "$prefix Could not inspect app.py because the diff was truncated." incomplete
+    check 'scope qualifier inside a finding' "$prefix No findings in the visible part of the diff." reject
+    check 'contradictory sentence inside a finding' "$prefix Missing guard. No findings!" contradictory
+    check 'read failure with a condition' "$prefix Cannot read files in nested directories when the root is a symlink." '1 finding'
     check 'reviewer stopped early' "$prefix Could not review the remaining changes." incomplete
     check 'reviewer explicitly cannot finish' "$prefix I can't review the remaining files." incomplete
     check 'ignored is a property of these files' "$prefix Ignored files are still uploaded." '1 finding'
