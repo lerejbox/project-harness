@@ -1068,6 +1068,9 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 
 choices_file=.github/harness-choices
 reviewer_file=.github/reviewer-settings
+reviewer_previous=- reviewer_saved=-
+reviewer_claude=session reviewer_codex=session
+reviewer_changes=()
 saved_choice() { sed -n "s/^$1=//p" "$choices_file"; }
 
 selected_skill() {
@@ -1083,9 +1086,25 @@ validate_selection() {
     die "Choose grill, retro, maintain or none. The implementation and review skills are required."
 }
 
+load_reviewers() {
+  local provider value
+  [ -n "$(saved_choice reviewers)" ] || return 0
+  reviewer_previous=$(saved_choice agents)
+  reviewer_saved=$reviewer_file
+  node "$template_dir/.github/reviewer.cjs" verify "$reviewer_previous" "$reviewer_saved" ||
+    die "Restore $reviewer_file from the reviewed installation."
+  while IFS='=' read -r provider value; do
+    case "$provider" in
+      claude) reviewer_claude=$value ;;
+      codex) reviewer_codex=$value ;;
+    esac
+  done < "$reviewer_saved"
+}
+
 plan_reviewers() {
   reviewer_plan="$template_dir/.git/reviewer-plan"
-  node "$template_dir/.github/reviewer.cjs" plan "$agents" - - > "$reviewer_plan" ||
+  node "$template_dir/.github/reviewer.cjs" plan "$agents" "$reviewer_previous" "$reviewer_saved" \
+    ${reviewer_changes[@]+"${reviewer_changes[@]}"} > "$reviewer_plan" ||
     die "Review the reviewer choices before retrying."
 }
 
@@ -1343,6 +1362,7 @@ while [ $# -gt 0 ]; do
       [ -z "$requested_policy" ] && [ -n "${2:-}" ] || die "Supply one complete tooling policy."
       requested_policy=$2; shift ;;
     --agents) agents=${2:?select agents}; shift ;;
+    --reviewer) reviewer_changes+=("${2:?supply provider=session or provider=model:effort}"); shift ;;
     --skills) skills=${2:?select skills}; shift ;;
     --existing) mode=existing ;;
     --release)
@@ -1414,7 +1434,12 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     load_release
     [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
       die "The recorded commit disagrees with $release."
+    load_reviewers
   fi
+fi
+if [ "${#reviewer_changes[@]}" -gt 0 ] && [ "$mode" != new ] &&
+   { [ "$mode" != reconfigure ] || [ -z "$template_dir" ]; }; then
+  die "Change reviewers only during release installation or reconfiguration."
 fi
 if [ "$mode" != new ] && { [ -z "$release" ] || [ "$mode" = existing ]; } &&
    { [ -n "$pre_commit" ] || [ "$protection_option" = yes ] || [ "$capabilities" = yes ]; }; then
