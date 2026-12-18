@@ -423,6 +423,23 @@ cmp -s "$work/changed" "$work/current" || fail "read-only verification changed t
   git show HEAD:.github/harness-choices | grep -x reviewers=1 >/dev/null
   printf 'codex=session\nclaude=session\n' > "$work/expected-reviewers"
   git show HEAD:.github/reviewer-settings | cmp - "$work/expected-reviewers"
+  setup_reviewers() { bash scripts/setup "$@" >"$work/reviewer-output" 2>&1; }
+  setup_reviewers --yes --reviewer claude=sample:high --reviewer codex=example:xhigh
+  printf 'codex=example:xhigh\nclaude=sample:high\n' > "$work/expected-reviewers"
+  cmp .github/reviewer-settings "$work/expected-reviewers"
+  setup_reviewers --yes
+  cmp .github/reviewer-settings "$work/expected-reviewers"
+  if setup_reviewers --verify --reviewer claude=session; then exit 1; fi
+  if setup_reviewers --yes --agents codex --name Changed; then exit 1; fi
+  grep -q 'Reset to session' "$work/reviewer-output"
+  grep -qx '# Demo' AGENTS.md
+  cmp .github/reviewer-settings "$work/expected-reviewers"
+  setup_reviewers --yes --reviewer claude=session
+  setup_reviewers --yes --agents codex
+  printf 'codex=example:xhigh\n' | cmp - .github/reviewer-settings
+  setup_reviewers --yes --agents both
+  printf 'codex=example:xhigh\nclaude=session\n' | cmp - .github/reviewer-settings
+  setup_reviewers --verify
 )
 [ "$?" = 0 ] || fail "reviewer choices across release installation and reruns"
 
