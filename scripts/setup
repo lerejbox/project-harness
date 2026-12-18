@@ -176,6 +176,7 @@ template_dir=""
 fetched_dir=""
 # The caller owns descriptor 3. Only fixed keys and enum values leave this channel.
 capabilities=no
+capability_header=(schema=1)
 protection_option=no
 installation_status=pending
 first_status=pending
@@ -192,7 +193,7 @@ report_setup() {
   if [ "$capabilities" = yes ]; then
     [ "$status" != 0 ] || result=success
     [ "$rules_status" != verified ] || rules_observed=on
-    printf '%s\n' schema=1 "installation=$installation_status" "first_check=$first_status" \
+    printf '%s\n' "${capability_header[@]}" "installation=$installation_status" "first_check=$first_status" \
       "pre_commit=$hook_status" "command_guardrails=$command_status" "protected_files=$files_status" \
       "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported \
       "required_checks_observed=$rules_observed" "dependabot_observed=$dependabot_observed" "result=$result" >&3 ||
@@ -1207,7 +1208,8 @@ start_new_project() {
     records+=(.github/harness-configured)
     while IFS= read -r record; do records+=("$record"); done <<< "$managed"
   fi
-  for record in .github/harness-version "$choices_file" .github/workflows/check.yml scripts/setup "${records[@]}"; do
+  for record in .github/harness-version "$choices_file" .github/workflows/check.yml scripts/setup \
+      .github/door{.cjs,-event.cjs,.test.cjs,.test.sh} "${records[@]}"; do
     (set -o pipefail
      git show "$sha:$record" 2>/dev/null | cmp -s - "$record") ||
       die "The initial commit lacks the expected $record. Inspect Git ignore rules and the commit. Nothing was pushed."
@@ -1299,7 +1301,12 @@ mode="" repo="" release="" name="" description="" language="" auto_merge="" one_
 while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new ;;
-    --capabilities) : >&3 || die "Open descriptor 3 for setup results."; capabilities=yes ;;
+    --capabilities|--capabilities=2)
+      : >&3 || die "Open descriptor 3 for setup results."
+      [ "$capabilities" = no ] || die "Request one capability report."
+      capabilities=yes
+      # Setup cannot attest to an independent review.
+      [ "$1" != --capabilities=2 ] || capability_header=(schema=2 risk_assessment=pending) ;;
     --command-guardrails|--protected-files)
       protection_option=yes
       case "${2:-}" in
