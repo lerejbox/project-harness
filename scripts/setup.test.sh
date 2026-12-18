@@ -34,7 +34,6 @@ EXAMPLE
 )
   [[ "$help" == *"$example"* ]] || fail "The example must download and install the same release tag."
 }
-check_release_help
 
 check_edit_rules() {
   local settings="$1/.claude/settings.json"
@@ -211,6 +210,7 @@ new_project() { # name, then any extra flags
     --language other --auto-merge no --one-way-doors none --required-checks yes --yes "$@" 2>&1 </dev/null)
 }
 
+check_release_help
 # Windows instructions must name this installation, even when plain bash opens WSL.
 case "$OSTYPE" in
   msys*) bash "$setup" --help | grep -Fq "$(cygpath -am /)/bin/bash.exe" ||
