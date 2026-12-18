@@ -1189,6 +1189,12 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
         *) die "Restore $choice in $choices_file from the reviewed installation before retrying." ;;
       esac
     done
+    recorded_hook=$(saved_choice pre_commit)
+    case "$recorded_hook" in
+      yes|no) pre_commit=${pre_commit:-$recorded_hook} ;;
+      "") [ -n "$pre_commit" ] || die "Missing pre_commit in $choices_file. Supply --pre-commit yes or no on the rerun." ;;
+      *) die "Restore pre_commit in $choices_file before retrying." ;;
+    esac
     required_checks=${required_checks:-$(saved_choice required_checks)}
     dependabot=${dependabot:-$(saved_choice dependabot)}
     load_release
