@@ -17,9 +17,9 @@ git clone -q --bare "$tmp/seed" "$tmp/origin.git"
 # --- With a stub semgrep, which records its arguments and exits with SEMGREP_STUB_EXIT ---
 
 stub="$tmp/stub"
-mkdir -p "$stub"
-printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$SEMGREP_ARGS"\nexit "${SEMGREP_STUB_EXIT:-0}"\n' > "$stub/semgrep"
-chmod +x "$stub/semgrep"
+mkdir -p "$stub" || exit 1
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$SEMGREP_ARGS"\nexit "${SEMGREP_STUB_EXIT:-0}"\n' > "$stub/semgrep" || exit 1
+chmod +x "$stub/semgrep" || exit 1
 export SEMGREP_ARGS="$tmp/semgrep-args"
 run_stub() { # exit status for the stub
   (cd "$tmp/work" && PATH="$stub:$PATH" SEMGREP_STUB_EXIT=$1 bash "$scan") 2>&1
@@ -27,6 +27,7 @@ run_stub() { # exit status for the stub
 
 # main moved on after the branch left it: the baseline is the commit the branch left from, not main's tip.
 new_branch
+(cd "$tmp/work" && PATH="$stub:$PATH" offline_tools "$stub" semgrep) || exit 1
 fork=$(git -C "$tmp/work" rev-parse HEAD)
 commit app.py "print('hello')"
 git -C "$tmp/seed" commit -q --allow-empty -m "main moves on" && git -C "$tmp/seed" push -q "$tmp/origin.git" main

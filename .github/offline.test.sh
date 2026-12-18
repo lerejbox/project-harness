@@ -59,15 +59,9 @@ reject() {
 for suite in setup wait-for-checks; do reject "$suite" "missing gh" "offline: expected gh"; done
 missing=semgrep reject setup "missing scanner" "offline: expected semgrep"
 rm "$root/bin/chmod"
-mkdir "$root/selected"
-printf '#!/usr/bin/env bash\necho selected\n' > "$root/selected/gh"
-chmod +x "$root/selected/gh"
-(
-  export PATH="$root/selected:$PATH"
-  offline_tools "$root/selected" gh
-  selected=$(bash -c 'gh --version')
-  [[ "$selected" == selected && ! -e "$called" ]]
-)
+# Run the real watcher suite once with the inherited profile and its own stubs.
+(unset -f bash; BASH_ENV="$root/profile" bash scripts/wait-for-checks.test.sh)
+[[ ! -e "$called" ]]
 gh() { echo shadow >> "$called"; exit 1; }
 export -f gh
 reject wait-for-checks "shadowed gh" "offline: expected gh"
