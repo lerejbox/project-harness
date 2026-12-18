@@ -4,9 +4,7 @@
 # Each run is one attempt, stopped after 15 minutes.
 # Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or a clear no-findings answer.
 # The last line names the reviewer, its version and the finding count, for the pull request body.
-# Report missing coverage on a separate INCOMPLETE line. Finding descriptions
-# are free text. The formatter can recognize common status phrases but cannot
-# establish what a reviewer actually inspected.
+# Finding descriptions are free text. Formatting alone cannot establish what was inspected.
 stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
 
 # Both providers pass their verified answer here. Sourcing this file only defines the formatter.
@@ -56,7 +54,7 @@ format_review() {
     }
     /^[[:space:]]*$/ { next }
     { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^- /, ""); line = tolower($0) }
-    function refused(text, description, speaker, skipped) {
+    function refused(text, description, skipped, read_action) {
       if (text ~ /^(review[.]md was not followed:|review aborted)/) return 1
       if (text ~ /^((i|we) (have |had )?)?not (reviewed|checked|verified|inspected)([[:space:][:punct:]]|$)/) return 1
       if (text ~ /^incomplete($|[[:space:]]*[[:punct:]–—]+([[:space:]]|$))/) return 1
@@ -67,19 +65,20 @@ format_review() {
         if (text ~ /^one thing (i|we) (did not|didn\047t) verify:/) return 1
         if (text ~ /^(i|we) (only |(reviewed|inspected|checked|verified) only )/) return 1
       } else if (text ~ /^incomplete[[:space:]]/) return 1
-      speaker = sub(/^(i|we) (was |were )?/, "", text)
+      sub(/^(i|we) (was |were )?/, "", text)
       skipped = sub(/^(skipped|skipping|refused|omitted|ignored|unreviewed|unverified) /, "", text)
       if (!skipped && !sub(/^(could not|cannot|unable to|did not|failed to|can\047t|couldn\047t|didn\047t) /, "", text)) return 0
-      if (!description || speaker) return 1
+      if (!description) return 1
 
       # Inside a finding, expect a review action with a direct target.
       # "Cannot read CSV files" and "Ignored files are uploaded" describe the program.
-      if (!skipped && !sub(/^(inspect|review|check|verify|assess|cover|complete|finish|perform|analyze) /, "", text)) return 0
+      read_action = sub(/^(read|access) /, "", text)
+      if (!skipped && !read_action && !sub(/^(inspect|review|check|verify|assess|cover|complete|finish|perform|analyze) /, "", text)) return 0
       # Reasons qualify the refusal, not its target. Compare the target alone.
       sub(/([,:;][[:space:]]| (because|due to|since|as) ).*$/, "", text)
       sub(/[.?!]$/, "", text)
       gsub(/\\/, "/", text)
-      if (text in mentioned || text ~ /^`[^`]+`$/) return 1
+      if (text in mentioned || (!read_action && text ~ /^`[^`]+`$/)) return 1
       return text ~ /^((the|a|this|these|any|all|some|entire|full|whole|remaining|changed|other|rest of) )*(diff|scope|patch|review|changes?|files?)$/
     }
     refused(line, 0) { incomplete = 1; next }
