@@ -40,6 +40,17 @@ REPORT
   check 'PR #62' "$docs" 'no findings'
   check 'PR #63' "$three" '3 findings'
   check 'surrounding prose' $'Review complete.\n(none)\nNo issues found.' 'no findings'
+  check 'plain summary' 'No findings.' 'no findings'
+  check 'summary after completion' $'Review complete.\nNo findings.' 'no findings'
+  check 'summary before completion' $'No findings.\nReview complete.' 'no findings'
+  check 'completion without a result' 'Review complete.' format
+  check 'summary contradicts finding' $'No findings.\napp.py:1 (nit): missing key.' contradictory
+  check 'summary after finding' "$three"$'\nNo findings.' contradictory
+  check 'summary after refusal' $'Could not inspect the diff.\nNo findings.' incomplete
+  check 'summary before incomplete' $'No findings.\nINCOMPLETE: missing file.' incomplete
+  check 'summary with uncertain prose' $'No findings.\nI think it probably works.' format
+  check 'uncertain summary' 'Probably no findings.' format
+  check 'summary with truncated finding' $'No findings.\napp.py:1 (nit): ' format
   check 'exact marker' '(none)' 'no findings'
   one='src/My File.ts:12 — important — missing guard.'
   check 'canonical' "$one" '1 finding'
