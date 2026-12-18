@@ -45,6 +45,14 @@ reject() {
 
 for suite in setup wait-for-checks; do reject "$suite" "missing gh" "offline: expected gh"; done
 rm "$root/bin/chmod"
+# A child Bash can reload a profile that puts a different gh ahead of the stub.
+printf 'export PATH="%s/bin:$PATH"\n' "$root" > "$root/profile"
+if ! BASH_ENV="$root/profile" bash scripts/wait-for-checks.test.sh > "$root/watcher.log" 2>&1 || [ -e "$called" ]; then
+  echo "FAIL: child shell did not keep the watcher's gh stub" >&2
+  head -2 "$root/watcher.log" >&2
+  if [ -e "$called" ]; then head -2 "$called" >&2; rm "$called"; fi
+  failed=1
+fi
 gh() { echo shadow >> "$called"; exit 1; }
 export -f gh
 reject wait-for-checks "shadowed gh" "offline: expected gh"
