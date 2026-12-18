@@ -288,6 +288,13 @@ echo "$out" | grep -q 'incomplete' || fail "did not explain incomplete protectio
 
 out=$(GH_STUB_HEAD=wrong new_project wronghead) && fail "accepted Check on another commit"
 grep -q 'Check run 155' <<< "$out" || fail "did not name the mismatched run"
+cp "$repo/.github/harness-choices" "$work/saved"
+grep -v '^required_checks=' "$work/saved" > "$repo/.github/harness-choices"
+: > "$GH_LOG"
+out=$(cd "$repo" && bash scripts/setup --yes 2>&1) && fail "defaulted a missing protection choice"
+grep -q 'Restore required_checks' <<< "$out" && [ ! -s "$GH_LOG" ] ||
+  fail "incomplete saved choices reached GitHub or lacked recovery guidance"
+cp "$work/saved" "$repo/.github/harness-choices"
 # Agent-specific skills must survive verification and a refresh of harness skills.
 mkdir -p "$repo/.claude/skills/local-claude" "$repo/.agents/skills/local-codex"
 echo 'Claude only' > "$repo/.claude/skills/local-claude/SKILL.md"
