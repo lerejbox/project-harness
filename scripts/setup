@@ -1571,16 +1571,27 @@ reconfigure() {
 
 explain_setup_changes() {
   local changed base registry file other=""
+  local unavailable="Cannot list files for the application pull request."
   say ""
   say "Changed files are left for you to review. Run git status."
   say "Keep harness and application changes in separate pull requests."
   # Only these top-level paths can move between the two groups. A registry
   # entry on either branch puts the path in the harness pull request.
-  [ -n "$1" ] && [ -n "$2" ] || return 0
-  changed=$(git diff --name-only --no-renames "$1" "$2" -- .gitignore package.json package-lock.json pyproject.toml uv.lock) || return 0
+  if [ -z "$1" ] || [ -z "$2" ] ||
+     ! changed=$(git diff --name-only --no-renames "$1" "$2" -- .gitignore package.json package-lock.json pyproject.toml uv.lock); then
+    say "$unavailable Git could not compare the setup changes. Check git status and git diff."
+    return 0
+  fi
+  [ -n "$changed" ] || return 0
   # Git Bash treats the slash and colon in origin/HEAD:path as a path list.
-  base=$(git rev-parse --verify --quiet origin/HEAD) || return 0
-  registry=$(git show "$base:.github/harness-paths" 2>/dev/null && cat .github/harness-paths) || return 0
+  if ! base=$(git rev-parse --verify --quiet origin/HEAD); then
+    say "$unavailable Cannot resolve origin/HEAD. Run git remote set-head origin --auto and compare .github/harness-paths on both branches."
+    return 0
+  fi
+  if ! registry=$(git show "$base:.github/harness-paths" 2>/dev/null && cat .github/harness-paths); then
+    say "$unavailable Check that .github/harness-paths is readable locally and on origin/HEAD."
+    return 0
+  fi
   for file in $changed; do
     grep -Fxq "$file" <<< "$registry" || other="$other $file"
   done
