@@ -351,6 +351,18 @@ expect claude nonzero none 'codex is not installed' --agent codex
 git -C "$repo" branch unscoped "$(git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree "$(git -C "$repo" mktree </dev/null)" -m unscoped)"
 git -C "$repo" update-ref refs/remotes/origin/main unscoped
 expect claude nonzero none 'origin/HEAD:REVIEW.md'
+# A Windows checkout may contain the link text as an ordinary file.
+git -C "$repo" switch -q -c linked || exit 1
+git -C "$repo" config core.symlinks false || exit 1
+link=$(printf 'docs/brief.md' | git -C "$repo" hash-object -w --stdin) || exit 1
+git -C "$repo" update-index --cacheinfo "120000,$link,REVIEW.md" || exit 1
+git -C "$repo" checkout-index --force -- REVIEW.md || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qm linked || exit 1
+STUB_LOG="$work/linked" expect codex nonzero scope 'regular file'
+git -C "$repo" update-ref refs/remotes/origin/main HEAD || exit 1
+git -C "$repo" switch -q feature || exit 1
+STUB_LOG="$work/linked" expect claude nonzero none 'regular file'
+[ ! -e "$work/linked.started" ] || problem "reviewer launched with the link text as its scope"
 git -C "$repo" update-ref refs/remotes/origin/main main
 # REVIEW.md sets the scope of both reviewers, so a review without it stops.
 git -C "$repo" switch -q -c blank || exit 1
