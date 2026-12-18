@@ -27,6 +27,16 @@ if [ $# -gt 0 ]; then
 else
   cat
 fi | ADDED=$added awk -v want="$want" '
+  function matches(file, entry, star, name, suffix) {
+    if (entry ~ /\/$/) return index(file, entry) == 1
+    star = index(entry, "/*.")
+    if (!star) return file == entry
+    if (substr(file, 1, star) != substr(entry, 1, star)) return 0
+    name = substr(file, star + 1)
+    suffix = substr(entry, star + 2)
+    return !index(name, "/") && length(name) > length(suffix) &&
+      substr(name, length(name) - length(suffix) + 1) == suffix
+  }
   BEGIN {
     n = split(ENVIRON["ADDED"], extra, "\n")
     for (i = 1; i <= n; i++) if (extra[i] !~ /^(#|[[:space:]]*$)/) listed[extra[i]]
@@ -37,7 +47,7 @@ fi | ADDED=$added awk -v want="$want" '
     harness = 0
     for (entry in listed)
       for (rest = $0; rest != ""; rest = (i = index(rest, "/")) ? substr(rest, i + 1) : "")
-        if (rest == entry || (entry ~ /\/$/ && index(rest, entry) == 1)) harness = 1
+        if (matches(rest, entry)) harness = 1
     if (harness == want) print
   }
 ' "$list" -
