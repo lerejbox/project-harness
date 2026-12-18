@@ -303,6 +303,42 @@ done
 )
 [ "$?" = 0 ] || fail "a failed hook opt-in left the project unable to retry"
 
+# A partial read of either the insertion or the resulting hook must fail without replacing it.
+(
+  set -e
+  new_project hookwrite --required-checks no --dependabot no >"$work/write-log"
+  cd "$work/hookwrite"
+  policy='{"languages":[],"commit":true,"features":{"format":false,"lint":false,"types":false,"tests":false}}'
+  cat() {
+    if [ "$#" != 0 ]; then command cat "$@"; return; fi
+    local data
+    data=$(mktemp) || return 1
+    command cat > "$data" || return 1
+    if grep -Fq 'node .github/tooling.cjs commit' "$data" &&
+       { [ "$interrupt" = insertion ] || grep -q '^#!/' "$data"; }; then
+      echo interrupted > "$GH_LOG.interrupted"
+      head -c 4 "$data"
+      rm -f "$data"
+      return 1
+    fi
+    command cat "$data" && rm -f "$data"
+  }
+  export -f cat
+  for interrupt in hook insertion; do
+    git worktree add -q -b "$interrupt" "$work/$interrupt" HEAD
+    rm -f "$GH_LOG.interrupted"
+    if (cd "$work/$interrupt" && interrupt=$interrupt bash scripts/setup --yes --tooling-policy "$policy") \
+        >"$work/write-log" 2>&1; then exit 1; fi
+    grep -Fxq interrupted "$GH_LOG.interrupted"
+    cmp .githooks/pre-commit "$work/$interrupt/.githooks/pre-commit"
+    test -x "$work/$interrupt/.githooks/pre-commit"
+  done
+  unset -f cat
+  bash scripts/setup --yes --tooling-policy "$policy" >"$work/write-log"
+  test -x .githooks/pre-commit && grep -Fq 'node .github/tooling.cjs commit' .githooks/pre-commit
+)
+[ "$?" = 0 ] || fail "setup lost or silently skipped the pre-commit insertion"
+
 # A rerun must not overwrite choices edited after confirmation.
 (
   set -e
