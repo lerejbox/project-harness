@@ -131,6 +131,51 @@ test('disabling the last checks retains locked application dependencies without 
   assert.equal(verify(dir).status,0)
 })
 
+test('reactivation restores only the same project’s retained pairs and environments after repeated Off',t=>{
+  for (const retain of [true,false]) {
+    const {dir,apply,read,run}=fixture(t)
+    const on=policy(['python','typescript'],'format')
+    const runner=withUvLock(run)
+    function install(cwd,cmd,args) {
+      if (['sync','ci'].includes(args[0]))
+        fs.mkdirSync(path.join(cwd,cmd==='uv'?'.venv':'node_modules'),{recursive:true})
+      return runner(cwd,cmd,args)
+    }
+    apply(on,install)
+    if (retain) {
+      const pkg=JSON.parse(read('package.json'))
+      pkg.dependencies={app:'1.0.0'}
+      fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+      run(dir,'npm',['install'])
+      fs.writeFileSync(path.join(dir,'pyproject.toml'),read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx"]'))
+      runner(dir,'uv',['lock'])
+    }
+    apply(policy([]),runner)
+    apply(policy([]),()=>assert.fail('Off invoked a tool'))
+    if (retain) {
+      const before=read('package.json')
+      fs.writeFileSync(path.join(dir,'package.json'),'{}')
+      assert.throws(()=>apply(policy(['typescript'],'format'),install),/package.json/)
+      assert.equal(read('package.json'),'{}')
+      fs.writeFileSync(path.join(dir,'package.json'),before)
+    }
+    const folder=path.join(dir,'node_modules')
+    fs.renameSync(folder,folder+'.saved')
+    fs.mkdirSync(folder)
+    assert.throws(()=>apply(policy(['typescript'],'format'),install),/node_modules|package.json/)
+    fs.rmdirSync(folder)
+    fs.renameSync(folder+'.saved',folder)
+    apply(on,install)
+    assert.match(read('package.json'),/prettier/)
+    assert.match(read('pyproject.toml'),/ruff/)
+    if (retain) {
+      assert.match(read('package-lock.json'),/"app"/)
+      assert.match(read('uv.lock'),/"httpx"/)
+    }
+    assert.equal(verify(dir).status,0)
+  }
+})
+
 test('uv rejects a changed requirement with stale lock metadata',t=>{
   const {dir,apply,read,run}=fixture(t)
   const runner=withUvLock(run)
