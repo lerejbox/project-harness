@@ -205,6 +205,12 @@ out=$(GH_STUB_LABEL_ERROR=private-diagnostic new_project labelerror) && fail "ig
 if [[ "$out" = *private-diagnostic* ]] || ! grep -q 'label.*write access' <<< "$out"; then
   fail "label failure leaked diagnostics or lacked permission guidance"
 fi
+out=$(new_project optout --required-checks no --dependabot no --pre-commit no) || fail "declined pre-commit setup failed"
+opt="$work/optout"
+grep -qx 'pre_commit=no' "$opt/.github/harness-choices" &&
+  [ "$(git -C "$opt" config --get core.hooksPath)" != .githooks ] ||
+  fail "pre-commit opt-out was lost"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
