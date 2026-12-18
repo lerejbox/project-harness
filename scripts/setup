@@ -979,6 +979,7 @@ adopt_existing() {
     die "could not commit the line-ending change."
   git -C "$template_dir" rev-parse HEAD > .github/harness-version
   apply_choices
+  configure_repository
   git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
   choose push "Push the adopt-harness branch and open the pull request?" yes yes no
   if [ "$push" = yes ]; then
@@ -1051,9 +1052,13 @@ apply_choices() {
       printf '%s %s\n' "$hash" "$file"
     done > .github/harness-configured || die "Cannot record configured files."
   fi
-  for label in $labels; do create_label "$label"; done
   set_auto_merge
   set_one_way_doors
+}
+
+configure_repository() {
+  local label
+  for label in $labels; do create_label "$label"; done
   set_dependabot
 }
 
@@ -1423,9 +1428,15 @@ start_new_project() {
   fi
   install_release
   apply_choices
-  say "Committing the initial project."
-  local planned="$template_dir/.git/planned"
+  # Freeze the configured content before the GitHub calls. A path match alone
+  # cannot tell an installer change from a user's later edit.
+  local planned="$template_dir/.git/planned" configured
   stage_installation
+  configured=$(git write-tree) || die "Cannot record the installation plan. Nothing was pushed."
+  configure_repository
+  git diff --quiet "$configured" -- ||
+    die "Files changed during setup. Inspect git status and save your edits before retrying. Nothing was pushed."
+  say "Committing the initial project."
   git commit -qm "Configure project-harness" >/dev/null 2>&1 ||
     die "Commit failed. Check Git identity and run bash .githooks/pre-commit locally for diagnostics. Nothing was pushed."
   local sha
@@ -1438,6 +1449,8 @@ start_new_project() {
     die "The initial commit differs from the installation plan. Inspect git status and the commit. Nothing was pushed."
   }
   verify_reviewers "$agents" "$reviewer_plan"
+  [ "$(git rev-parse "$sha^{tree}")" = "$configured" ] ||
+    die "The commit changed the planned files. Inspect the initial commit. Nothing was pushed."
   local record
   local records=(.github/reviewer.cjs "$reviewer_file")
   if [ "$(current_language)" = catalogue ]; then
@@ -1491,6 +1504,7 @@ reconfigure() {
   [ -z "$release" ] || plan_reviewers
   before=$(worktree_tree)
   apply_choices
+  configure_repository
   set_required_checks
   # Taken before verify, whose scripts/check run can leave files of its own.
   if [ -n "$release" ]; then
