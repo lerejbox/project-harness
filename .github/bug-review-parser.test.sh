@@ -53,6 +53,10 @@ REPORT
   check 'summary with truncated finding' $'No findings.\napp.py:1 (nit): ' format
   check 'exact marker' '(none)' 'no findings'
   check 'marker with period' '(none).' 'no findings'
+  check 'completion after marker' '(none). Review complete.' 'no findings'
+  check 'completion before marker' 'Review complete. (none).' 'no findings'
+  check 'duplicate marker after completion' $'Review complete. (none).\n(none)' contradictory
+  check 'marker with completion and finding' $'(none). Review complete.\napp.py:1 (nit): missing key.' contradictory
   check 'trailing prose after marker' '(none). I skipped a file.' reject
   one='src/My File.ts:12 — important — missing guard.'
   check 'canonical' "$one" '1 finding'
