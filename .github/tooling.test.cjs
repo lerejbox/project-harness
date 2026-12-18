@@ -223,6 +223,32 @@ test('oversized pytest inputs collect and run one complete suite',t=>{
   assert.deepEqual(output.trim().split(/\r?\n/).map(line=>JSON.parse(line)),[[true,expected],[false,expected]])
 })
 
+test('empty TypeScript projects check Prettier options against TypeScript input',t=>{
+  const {dir,put,git}=project(t,choices(['typescript'],'format'),[])
+  put('package.json','{"devDependencies":{"prettier":"3"}}')
+  put('package-lock.json','{"packages":{"node_modules/prettier":{"version":"3"}}}')
+  put('node_modules/prettier/package.json','{"name":"prettier","version":"3","bin":"cli.cjs"}')
+  put('node_modules/prettier/cli.cjs',`
+    const args=process.argv.slice(2)
+    if(args.includes('--version')) process.exit(0)
+    if(!args.includes('--config') || !args.includes('--stdin-filepath') ||
+       !args[args.indexOf('--stdin-filepath')+1].endsWith('.ts')) process.exit(2)
+    const config=JSON.parse(require('node:fs').readFileSync(args[args.indexOf('--config')+1]))
+    if(typeof config.tabWidth!=='number') process.exit(1)
+  `)
+  for(const tabWidth of [2,'wrong']) {
+    put('.prettierrc.json',JSON.stringify({tabWidth}))
+    git('add','package.json','package-lock.json','.prettierrc.json')
+    git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
+    for(const stage of ['ci','commit']) {
+      const result=require('node:child_process').spawnSync(process.execPath,
+        [path.join(__dirname,'tooling.cjs'),stage],{cwd:dir,encoding:'utf8'})
+      assert.equal(result.status,tabWidth===2?0:1,stage+' '+result.stderr)
+      if(tabWidth==='wrong') assert.match(result.stderr,/typescript format: execution failed/)
+    }
+  }
+})
+
 test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
   const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
   const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
