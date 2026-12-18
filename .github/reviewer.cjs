@@ -22,7 +22,7 @@ function read(saved, agents) {
   const active = providers(agents)
   if (typeof saved !== 'string' || !saved.endsWith('\n')) throw Error('Missing or truncated settings.')
   const choices = parse(saved.slice(0, -1).split('\n'), active)
-  if (choices.size !== active.length) throw Error('Incomplete settings.')
+  if ([...choices.keys()].join() !== active.join()) throw Error('Expected selected providers in codex, claude order.')
   return choices
 }
 
@@ -36,12 +36,24 @@ function plan(agents, saved, changes, previousAgents = agents) {
   return active.map(p => p + '=' + (choices.get(p) ?? 'session') + '\n').join('')
 }
 
+const confirm = {
+  saved(planned, actual) {
+    if (!planned || planned !== actual) throw Error('Saved choices differ from the plan.')
+  }
+}
+
 function file(path) {
   if (!lstatSync(path).isFile()) throw Error('Expected a regular file.')
   return readFileSync(path, 'utf8')
 }
 
 function cli([action, agents, previous, path, ...changes]) {
+  if (action === 'verify' && !changes.length) {
+    const actual = file(previous)
+    read(actual, agents)
+    if (path !== undefined) confirm.saved(file(path), actual)
+    return
+  }
   if (action !== 'plan' || (previous === '-') !== (path === '-')) throw Error('Invalid plan arguments.')
   const saved = path === '-' ? null : file(path)
   process.stdout.write(plan(agents, saved, changes, previous))
@@ -56,4 +68,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { plan }
+module.exports = { plan, confirm }
