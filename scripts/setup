@@ -228,28 +228,41 @@ set_auto_merge() {
   fi
 }
 
-set_one_way_doors() {
-  local file=docs/agents/one-way-doors.md door
-  if [ -f "$file" ] && [ "$one_way_doors" = "$(current_one_way_doors)" ]; then return 0; fi
-  if [ "$one_way_doors" = none ]; then
-    rm -f "$file"
-    return 0
-  fi
-  {
-    say "# One-way doors"
-    say ""
-    say "What a revert does not undo in this project. A pull request that does one of these is a one-way door."
-    say ""
-    printf '%s\n' "$one_way_doors" | tr ';' '\n' | while IFS= read -r door; do
-      door=$(printf '%s' "$door" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-      [ -n "$door" ] && say "- $door"
-    done
-  } | replace_file "$file"
+doors_file=docs/agents/one-way-doors.md
+
+render_one_way_doors() {
+  say "# One-way doors"
+  say ""
+  say "What a revert does not undo in this project. A pull request that does one of these is a one-way door."
+  say ""
+  printf '%s\n' "$1" | tr ';' '\n' | awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } NF { print "- " $0 }'
 }
 
 current_one_way_doors() {
-  ! $before_repo && [ -f docs/agents/one-way-doors.md ] || { say none; return; }
-  sed -n 's/^- //p' docs/agents/one-way-doors.md | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }'
+  ! $before_repo && [ -f "$doors_file" ] || { say none; return; }
+  awk '/^- / { printf "%s%s", sep, substr($0, 3); sep = "; " }' "$doors_file"
+}
+
+ask_one_way_doors() {
+  local saved
+  saved=$(current_one_way_doors) || die "Cannot read $doors_file."
+  ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$saved"
+  change_doors=false
+  [ "$one_way_doors" = "$saved" ] && return 0
+  if ! $before_repo && [ -f "$doors_file" ]; then
+    render_one_way_doors "$saved" | cmp -s - "$doors_file" ||
+      die "Changing the doors would discard custom text. Edit $doors_file directly, then accept the saved choices."
+  fi
+  change_doors=true
+}
+
+set_one_way_doors() {
+  $change_doors || return 0
+  if [ "$one_way_doors" = none ]; then
+    rm -f "$doors_file" || die "Cannot remove $doors_file."
+  else
+    render_one_way_doors "$one_way_doors" | replace_file "$doors_file"
+  fi
 }
 
 # List responses omit conditions and rules. Read each active policy before
@@ -794,7 +807,7 @@ ask_choices() {
   fi
   choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
     "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
-  ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
+  ask_one_way_doors
   choose required_checks "Protect the default branch with a PR, Check and Harness, block force pushes and deletion, and allow pull_request_target for harness.yml in public repos?" yes yes no
   if $before_repo; then
     enable_dependabot=yes
