@@ -63,12 +63,31 @@ function identity(gh, repo, pr) {
   }
 }
 
+function repository(gh) {
+  const repo = gh('repo', 'view', '--json', 'nameWithOwner').nameWithOwner
+  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error('invalid repository')
+  return repo
+}
+
+function openPulls(run) {
+  const gh = (...args) => JSON.parse(run('gh', args))
+  const repo = repository(gh)
+  const pages = gh('api', 'repos/' + repo + '/pulls?state=open&per_page=100', '--paginate', '--slurp')
+  if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw Error('incomplete PR list')
+  const open = new Set()
+  for (const {number, state, base} of pages.flat()) {
+    if (!Number.isSafeInteger(number) || number < 1 || open.has(number) ||
+        state !== 'open' || base.repo.full_name !== repo) throw Error('invalid open PR')
+    open.add(number)
+  }
+  return [...open]
+}
+
 function snapshot(pr, implementers, run) {
   if (!Number.isSafeInteger(pr) || pr < 1) throw Error('invalid PR number')
   const gh = (...args) => JSON.parse(run('gh', args))
   const git = (...args) => run('git', ['--no-lazy-fetch', '--no-replace-objects', ...args])
-  const repo = gh('repo', 'view', '--json', 'nameWithOwner').nameWithOwner
-  if (typeof repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(repo)) throw Error('invalid repository')
+  const repo = repository(gh)
   const first = identity(gh, repo, pr)
   const { author, head, base, tip, labels, state, draft } = first
   const generation = eventDigest(gh, repo, pr)
@@ -86,4 +105,4 @@ function snapshot(pr, implementers, run) {
   return s
 }
 
-module.exports = { snapshot }
+module.exports = { snapshot, openPulls }

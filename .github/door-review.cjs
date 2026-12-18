@@ -2,7 +2,7 @@ const { execFileSync } = require('node:child_process')
 const { readFileSync } = require('node:fs')
 const { resolve } = require('node:path')
 const { begin, complete } = require('./door-event.cjs')
-const { snapshot } = require('./door-snapshot.cjs')
+const { snapshot, openPulls } = require('./door-snapshot.cjs')
 
 // Run from the trusted base checkout. Never load the proposed branch's files.
 function run(command, args, input) {
@@ -30,19 +30,30 @@ function runReview([action, target, ...ids], read, load) {
   return complete(ticket, report, read(pr, implementers))
 }
 
-if (require.main === module) {
-  try {
-    const argv = process.argv.slice(2)
-    const result = runReview(argv,
-      (pr, ids) => snapshot(pr, ids, run),
-      file => JSON.parse(readFileSync(file, 'utf8')))
-    console.log(JSON.stringify(result))
-    if (argv[0] === 'finish' && result.status !== 'current') process.exitCode = 1
-  } catch {
-    console.error('Risk review blocked. Check the open PR, local commits, GitHub access and reviewer report.')
-    console.error('Use start PR WORKER... or finish TICKET REVIEWER < report.json from the trusted base checkout.')
-    process.exitCode = 1
-  }
+async function watch(run, notify, pause) {
+  do {
+    notify(openPulls(run))
+  } while (await pause())
 }
 
-module.exports = { runReview }
+async function main(argv) {
+  if (argv.length === 1 && argv[0] === 'watch') {
+    return watch(run, review => console.log(JSON.stringify({ review })),
+      () => require('node:timers/promises').setTimeout(60000, true))
+  }
+  const result = runReview(argv,
+    (pr, ids) => snapshot(pr, ids, run),
+    file => JSON.parse(readFileSync(file, 'utf8')))
+  console.log(JSON.stringify(result))
+  if (argv[0] === 'finish' && result.status !== 'current') process.exitCode = 1
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).catch(() => {
+    console.error('Risk review blocked. Check the open PR, local commits, GitHub access and reviewer report.')
+    console.error('Use watch, start PR WORKER... or finish TICKET REVIEWER < report.json from the trusted base checkout.')
+    process.exitCode = 1
+  })
+}
+
+module.exports = { runReview, watch }
