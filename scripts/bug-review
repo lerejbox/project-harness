@@ -236,7 +236,7 @@ SECONDS=0
 after=$(state) || stop "could not verify the working tree."
 [ "$after" = "$before" ] || stop "the review changed files or HEAD. See git status."
 if [ "$agent" = codex ]; then
-  [ -s "$last_message" ] || stop "the review returned nothing."
+  [ -s "$last_message" ] || stop "format error. The review returned nothing."
   node "$checks/review-declaration.cjs" "$last_message" "$reviewer" "$work/paths" || stop "Codex declaration rejected."
   exit 0
 fi
