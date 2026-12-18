@@ -134,13 +134,14 @@ if [ "$#" -eq 5 ] && [ "$agent" = codex ]; then
   shift 4
 fi
 [[ $# -eq 1 && -n $1 && $1 != -* ]] || usage
-base=$1
 
 case $agent in
   claude | codex) command -v "$agent" >/dev/null 2>&1 || stop "$agent is not installed, so no review ran." ;;
   *) usage ;;
 esac
 
+# A fetch during review can move the branch between the review and the scope check.
+base=$(git rev-parse --verify "$1^{commit}") || stop "could not resolve $1 to a commit."
 work=$(mktemp -d) || stop "could not create review directory."
 raw=$work/raw
 last_message=$work/answer
