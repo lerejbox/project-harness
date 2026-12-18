@@ -221,9 +221,10 @@ git -C "$repo" reset -q --keep HEAD~1
 expect claude nonzero error 'claude exited 1'
 
 # The guards reach Claude Code exactly as approved, and --fix never does.
+tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 expect claude 0 none 'no findings'
 want='-p
-/code-review low '"$base"'...HEAD
+/code-review low '"$base...$tip"'
 --permission-mode
 default
 --strict-mcp-config
@@ -288,7 +289,7 @@ $actual"
 }
 check_codex_args "$want"
 # Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
-for part in "git diff $base...HEAD" 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+for part in "git diff $base...$tip" 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
 $(cat "$work/args.codex")"
 done
