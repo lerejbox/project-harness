@@ -879,7 +879,8 @@ allowed_importers = ledger.api
   }
   for (const bad of [rules.replace('ancestors = ledger','ancestors = app'),
     rules.replace('acyclic_siblings','layers'),rules.replace('ledger.store ->','ledger.* ->'),
-    rules.replace('contract:api','contract:cycles'),rules.replace('type = protected','type = other'),
+    rules.replace(/^\[importlinter:contract:api\]/m,'[importlinter:contract:cycles]'),
+    rules.replace(/^type = protected/m,'type = other'),
     rules+'unmatched_ignore_imports_alerting = none\n']) {
     write(bad)
     assert.match(verify(dir).stderr,/\.importlinter/)
