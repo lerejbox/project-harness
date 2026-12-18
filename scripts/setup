@@ -397,12 +397,16 @@ set_one_way_doors() {
   fi
 }
 
-# List responses omit conditions and rules. Read each active policy before
-# adding anything. Leave overlapping or broader event policies to the owner.
-actions_api() {
-  gh api "$@" -H 'X-GitHub-Api-Version: 2026-03-10'
+settings_api() {
+  gh api "$@" 2>/dev/null
 }
 
+actions_api() {
+  settings_api "$@" -H 'X-GitHub-Api-Version: 2026-03-10'
+}
+
+# List responses omit conditions and rules. Read each active policy before
+# adding anything. Leave overlapping or broader event policies to the owner.
 event_policy() {
   local ids id state found=no
   ids=$(actions_api 'repos/{owner}/{repo}/actions/policies' --paginate \
@@ -431,7 +435,7 @@ event_policy() {
 
 enable_harness_event() {
   local visibility
-  visibility=$(gh api 'repos/{owner}/{repo}' --jq .visibility) || return 1
+  visibility=$(settings_api 'repos/{owner}/{repo}' --jq .visibility) || return 1
   case "$visibility" in private|internal) return 0 ;; public) ;; *) return 1 ;; esac
   event_policy && return 0
   [ "$?" = 2 ] || return 1
@@ -446,13 +450,13 @@ EOF
 # ruleset must not satisfy a missing protection in another.
 effective_rules() {
   local rules id active_without_bypass
-  rules=$(gh api "repos/{owner}/{repo}/rules/branches/$1" --paginate --jq '
+  rules=$(settings_api "repos/{owner}/{repo}/rules/branches/$1" --paginate --jq '
     .[] | select(.ruleset_source_type == "Repository") |
     .ruleset_id as $id |
     (if .type == "required_status_checks" then .parameters.required_status_checks[].context | "check:" + .
      else .type end) as $rule | [$id,$rule] | @tsv') || return 1
   for id in $(printf '%s\n' "$rules" | cut -f1 | sort -u); do
-    active_without_bypass=$(gh api "repos/{owner}/{repo}/rulesets/$id" --jq '.bypass_actors == [] and .enforcement == "active"') || return 1
+    active_without_bypass=$(settings_api "repos/{owner}/{repo}/rulesets/$id" --jq '.bypass_actors == [] and .enforcement == "active"') || return 1
     if [ "$active_without_bypass" = true ]; then
       printf '%s\n' "$rules" | awk -F '\t' -v id="$id" '$1 == id { print $2 }'
     fi
@@ -470,7 +474,8 @@ has_protections() {
 set_required_checks() {
   [ "$required_checks" = yes ] || { detail "Branch protection unchanged and unverified."; return 0; }
   local default_branch rulesets required
-  default_branch=$(gh api 'repos/{owner}/{repo}' --jq .default_branch) || die "Cannot determine the default branch."
+  default_branch=$(settings_api 'repos/{owner}/{repo}' --jq .default_branch) ||
+    die "Cannot determine the default branch. Check GitHub repository access and retry."
   [ -n "$default_branch" ] || die "No default branch."
   # Adoption deliberately defers remote settings until the workflow is on the default branch.
   if [ -z "$(git ls-tree --name-only "origin/$default_branch" -- .github/workflows/harness.yml)" ]; then
@@ -478,7 +483,7 @@ set_required_checks() {
     say "Required checks deferred. Run bash scripts/setup --required-checks yes after the pull request merges."
     return 0
   fi
-  rulesets=$(gh api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || protection_error
+  rulesets=$(settings_api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || protection_error
   required=$(effective_rules "$default_branch") || protection_error
   if ! enable_harness_event; then
     say "Settings > Actions > Policies: review existing policies. Allow only pull_request_target for .github/workflows/harness.yml in an active event policy. Check a fresh pull request."
@@ -494,7 +499,7 @@ set_required_checks() {
     protection_error
   fi
   recheck_destination
-  gh api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
+  settings_api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
 {
   "name": "$ruleset_name",
   "target": "branch",
@@ -1200,8 +1205,11 @@ verify() {
   - $target lost these lines from the template:
 $lost"
   done
+  local available
+  available=$(gh label list --limit 200 --json name --jq '.[].name' 2>/dev/null) ||
+    die "Cannot list repository labels. Check Issues read access and retry --verify."
   for label in $labels; do
-    gh label list --limit 200 --json name --jq '.[].name' | grep -qxF "$label" || problems="$problems
+    grep -qxF "$label" <<< "$available" || problems="$problems
   - The $label label is missing. Create it: gh label create $label --force"
   done
   check_output=$(bash scripts/check 2>&1) || problems="$problems
