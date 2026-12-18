@@ -837,8 +837,10 @@ language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .
 
 apply_choices() {
   write_agents_md
-  git config core.hooksPath .githooks && [ "$(git config --get core.hooksPath)" = .githooks ] ||
-    die "Cannot activate .githooks in this clone."
+  if [ "$pre_commit" = yes ]; then
+    git config core.hooksPath .githooks && [ "$(git config --get core.hooksPath)" = .githooks ] ||
+      die "Cannot activate .githooks in this clone."
+  fi
   agent_trust
   local previous_language
   previous_language=$(current_language)
@@ -948,8 +950,8 @@ validate_selection() {
 }
 
 save_selection() {
-  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\n' \
-    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" > "$choices_file" ||
+  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\n' \
+    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" > "$choices_file" ||
     die "Cannot save the setup choices."
 }
 
@@ -1130,11 +1132,14 @@ finish() {
 
 # --- Main ------------------------------------------------------------------------------
 
-agents="" skills=""
+agents="" skills="" pre_commit=""
 mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new ;;
+    --pre-commit)
+      case "${2:-}" in yes|no) pre_commit=$2 ;; *) die "Choose yes or no for --pre-commit." ;; esac
+      shift ;;
     --agents) agents=${2:?select agents}; shift ;;
     --skills) skills=${2:?select skills}; shift ;;
     --existing) mode=existing ;;
@@ -1191,6 +1196,7 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
       die "The recorded commit disagrees with $release."
   fi
 fi
+pre_commit=${pre_commit:-yes}
 case "$mode" in
   new) start_new_project ;;
   verify) cd "${top:?run setup --verify inside the project}" && verify && agent_trust ;;
