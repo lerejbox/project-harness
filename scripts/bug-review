@@ -61,12 +61,14 @@ format_review() {
     line ~ /^no (issues|findings|bugs)( found)?([.] +review complete)?[.]?$/ { summary = 1; next }
     line ~ /^(\(none\)|no (findings|bugs|issues)[:., ])/ { conflict = 1; next }
 
-    # A bare name with spaces can be prose. Require the literal changed path.
+    # A relative name with spaces can be prose. Compare it with the forward slashes Git uses.
     # The refusal and contradiction checks above take precedence.
     function location(path) {
       if (path ~ /^`[^`]+:[0-9]+`$/) return 1
       if (!sub(/:[0-9]+$/, "", path) || path ~ /`/ || !length(path)) return 0
       if (path ~ /:/) return path ~ /^[A-Za-z]:[\\\/][^:]*[^:[:space:]]$/
+      if (path ~ /^\/[^[:space:]]/) return 1
+      gsub(/\\/, "/", path)
       return path !~ /[[:space:]]/ || (path in changed)
     }
     match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) [[:space:]]*/) {
