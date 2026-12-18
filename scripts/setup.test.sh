@@ -134,6 +134,7 @@ exit 0
 STUB
 for tool in gitleaks semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
 printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude"
+printf '#!/usr/bin/env bash\necho scanner-noise >&2\nexit "${SCAN_EXIT:-0}"\n' > "$bin/gitleaks"
 chmod +x "$bin"/*
 export PATH="$bin:$PATH"
 require_stubs() {
@@ -170,6 +171,7 @@ new_project() { # name, then any extra flags
 : > "$GH_LOG"
 out=$(new_project demo) || fail "setup --new exited non-zero: $out"
 echo "$out" | grep -q '/hooks' && echo "$out" | grep -q 'git status and gh pr merge --help' || fail "missing trust and verification instructions"
+grep -q 'scanner-noise' <<< "$out" && fail "success leaked scanner output"
 for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Set-Location -LiteralPath' '$env:CODEX_HOME =' 'Blocked by the project guardrail: merging a pull request'; do
   grep -qF "$step" <<< "$out" || fail "missing Orca owner step: $step"
 done
@@ -249,6 +251,9 @@ grep -qx 'Claude only' "$repo/.claude/skills/local-claude/SKILL.md" &&
   [ ! -e "$repo/.claude/skills/local-codex" ] && [ ! -e "$repo/.agents/skills/local-claude" ] ||
   fail "sync modified project-specific skills"
 
+out=$(SCAN_EXIT=1 new_project scanerror) && fail "scanner failure allowed the initial push"
+grep -q 'pre-commit' <<< "$out" && ! grep -q 'scanner-noise' <<< "$out" &&
+  [ -z "$(git -C "$work/scanerror" ls-remote origin)" ] || fail "scanner failure was noisy or not actionable"
 # The same answers give the same files.
 out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
 [ "$(git -C "$work/demo-again" rev-parse "HEAD^{tree}")" = "$(git -C "$repo" rev-parse "HEAD^{tree}")" ] \
