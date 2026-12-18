@@ -53,14 +53,22 @@ function checkPath(file, dir, tree = false) {
   }
 }
 
+const moveCommand = /^(?:mv|move|mi|move-item)$/
+const copyCommand = /^(?:cp|copy|copy-item|install)$/
+
 function checkFiles(name, args, dir) {
-  // PowerShell accepts a named destination before or after the source.
-  const dest = /^(?:cp|copy|copy-item|mv|move|mi|move-item)$/.test(name)
-    ? args.findIndex(arg => /^-destination$/i.test(arg)) : -1
-  if (dest !== -1) {
-    const [target] = args.splice(dest + 1, 1)
-    if (!target || target.startsWith('-')) block('missing destination')
-    args.push(target)
+  const move = moveCommand.test(name)
+  const transfer = move || copyCommand.test(name)
+  // Normalize named destinations to the final position before separating paths.
+  if (transfer) {
+    const index = args.findIndex(arg => /^-destination$/i.test(arg) || /^-t|^--target-directory(?:=|$)/.test(arg))
+    if (index !== -1) {
+      const [option] = args.splice(index, 1)
+      const target = option.startsWith('--target-directory=') ? option.slice('--target-directory='.length)
+        : option.startsWith('-t') && option.length > 2 ? option.slice(2) : args.splice(index, 1)[0]
+      if (!target || target.startsWith('-')) block('missing destination')
+      args.push(target)
+    }
   }
   // BSD sed takes a separate backup suffix, which can be empty.
   const files = args.filter((arg, i) => !arg.startsWith('-') &&
@@ -74,8 +82,7 @@ function checkFiles(name, args, dir) {
     return checkPath(file, dir)
   }
 
-  const move = /^(?:mv|move|mi|move-item)$/.test(name)
-  if ((move || /^(?:cp|copy|copy-item|install)$/.test(name)) && files.length >= 2) {
+  if (transfer && files.length >= 2) {
     const destination = files.pop()
     const target = path.resolve(dir, destination.replaceAll('\\', '/'))
     const directory = fs.statSync(target, {throwIfNoEntry: false})?.isDirectory()
@@ -222,7 +229,8 @@ function shell(text, base = start) {
       const rest = args.slice(i + 1)
       if (name === 'git') checkGit(rest, dir)
       if (name === 'apply_patch') checkPatch(text, dir)
-      if (/^(?:rm|rmdir|del|erase|rd|mv|move|ren|rename|cp|copy|touch|tee|truncate|install|out-file|sc|ac|ni|ri|mi|(?:remove|rename|move|copy|new|set|add|clear)-(?:item|content))$/.test(name) ||
+      if (moveCommand.test(name) || copyCommand.test(name) ||
+          /^(?:rm|rmdir|del|erase|rd|ren|rename|touch|tee|truncate|out-file|sc|ac|ni|ri|(?:remove|rename|new|set|add|clear)-(?:item|content))$/.test(name) ||
           (name === 'sed' && rest.some(arg => /^-[a-z]*i/.test(arg)))) {
         checkFiles(name, rest, dir)
       }
