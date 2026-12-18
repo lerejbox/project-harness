@@ -11,15 +11,15 @@ problem() { echo "FAIL: $*" >&2; fail=1; }
 
 # A repo with one commit on a branch, for the review to cover.
 repo="$work/repo"
-git init -q -b main "$repo"
-git -C "$repo" config core.autocrlf false
-printf '# Review instructions\nREVIEW-MD-MARKER: report bugs only.\n' > "$repo/REVIEW.md"
-git -C "$repo" add REVIEW.md
-git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m base
-git -C "$repo" update-ref refs/remotes/origin/main main
-git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+git init -q -b main "$repo" || exit 1
+git -C "$repo" config core.autocrlf false || exit 1
+printf '# Review instructions\nREVIEW-MD-MARKER: report bugs only.\n' > "$repo/REVIEW.md" || exit 1
+git -C "$repo" add REVIEW.md || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m base || exit 1
+git -C "$repo" update-ref refs/remotes/origin/main main || exit 1
+git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main || exit 1
 base=$(git -C "$repo" rev-parse main) || exit 1
-git -C "$repo" switch -q -c feature
+git -C "$repo" switch -q -c feature || exit 1
 
 # This PATH without any real claude or codex, so each case sees only the stubs it is given.
 bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
@@ -141,17 +141,17 @@ three=$(<"${script%/*}/../.github/bug-review-63.txt") || exit 1
 same_location='- `app.py:1` (important): Missing guard.
 - `app.py:1` (important): Missing key.
 - `app.py:1` (nit): Unclear name.'
-printf 'docs\n' > "$repo/README.md"
-git -C "$repo" add README.md
-git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m docs
+printf 'docs\n' > "$repo/README.md" || exit 1
+git -C "$repo" add README.md || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m docs || exit 1
 for agent in claude codex; do
   expect_report "$agent" "$docs" 'no findings'
   expect_report "$agent" "$short_docs" 'no findings'
 done
 
-printf 'x = 1\n' > "$repo/app.py"
-git -C "$repo" add app.py
-git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change
+printf 'x = 1\n' > "$repo/app.py" || exit 1
+git -C "$repo" add app.py || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change || exit 1
 for agent in claude codex; do
   REPORT="$docs" expect "$agent" nonzero report 'incomplete review'
   REPORT="$short_docs" expect "$agent" nonzero report 'incomplete review'
@@ -161,8 +161,8 @@ done
 
 # A fetch during the review leaves only README.md ahead of origin/main.
 # Both reviewers were asked about the original diff, which includes app.py.
-printf 'more docs\n' >> "$repo/README.md"
-git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -am more-docs
+printf 'more docs\n' >> "$repo/README.md" || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -am more-docs || exit 1
 for agent in claude codex; do
   REPORT="$docs" expect "$agent" nonzero moving 'incomplete review'
   [ "$(git -C "$repo" diff --name-only origin/main...HEAD)" = README.md ] || problem "$agent did not advance origin/main"
