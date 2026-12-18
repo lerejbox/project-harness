@@ -581,6 +581,19 @@ JS
   cd "$work/delayed"
   policy='{"languages":[],"commit":false,"features":{"format":false,"lint":false,"types":true,"tests":false}}' \
     install_ts v9.8.7 >"$work/ts-output"
+  # A failed boundary proof must leave the saved configuration usable.
+  boundaries='{"languages":["typescript"],"commit":false,"features":{"format":false,"lint":false,"types":false,"tests":false},"boundaries":["typescript"]}'
+  if bash scripts/setup --yes --description Pending --tooling-policy "$boundaries" >"$work/ts-output" 2>&1; then
+    echo "Reconfiguration accepted an unusable boundary checker" >&2
+    exit 1
+  fi
+  grep -Fq 'cannot prove the cycle rule' "$work/ts-output"
+  git diff --exit-code HEAD
+  for file in package.json package-lock.json .dependency-cruiser.cjs .dependency-cruiser-known-violations.json; do
+    [ ! -e "$file" ]
+  done
+  bash scripts/setup --yes >"$work/ts-output"
+  git diff --exit-code HEAD
   if FAIL_TSC=yes bash scripts/setup --yes --tooling-policy "$policy" --capabilities \
       3>"$work/ts-status" >"$work/ts-output" 2>&1; then
     echo "Reconfiguration accepted a failing compiler" >&2
@@ -589,6 +602,7 @@ JS
   grep -Fq 'typescript types' "$work/ts-output"
   grep -qx result=failed "$work/ts-status"
   if grep -qx installation=verified "$work/ts-status"; then exit 1; fi
+  git diff --exit-code HEAD
   bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output"
   {
     git diff --name-only HEAD
@@ -639,7 +653,7 @@ JS
   empty_clone tsboundary
   cd "$work/tsboundary"
   : > "$GH_LOG"
-  policy='{"languages":["typescript"],"commit":false,"features":{"format":false,"lint":false,"types":false,"tests":false},"boundaries":["typescript"]}'
+  policy=$boundaries
   if install_ts v9.8.7 >"$work/ts-output" 2>&1; then exit 1; fi
   grep -Fq 'cannot prove the cycle rule' "$work/ts-output"
   grep -qx result=failed "$work/ts-status"
