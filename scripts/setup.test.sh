@@ -18,6 +18,16 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
+check_release_help() {
+  local help option
+  help=$(bash "$setup" --help) || { fail "setup --help failed"; return; }
+  for option in '--new --release TAG' 'Advanced' '--reviewer' '--tooling-policy' '--pre-commit' '--verify'; do
+    [[ "$help" == *"$option"* ]] || fail "setup --help omits $option"
+  done
+  [[ "$help" == *"--auto-merge no"* ]] || fail "setup --help must show the supported release setting --auto-merge no"
+}
+check_release_help
+
 check_edit_rules() {
   local settings="$1/.claude/settings.json"
   shift
