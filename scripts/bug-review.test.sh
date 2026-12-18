@@ -294,6 +294,13 @@ done
 
 grep -qxF 'diff --git a/app.py b/app.py' "$work/args.stdin" && grep -qxF '+x = 1' "$work/args.stdin" || problem "Codex did not receive the diff on stdin"
 
+# Starting under src must still review the changes outside it.
+cp "$work/args.stdin" "$work/full-diff" || exit 1
+git -C "$repo" config diff.relative true || exit 1
+repo="$repo/src" expect codex 0 none 'no findings'
+git -C "$repo" config --unset diff.relative || exit 1
+cmp "$work/full-diff" "$work/args.stdin" || problem "Codex received a different diff from src"
+
 # --- Which agent reviews ---------------------------------------------------------------
 
 selection=(--model gpt-6.3-astra --effort medium)
