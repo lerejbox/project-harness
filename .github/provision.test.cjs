@@ -503,6 +503,26 @@ test('boundaries install only selected settings and retire unchanged files on op
   assert.deepEqual(fs.readdirSync(dir),before)
 })
 
+test('boundary opt-out keeps edited baselines through partial and repeated Off and reactivation',t=>{
+  const {dir,apply,read,selected,edits}=reviewedCycles(t)
+  const off=policy(selected.languages)
+  for (const choice of [{...policy(selected.languages,'format'),boundaries:['typescript']},off,off,selected]) {
+    apply(choice)
+    for (const [file,text] of Object.entries(edits)) assert.equal(read(file),text)
+    const result=verify(dir)
+    assert.equal(result.status,0,result.stderr)
+    if (choice===off) {
+      assert.doesNotMatch(result.stdout,/importlinter|dependency-cruiser/)
+      assert.equal(fs.existsSync(path.join(dir,'.dependency-cruiser.cjs')),false)
+    }
+  }
+  apply(off)
+  const changed='.importlinter'
+  fs.appendFileSync(path.join(dir,changed),'type = layers\n')
+  assert.throws(()=>apply(selected),/\.importlinter/)
+  assert.equal(read(changed),edits[changed]+'type = layers\n')
+})
+
 function reviewedCycles(t) {
   const project=fixture(t)
   const {dir,apply,read}=project
