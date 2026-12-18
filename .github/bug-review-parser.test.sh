@@ -38,6 +38,10 @@ check_reports() {
   check 'marker with supporting summary' '(none). No findings.' 'no findings'
   check 'summary with supporting marker' 'No issues found. (none)' 'no findings'
   check 'related sentences on one line' 'Review complete. (none). No findings.' 'no findings'
+  check 'explicit coverage after a summary' 'No findings. I reviewed the entire diff.' 'no findings'
+  check 'explicit coverage on its own line' $'We reviewed the full diff.\n(none)' 'no findings'
+  check 'partial coverage after a summary' 'No findings. I reviewed only the README.' reject
+  check 'coverage is not a result' 'I reviewed the entire diff.' format
   check 'unsupported trailing claim' '(none). No findings. I skipped a file.' reject
   check 'duplicate markers on one line' '(none). (none)' contradictory
   check 'marker, summary and a finding' $'(none). No findings.\napp.py:1 (nit): typographical error.' contradictory
