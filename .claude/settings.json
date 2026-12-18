@@ -1,38 +1,4 @@
 {
-  "permissions": {
-    "ask": [
-      "Edit(**/.agents/skills/**)",
-      "Edit(**/.codex/**)",
-      "Edit(**/.claude/.gitignore)",
-      "Edit(**/.claude/agents/**)",
-      "Edit(**/.claude/commands/**)",
-      "Edit(**/.claude/hooks/**)",
-      "Edit(**/.claude/rules/**)",
-      "Edit(**/.claude/settings.json)",
-      "Edit(**/.claude/settings.local.json)",
-      "Edit(**/.claude/skills/**)",
-      "Edit(**/.githooks/**)",
-      "Edit(**/.github/**)",
-      "Edit(**/AGENTS.md)",
-      "Edit(**/REVIEW.md)",
-      "Edit(**/CLAUDE.md)",
-      "Edit(**/CODING_STANDARDS.md)",
-      "Edit(**/docs/agents/**)",
-      "Edit(**/scripts/bug-review)",
-      "Edit(**/scripts/bug-review.test.sh)",
-      "Edit(**/scripts/check)",
-      "Edit(**/scripts/scan-base.sh)",
-      "Edit(**/scripts/scan-code)",
-      "Edit(**/scripts/scan-code.test.sh)",
-      "Edit(**/scripts/scan-fixture.sh)",
-      "Edit(**/scripts/scan-secrets)",
-      "Edit(**/scripts/scan-secrets.test.sh)",
-      "Edit(**/scripts/setup)",
-      "Edit(**/scripts/setup.test.sh)",
-      "Edit(**/scripts/wait-for-checks)",
-      "Edit(**/scripts/wait-for-checks.test.sh)"
-    ]
-  },
   "hooks": {
     "PreToolUse": [
       {

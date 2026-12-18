@@ -468,26 +468,9 @@ append_missing_lines() { # file, line...
   for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
 }
 
-# Lists a file as a harness file, with the ask rule scripts/check requires.
+# Include project check settings in the pull request review.
 protect() {
-  local file=$1
-  append_missing_lines .github/harness-paths "$file"
-  grep -qF "\"Edit(**/$file)\"" .claude/settings.json && return 0
-  grep -q '"ask"[[:space:]]*:[[:space:]]*\[' .claude/settings.json || die ".claude/settings.json has no permissions.ask list to add Edit(**/$file) to."
-  RULE="Edit(**/$file)" awk '
-    { lines[NR] = $0 }
-    END {
-      for (i = 1; i <= NR; i++) if (lines[i] ~ /"ask"[ \t]*:[ \t]*\[/) { start = i; break }
-      if (!start) exit 1
-      for (i = start + 1; i <= NR; i++) if (lines[i] ~ /^[ \t]*\]/) { close_at = i; break }
-      if (!close_at) exit 1
-      for (i = 1; i <= NR; i++) {
-        line = lines[i]
-        if (i == close_at - 1 && i > start && line !~ /,[ \t]*$/) line = line ","
-        print line
-        if (i == close_at - 1) print "      \"" ENVIRON["RULE"] "\""
-      }
-    }' .claude/settings.json | replace_file .claude/settings.json
+  append_missing_lines .github/harness-paths "$1"
 }
 
 # Runs a check clean, then with a planted violation, which it must catch.
@@ -787,7 +770,7 @@ adopt_existing() {
   say ""
   say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
   say "Then run bash scripts/setup again to require the checks before merging."
-  say "Have the owner or Claude Code with reviewed edit prompts reconcile protected files."
+  say "Have Claude Code or Codex reconcile harness files in a separate pull request for owner approval."
   say "It is agent work, so review its pull request line by line."
 }
 
