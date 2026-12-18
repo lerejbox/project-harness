@@ -27,11 +27,13 @@ check_edit_rules() {
   node -e '
     const {deny, ask = [], allow = []} = require(process.argv[1]).permissions
     if (!deny.includes("Edit(**/.github/guardrail)")) throw Error("Missing guard denial")
-    for (const file of ["AGENTS.md", "scripts/setup", "scripts/check", ...process.argv.slice(2)]) {
+    const existing = process.argv[2] === "--existing"
+    const files = existing ? process.argv.slice(3) : ["AGENTS.md", ...process.argv.slice(2)]
+    for (const file of ["scripts/setup", "scripts/check", ...files]) {
       if (deny.includes("Edit(**/" + file + ")")) throw Error("Unexpected edit denial for " + file)
     }
-    if ([...ask, ...allow].some(rule => /^(Edit|Write)(\(|$)/.test(rule))) process.exit(1)
-  ' "$settings" "$@" || fail "expected enforcement denials without edit prompts in $settings"
+    if (!existing && [...ask, ...allow].some(rule => /^(Edit|Write)(\(|$)/.test(rule))) process.exit(1)
+  ' "$settings" "$@" || fail "unexpected harness edit permissions in $settings"
 }
 
 # Git with no user or system config, so results do not depend on this machine.
@@ -427,7 +429,7 @@ existing_project() {
   printf '# %s\n' "$1" > "$repo/README.md"
   printf 'node_modules/\n.env*\n' > "$repo/.gitignore"
   mkdir -p "$repo/.claude"
-  printf '{\n  "permissions": {\n    "allow": ["Bash(npm test)"], "ask": ["Edit(private/**)"]\n  }\n}\n' > "$repo/.claude/settings.json"
+  printf '{\n  "permissions": {\n    "allow": ["Bash(npm test)"], "ask": ["Edit(private/**)"], "deny": ["Edit(**/AGENTS.md)"]\n  }\n}\n' > "$repo/.claude/settings.json"
   printf '{\n  "name": "%s",\n  "scripts": { "lint": "eslint .", "test": "vitest run" }\n}\n' "$1" > "$repo/package.json"
   printf '{}\n' > "$repo/package-lock.json"
   printf '[lint]\nselect = ["F"]\n' > "$repo/ruff.toml"
@@ -459,9 +461,9 @@ else
   [ "$(git -C "$repo" branch --show-current)" = adopt-harness ] || fail "setup --existing did not work on an adopt-harness branch"
   [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
+  check_edit_rules "$repo" --existing ruff.toml
   jq -e '.permissions | .allow == ["Bash(npm test)"] and .ask == ["Edit(private/**)"] and
-    (.deny | index("Edit(**/.github/guardrail)")) and
-    (.deny | index("Edit(**/scripts/check)") == null and index("Edit(**/ruff.toml)") == null)' "$repo/.claude/settings.json" >/dev/null 2>&1 \
+    (.deny | index("Edit(**/AGENTS.md)"))' "$repo/.claude/settings.json" >/dev/null 2>&1 \
     || fail "existing: setup changed the project's permissions"
   grep -q "git-guardrail.sh" "$repo/.claude/settings.json" || fail "existing: .claude/settings.json did not gain the git guardrail hook"
   [ "$(grep -cx "node_modules/" "$repo/.gitignore")" -eq 1 ] && grep -qx '\*.pem' "$repo/.gitignore" \
