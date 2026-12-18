@@ -1045,7 +1045,7 @@ install_release() {
 }
 
 first_check() {
-  local sha=$1 id endpoint row expected jobs deadline
+  local sha=$1 id endpoint row expected jobs deadline link
   # A lost POST response is ambiguous. Never dispatch again or guess from a run list.
   id=$(actions_api 'repos/{owner}/{repo}/actions/workflows/check.yml/dispatches' \
     -X POST -f "ref=$branch" --jq .workflow_run_id 2>/dev/null) &&
@@ -1056,8 +1056,12 @@ first_check() {
   deadline=$((SECONDS + 1200))
   say "Waiting for Check run $id on $sha."
   while :; do
-    row=$(actions_api "$endpoint" --jq '[.id,.event,.path,.head_branch,.head_sha,.status,(.conclusion // "-"),.run_attempt] | map(tostring) | join(" ")' 2>/dev/null) ||
+    row=$(actions_api "$endpoint" --jq '[.html_url,.id,.event,.path,.head_branch,.head_sha,.status,(.conclusion // "-"),.run_attempt] | map(tostring) | join(" ")' 2>/dev/null) ||
       die "Cannot read Check run $id. Inspect Actions and your permissions."
+    link=${row%% *}
+    [[ "$link" =~ ^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/actions/runs/$id$ ]] ||
+      die "Cannot confirm the link for Check run $id. Inspect Actions."
+    row=${row#* }
     case "$row" in
       "$expected completed success 1") break ;;
       "$expected queued - 1"|"$expected in_progress - 1"|"$expected waiting - 1"|"$expected pending - 1"|"$expected requested - 1")
@@ -1069,7 +1073,7 @@ first_check() {
   jobs=$(actions_api "$endpoint/attempts/1/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | join(" ")' 2>/dev/null) &&
     [ "$jobs" = "Check success" ] || die "Check run $id has no confirmed successful Check job."
   first_status=verified
-  say "Check run $id passed on $sha."
+  say "Check run $id passed on $sha. $link"
 }
 
 start_new_project() {
