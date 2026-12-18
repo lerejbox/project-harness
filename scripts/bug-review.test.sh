@@ -170,23 +170,24 @@ for agent in claude codex; do
 done
 
 # Only an exact changed path can resolve an otherwise ambiguous bare location.
-mkdir -p "$repo/my dir" "$repo/src"
+mkdir -p "$repo/my dir" "$repo/src" || exit 1
 paths=('my file.ts' 'my long file.ts' 'my dir/app.py' 'src/my long file.ts'
        'src/My File.ts' 'Another File.ts' 'cost $HOME [1].ts')
 report=
 for file in "${paths[@]}"; do
-  printf 'x\n' > "$repo/$file"
+  printf 'x\n' > "$repo/$file" || exit 1
   report+="$file:1 — important — missing guard."$'\n'
 done
 # These names must not turn an incomplete review or contradiction into a finding.
-for file in 'I skipped app.py' 'INCOMPLETE file.ts' 'No findings here.ts'; do
-  printf 'x\n' > "$repo/$file"
+conflicts=('I skipped app.py' 'INCOMPLETE file.ts' 'No findings here.ts')
+for file in "${conflicts[@]}"; do
+  printf 'x\n' > "$repo/$file" || exit 1
 done
-git -C "$repo" add .
-git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m spaces
+git -C "$repo" add . || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m spaces || exit 1
 # A case-insensitive filesystem can collapse distinct names into one entry.
 changed=$(git -C "$repo" diff --name-only origin/main...HEAD) || exit 1
-for file in "${paths[@]}"; do
+for file in "${paths[@]}" "${conflicts[@]}"; do
   grep -Fxq -- "$file" <<< "$changed" || { echo "FAIL: missing changed path $file" >&2; exit 1; }
 done
 report=${report%$'\n'}
