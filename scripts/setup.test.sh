@@ -462,6 +462,20 @@ JS
   grep -Fq 'before enabling' "$work/ts-output"
   git diff --cached --quiet
 
+  # The project owns its extra ignore rules. Setup still owns the required ones.
+  printf 'dist/\n' >> .gitignore
+  cp .gitignore "$work/ignore-with-project"
+  cp .github/harness-configured "$work/record-before-ignore"
+  bash scripts/setup --verify >"$work/ts-output"
+  bash scripts/setup --yes >"$work/ts-output"
+  cmp "$work/ignore-with-project" .gitignore
+  cmp "$work/record-before-ignore" .github/harness-configured
+  grep -vxF 'node_modules/' "$work/ignore-with-project" >.gitignore
+  for mode in --verify --yes; do
+    if bash scripts/setup "$mode" >"$work/ts-output" 2>&1; then exit 1; fi
+    grep -Fq '.gitignore' "$work/ts-output"
+  done
+
   # Unicode display names survive catalogue setup and switching the checks off.
   empty_clone unicode
   cd "$work/unicode"
