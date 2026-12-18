@@ -215,6 +215,7 @@ for agent in claude codex; do
   REPORT='Perhaps app.py:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
   REPORT='my long fileXts:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
   REPORT='MY FILE.ts:1 (nit): wrong case.' expect "$agent" nonzero report 'unrecognized report format'
+  REPORT='app.py:1 (nit): Missing guard. src/My File.ts:12' expect "$agent" nonzero report 'unrecognized report format'
   REPORT='I skipped app.py:1 (nit): missing.' expect "$agent" nonzero report 'incomplete review'
   REPORT='INCOMPLETE file.ts:1 (nit): missing.' expect "$agent" nonzero report 'incomplete review'
   REPORT='No findings here.ts:1 (nit): missing.' expect "$agent" nonzero report 'contradictory review'
