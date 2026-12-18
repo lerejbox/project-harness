@@ -1269,9 +1269,26 @@ start_new_project() {
   finish
 }
 
+review_saved_choices() {
+  local branch active=no policy
+  branch=$(git symbolic-ref --short refs/remotes/origin/HEAD) ||
+    die "Cannot identify the default branch. Run git remote set-head origin --auto and retry."
+  [ "$(git config --get core.hooksPath)" != .githooks ] || active=yes
+  case "$(current_language)" in
+    catalogue) policy=$(cat .github/tooling.json) || die "Restore the saved tooling choices." ;;
+    "") policy='{"languages":[],"features":{},"commit":false}' ;;
+    *) return 0 ;; # Keep the original prompts for projects with a fixed language preset.
+  esac
+  run_wizard "$(current_name || basename "$PWD")" "$(current_description || true)" "${branch#origin/}" \
+    "$agents" "$skills" "$active" "$required_checks" "$dependabot" "$(current_one_way_doors)" \
+    "$policy" "${reviewer_claude:-session}" "${reviewer_codex:-session}"
+  check_hook_path
+}
+
 reconfigure() {
   local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
   local before after
+  if ! $assume_yes && [ "$scripted" = no ] && [ -n "$release" ]; then review_saved_choices; fi
   ask_choices
   check_language_prerequisites
   before=$(worktree_tree)
