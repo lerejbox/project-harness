@@ -38,6 +38,9 @@ REPORT
   check 'plain summary' 'No findings.' 'no findings'
   check 'summary after completion' $'Review complete.\nNo findings.' 'no findings'
   check 'summary before completion' $'No findings.\nReview complete.' 'no findings'
+  check 'same line completion' 'No findings. Review complete.' 'no findings'
+  check 'text after same line completion' 'No findings. Review complete. I skipped a file.' reject
+  check 'same line completion with a finding' $'No findings. Review complete.\napp.py:1 (nit): missing key.' contradictory
   check 'completion without a result' 'Review complete.' format
   check 'summary contradicts finding' $'No findings.\napp.py:1 (nit): missing key.' contradictory
   check 'summary after finding' "$three"$'\nNo findings.' contradictory
