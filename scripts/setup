@@ -705,7 +705,10 @@ wire_catalogue() {
     die "Resolve the conflicting commit choices before configuring tooling."
   case "$plan" in *'"python":'*) command -v uv >/dev/null || die "Install uv for the approved Python checks." ;; esac
   case "$plan" in *'"typescript":'*) command -v npm >/dev/null || die "Install npm for the approved TypeScript checks." ;; esac
-  printf '%s' "$tooling_policy" | node .github/provision.cjs "$(slug "$name")" ||
+  # The wizard confirms a download for this plan only. Saved choices carry no permission.
+  local downloads=${HARNESS_ALLOW_TOOL_DOWNLOADS:-no}
+  [ "$wizard" != yes ] || downloads=yes
+  printf '%s' "$tooling_policy" | HARNESS_ALLOW_TOOL_DOWNLOADS=$downloads node .github/provision.cjs "$(slug "$name")" ||
     die "Tooling preparation failed. Restore the local dependencies before retrying."
   local boundary_check=""
   case "$plan" in *'"boundaries"'*)
