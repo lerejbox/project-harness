@@ -19,10 +19,14 @@ usage() {
 New project
   bash /path/to/setup --new --release TAG
 
-  Use the required README tag (vX.Y.Z) for TAG. Save that tag's scripts/setup
-  outside the empty GitHub clone. Run the saved file from the clone root
-  with only origin configured. Setup fetches the release and checks the
-  file matches before opening the wizard.
+  From the empty GitHub clone with only origin configured, replace vX.Y.Z
+  with the published wizard release. Keep the installer outside the clone.
+  Setup checks that the saved file matches that release before it starts.
+
+  tag=vX.Y.Z
+  installer=$(mktemp) &&
+    curl -fsSL "https://raw.githubusercontent.com/lerejbox/project-harness/$tag/scripts/setup" -o "$installer" &&
+    bash "$installer" --new --release "$tag"
 
   Choose Claude Code, Codex or both. Optional skills start unchecked.
   Choose Python, TypeScript, both or Decide later (default). Pre-commit
