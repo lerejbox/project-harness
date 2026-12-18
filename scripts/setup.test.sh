@@ -1275,15 +1275,20 @@ fi
 chmod u+w "$doors" || exit 1
 
 # A failed rename must leave the original available for a retry.
-mkdir "$work/no-rename" || exit 1
-cat > "$work/no-rename/mv" <<'STUB' || exit 1
-#!/usr/bin/env bash
-[ "${!#}" != docs/agents/one-way-doors.md ] || exit 1
-exec "$REAL_MV" "$@"
-STUB
-chmod +x "$work/no-rename/mv" || exit 1
-out=$(cd "$repo" && REAL_MV=$(command -v mv) PATH="$work/no-rename:$PATH" bash scripts/setup --one-way-doors "Change the list" --yes 2>&1 </dev/null) &&
-  fail "setup reported success after the door update failed"
+# Setup puts Git Bash utilities first on PATH, so override mv for this rerun only.
+out=$(
+  cd "$repo" || exit 1
+  mv() {
+    if [ "${!#}" = docs/agents/one-way-doors.md ]; then
+      echo 'Simulated door rename failure' >&2
+      return 1
+    fi
+    command mv "$@"
+  }
+  export -f mv
+  bash scripts/setup --one-way-doors "Change the list" --yes 2>&1 </dev/null
+) && fail "setup reported success after the door update failed"
+grep -Fxq 'Simulated door rename failure' <<< "$out" || fail "setup did not reach the simulated door rename failure"
 grep -Fq 'Cannot write docs/agents/one-way-doors.md' <<< "$out" && cmp -s "$work/generated" "$doors" ||
   fail "failed door update lost the original or omitted the reason: $out"
 
