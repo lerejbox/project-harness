@@ -148,35 +148,19 @@ function uvTools(manifest,lock,tools) {
   return hash(json([settings,header.trim(),entries.map(block=>block.trim())]))
 }
 
-function checkUvPair(manifest,lock) {
-  // Read uv's TOML with the standard library only when reconciling external edits.
-  const query=[
-    'import json, re, sys, tomllib',
-    'project, lock = map(tomllib.loads, json.load(sys.stdin))',
-    'packages = {p["name"]: p for p in lock["package"]}',
-    'root = packages[project["project"]["name"]]',
-    'metadata = root.get("metadata", {})',
-    'def check(requested, refs, records):',
-    '    specs = {r["name"]: r.get("specifier", "") for r in records}',
-    '    names = set()',
-    '    for dep in requested:',
-    '        base, spec = re.fullmatch(r"([\\w.-]+)(.*)", dep).groups()',
-    '        name = re.sub(r"[-_.]+", "-", base.lower())',
-    '        if name in names or specs.get(name, "") != spec.replace(" ", ""): sys.exit(1)',
-    '        names.add(name)',
-    '    if names != {ref["name"] for ref in refs} or not names <= packages.keys(): sys.exit(1)',
-    'check(project["project"]["dependencies"], root.get("dependencies", []), metadata.get("requires-dist", []))',
-    'check(project["dependency-groups"]["dev"], root["dev-dependencies"]["dev"], metadata.get("requires-dev", {}).get("dev", []))'
-  ].join('\n')
-  for (const python of process.platform==='win32'?['python','python3']:['python3','python']) {
-    const result=require('node:child_process').spawnSync(python,['-I','-B','-c',query],
-      {input:JSON.stringify([manifest,lock]),stdio:['pipe','ignore','ignore'],timeout:10000})
-    if (result.status===0) return
+function checkUvPair(manifest,lock,run) {
+  const work=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'verify-uv-'))
+  try {
+    fs.writeFileSync(path.join(work,'pyproject.toml'),manifest)
+    fs.writeFileSync(path.join(work,'uv.lock'),lock)
+    try { if (run(work,'uv',['lock','--check','--offline'])===0) return } catch {}
+    throw Error('Check uv.lock against pyproject.toml with uv lock --check --offline.')
+  } finally {
+    fs.rmSync(work,{recursive:true,force:true})
   }
-  throw Error('Check uv.lock against pyproject.toml with Python 3.11 or newer on PATH.')
 }
 
-function loadManaged(dir) {
+function loadManaged(dir,run) {
   const target = file=>path.join(dir,file)
   function read(file) {
     const info=fs.lstatSync(target(file),{throwIfNoEntry:false})
@@ -205,7 +189,7 @@ function loadManaged(dir) {
     }
     if (changed.has('pyproject.toml') && changed.has('uv.lock') &&
         uvTools(previous.get('pyproject.toml'),previous.get('uv.lock'),old.python.packages)===hashes.uv) {
-      checkUvPair(previous.get('pyproject.toml'),previous.get('uv.lock'))
+      checkUvPair(previous.get('pyproject.toml'),previous.get('uv.lock'),run)
       changed.delete('pyproject.toml')
       changed.delete('uv.lock')
     }
@@ -220,7 +204,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
   const selected = plan(choices)
   if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
   const files = {[policy]:json(choices)}
-  const {previous,target,read,old}=loadManaged(dir)
+  const {previous,target,read,old}=loadManaged(dir,run)
   for (const file of managed(selected))
     if (!previous.has(file) && read(file)!==null) throw Error('Preserve existing '+file+' before configuring tooling.')
   for (const [lang,folder,manifest] of [['python','.venv','pyproject.toml'],['typescript','node_modules','package.json']]) {
@@ -334,17 +318,18 @@ function provision(dir,name,choices,run,allowDownloads=false) {
 module.exports = {provision}
 
 if (require.main===module) {
+  const run=(cwd,tool,args)=>
+    require('node:child_process').spawnSync('bash',['--noprofile','--norc','-c','exec "$@"','tools',tool,...args],
+      {cwd,stdio:'ignore',timeout:120000,env:{...process.env,UV_PYTHON_DOWNLOADS:'never'}}).status
   try {
     if (process.argv[2]==='--verify') {
-      const {previous}=loadManaged(process.cwd())
+      const {previous}=loadManaged(process.cwd(),run)
       if (!previous.has(policy)) throw Error('Restore the tooling receipt.')
       for (const file of previous.keys()) console.log(file)
       return
     }
     const input=JSON.parse(fs.readFileSync(0,'utf8'))
-    provision(process.cwd(),process.argv[2],input,(cwd,tool,args)=>
-      require('node:child_process').spawnSync('bash',['--noprofile','--norc','-c','exec "$@"','tools',tool,...args],
-        {cwd,stdio:'ignore',timeout:120000,env:{...process.env,UV_PYTHON_DOWNLOADS:'never'}}).status,
+    provision(process.cwd(),process.argv[2],input,run,
       process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes')
   } catch (e) {
     console.error(e instanceof SyntaxError || e.code ? 'Check tooling choices, file access and the saved records.' : e.message)
