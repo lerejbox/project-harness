@@ -140,6 +140,7 @@ for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Se
 done
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
+grep -Eq '"(Edit|Write)([(]|")' "$repo/.claude/settings.json" && fail "new project gained a harness edit rule"
 for rule in pull_request non_fast_forward deletion required_status_checks; do
   grep -q "\"type\": \"$rule\"" "$GH_LOG.rules" || fail "missing default branch rule $rule"
 done
@@ -373,7 +374,7 @@ has_tool_set() {
   for file in $3; do
     case "$file" in package.json | pyproject.toml) continue ;; esac
     grep -qxF "$file" "$repo/.github/harness-paths" || fail "$language: $file is not in .github/harness-paths"
-    grep -qF "\"Edit(**/$file)\"" "$repo/.claude/settings.json" || fail "$language: $file has no ask rule in .claude/settings.json"
+    grep -qF "Edit(**/$file)" "$repo/.claude/settings.json" && fail "$language: setup added an edit rule for $file"
   done
   grep -qF -- "$4" "$repo/scripts/check" || fail "$language: scripts/check does not run: $4"
   grep -qF -- "$5" "$repo/.github/workflows/check.yml" || fail "$language: check.yml does not run: $5"
@@ -411,7 +412,7 @@ existing_project() {
   printf '# %s\n' "$1" > "$repo/README.md"
   printf 'node_modules/\n.env*\n' > "$repo/.gitignore"
   mkdir -p "$repo/.claude"
-  printf '{\n  "permissions": {\n    "allow": ["Bash(npm test)"]\n  }\n}\n' > "$repo/.claude/settings.json"
+  printf '{\n  "permissions": {\n    "allow": ["Bash(npm test)"], "ask": ["Edit(private/**)"]\n  }\n}\n' > "$repo/.claude/settings.json"
   printf '{\n  "name": "%s",\n  "scripts": { "lint": "eslint .", "test": "vitest run" }\n}\n' "$1" > "$repo/package.json"
   printf '{}\n' > "$repo/package-lock.json"
   printf '[lint]\nselect = ["F"]\n' > "$repo/ruff.toml"
@@ -445,8 +446,8 @@ else
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
   jq -e '.permissions.allow | index("Bash(npm test)")' "$repo/.claude/settings.json" >/dev/null 2>&1 \
     || fail "existing: the project's own allow rule was lost from .claude/settings.json"
-  jq -e '.permissions.ask | index("Edit(**/scripts/check)")' "$repo/.claude/settings.json" >/dev/null 2>&1 \
-    || fail "existing: .claude/settings.json did not gain the harness's ask rules"
+  jq -e '.permissions == {"allow":["Bash(npm test)"],"ask":["Edit(private/**)"]}' "$repo/.claude/settings.json" >/dev/null 2>&1 \
+    || fail "existing: setup changed the project's permissions"
   grep -q "git-guardrail.sh" "$repo/.claude/settings.json" || fail "existing: .claude/settings.json did not gain the git guardrail hook"
   [ "$(grep -cx "node_modules/" "$repo/.gitignore")" -eq 1 ] && grep -qx '\*.pem' "$repo/.gitignore" \
     || fail "existing: .gitignore is not the project's lines plus the harness's: $(cat "$repo/.gitignore")"
