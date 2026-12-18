@@ -581,6 +581,14 @@ JS
   cd "$work/delayed"
   policy='{"languages":[],"commit":false,"features":{"format":false,"lint":false,"types":true,"tests":false}}' \
     install_ts v9.8.7 >"$work/ts-output"
+  if FAIL_TSC=yes bash scripts/setup --yes --tooling-policy "$policy" --capabilities \
+      3>"$work/ts-status" >"$work/ts-output" 2>&1; then
+    echo "Reconfiguration accepted a failing compiler" >&2
+    exit 1
+  fi
+  grep -Fq 'typescript types' "$work/ts-output"
+  grep -qx result=failed "$work/ts-status"
+  if grep -qx installation=verified "$work/ts-status"; then exit 1; fi
   bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output"
   {
     git diff --name-only HEAD
