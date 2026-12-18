@@ -267,6 +267,25 @@ grep -Fxq '# local edit' "$work/planedit/scripts/check" && grep -Fq 'Nothing was
   [ -z "$(git -C "$work/planedit" ls-remote origin)" ] && ! grep -q dispatches "$GH_LOG" ||
   fail "a late edit to scripts/check reached the first push or lacked a diagnosis"
 
+# Failed reconfiguration must leave an ordinary retry possible without forcing hooks on.
+(
+  set -e
+  new_project hookretry --agents both --pre-commit no --required-checks no --dependabot no >"$work/hook-log"
+  cd "$work/hookretry"
+  if GH_STUB_LABEL_ERROR=temporary bash scripts/setup --yes --pre-commit yes >"$work/hook-log" 2>&1; then exit 1; fi
+  grep -Fq 'Cannot create' "$work/hook-log"
+  grep -Fxq pre_commit=no .github/harness-choices
+  [ -z "$(git config --get core.hooksPath)" ]
+  bash scripts/setup --yes >"$work/hook-log"
+  grep -Fxq pre_commit=no .github/harness-choices
+  [ -z "$(git config --get core.hooksPath)" ]
+  bash scripts/setup --yes --pre-commit yes >"$work/hook-log"
+  grep -Fxq pre_commit=yes .github/harness-choices
+  [ "$(git config --get core.hooksPath)" = .githooks ]
+  bash scripts/setup --verify >"$work/hook-log"
+)
+[ "$?" = 0 ] || fail "a failed hook opt-in left the project unable to retry"
+
 # A rerun must not overwrite choices edited after confirmation.
 (
   set -e
