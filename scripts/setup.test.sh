@@ -206,7 +206,7 @@ grep -q 'Git identity' <<< "$out" && [ ! -e "$work/noidentity/AGENTS.md" ] ||
 # before Windows can resolve npm outside the suite's Bash stubs.
 (
   set -e
-  unset CI
+  unset CI HARNESS_ALLOW_TOOL_DOWNLOADS
   trap 'echo "Selective setup regression at line $LINENO" >&2' ERR
   offline_tools "$bin" gh "${tools[@]}" claude
   offline_tools "$work/both" codex
@@ -218,7 +218,8 @@ if (path.basename(process.argv[1] || '') !== 'provision.cjs') return
 require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
   const [tool,op,...flags] = args.slice(5)
   if (cmd !== 'bash' || tool !== 'npm' || !['install','ci'].includes(op) ||
-      !['--offline','--ignore-scripts','--no-audit','--no-fund'].every(f=>flags.includes(f))) throw Error('Unexpected command')
+      flags.includes('--offline') !== (process.env.EXPECT_RETRIEVAL !== 'yes') ||
+      !['--ignore-scripts','--no-audit','--no-fund'].every(f=>flags.includes(f))) throw Error('Unexpected command')
   if (op === 'install') {
     if (!flags.includes('--package-lock-only')) throw Error('Expected lock only')
     const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
@@ -329,6 +330,23 @@ JS
   if git rev-parse --verify HEAD >/dev/null 2>&1 || grep -q dispatches "$GH_LOG"; then exit 1; fi
   refs=$(git ls-remote origin)
   [ -z "$refs" ]
+
+  # A confirmed wizard plan can install tools on a machine with an empty cache.
+  empty_clone tswizard
+  cd "$work/tswizard"
+  : > "$work/npm.log"
+  install_wizard() {
+    printf 'Demo\nCheck types.\n2\nnone\n2\n3\nnone\nA\nnone\nexample:high\nnone\n%s\n' "$1" |
+      EXPECT_RETRIEVAL=yes bash "$work/saved-setup" --new --release v9.8.7 >"$work/ts-output" 2>&1
+  }
+  if install_wizard /quit; then exit 1; fi
+  [ ! -s "$work/npm.log" ]
+  install_wizard yes
+  grep -q 'download the selected tools' "$work/ts-output"
+  grep -qx codex=example:high .github/reviewer-settings
+  [ "$(cat "$work/npm.log")" = $'install\nci' ]
+  bash scripts/setup --yes >"$work/ts-output"
+  [ "$(cat "$work/npm.log")" = $'install\nci\nci' ]
 )
 [ "$?" = 0 ] || fail "selective TypeScript install, rerun or failure handling"
 
