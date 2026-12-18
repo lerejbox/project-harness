@@ -255,7 +255,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
   const {previous,target,read,old}=loadManaged(dir,run)
   const saved=JSON.parse(previous.get(receipt)??'{}')
   const inactive={}
-  const retained={}
+  const retained=[]
   const environments=[]
   for (const [lang,folder,manifest,lockfile] of [
     ['python','.venv','pyproject.toml','uv.lock'],
@@ -266,7 +266,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       if (old[lang]) inactive[lang]=name
       else if (owner) {
         inactive[lang]=owner
-        for (const file of [manifest,lockfile]) if (saved[file]) retained[file]=saved[file]
+        for (const file of [manifest,lockfile]) if (saved[file]) retained.push([file,saved[file]])
       }
       continue
     }
@@ -369,11 +369,10 @@ function provision(dir,name,choices,run,allowDownloads=false) {
         files[config]=config==='ruff.toml' && !checks.includes('lint') ? 'line-length = 88\n' : templates[config]
       }
     }
-    const hashes=Object.fromEntries(Object.entries(files).map(([f,text])=>[f,hash(text)]))
+    const hashes=Object.fromEntries([...Object.entries(files).map(([f,text])=>[f,hash(text)]),...retained])
     // Keep receipts anchored to the starting rules so clearing exceptions also verifies.
     for (const file of ['.importlinter',knownCycles])
       if (file in files && previous.has(file)) files[file]=previous.get(file)
-    Object.assign(hashes,retained)
     if (Object.keys(paused).length) hashes.paused=paused
     if (Object.keys(inactive).length) hashes.inactive=inactive
     if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)
