@@ -74,7 +74,7 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 
 **Bug evidence.** Use the [Finish step 2 command](../implement/SKILL.md#finish) with the pinned fixed-point SHA. The script reads HEAD. Compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
 
-A nonzero wrapper exit can support a skip only when the provider succeeded and the complete diagnostic contains its full reply. Accept only a final formatter rejection or Claude’s `REVIEW.md was not followed:` notice caused solely by an explicit guardrail refusal. The notice can precede the final tree check. Verify `git status --porcelain` is empty in that case. Stop for a missing or unreadable brief, any other error or uncertain reply boundaries.
+A nonzero wrapper exit can support a skip only when the provider succeeded and the complete diagnostic contains its full reply. Accept only a final formatter rejection or Claude’s `REVIEW.md was not followed:` notice caused solely by an explicit guardrail refusal. Only these verified refusals override the wrapper’s generic stop message. The notice can precede the final tree check. Verify `git status --porcelain` is empty in that case. Stop for a missing or unreadable brief, any other error or uncertain reply boundaries.
 
 Start one sub-agent per applicable axis below. Require a report or skip record from each before aggregating. Append this instruction to every sub-agent brief, including step 5:
 
