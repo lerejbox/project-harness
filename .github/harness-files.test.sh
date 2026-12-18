@@ -14,6 +14,12 @@ expect() {
 expect harness 'AGENTS.md'
 expect harness 'CODING_STANDARDS.md'
 expect harness 'scripts/check'
+# scripts/check discovers new shell suites before anyone lists them by name.
+expect harness 'scripts/new.test.sh'
+expect harness 'client/scripts/installer.test.sh'
+expect other 'scripts/new.test.sh.bak'
+expect other 'scripts/fixtures/example.test.sh'
+expect other 'tests/example.test.sh'
 expect harness '.claude/settings.json'
 expect harness '.claude/skills/implement/SKILL.md'
 expect harness '.githooks/pre-commit'
