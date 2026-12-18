@@ -118,6 +118,7 @@ case "$1" in
       *actions/runs/155/attempts/1/jobs*)
         echo "Check success"; exit 0 ;;
       *actions/runs/155*)
+        case "$*" in *html_url*) printf 'https://github.com/fixture/demo/actions/runs/155 ' ;; esac
         printf '155 workflow_dispatch .github/workflows/check.yml main %s completed success 1\n' "${GH_STUB_HEAD:-$(git rev-parse HEAD)}"
         exit 0 ;;
       *".default_branch"*) echo main; exit 0 ;;
@@ -303,6 +304,7 @@ done
 [ "$(grep -c 'actions/workflows/check.yml/dispatches' "$GH_LOG")" = 1 ] &&
   grep -q 'actions/runs/155/attempts/1/jobs' "$GH_LOG" &&
   grep -q 'Check run 155 passed' <<< "$out" || fail "missing exact Check dispatch or result"
+grep -Fq 'https://github.com/fixture/demo/actions/runs/155' <<< "$out" || fail "missing first Check link"
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
 check_edit_rules "$repo"
