@@ -174,13 +174,18 @@ const {spawnSync} = require('node:child_process')
 function proveCycle(py,cmd,config) {
   const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cycle-'))
   try {
-    fs.copyFileSync(config,path.join(cwd,config))
     const put=(file,text)=>fs.writeFileSync(path.join(cwd,file),text)
     if (py) {
+      // Project exceptions can be unmatched or hide the synthetic cycle.
+      const ignores=/^ignore_imports[ \t]*=.*(?:\r?\n[ \t]+.*)*\r?\n?/m
+      put(config,fs.readFileSync(config,'utf8').replace(ignores,''))
       fs.mkdirSync(path.join(cwd,'app'))
       put('app/__init__.py','')
       put('app/a.py','from . import b\n')
-    } else put('a.ts','import "./b"\n')
+    } else {
+      fs.copyFileSync(config,path.join(cwd,config))
+      put('a.ts','import "./b"\n')
+    }
     const args=py ? ['--no-cache','--config',config] :
       ['--config',config,'--output-type','json','--no-ignore-known','a.ts','b.ts']
     for (const broken of [false,true]) {
