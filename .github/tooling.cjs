@@ -102,17 +102,20 @@ function snapshot(dir, stage) {
   return {jobs,unsupported:working ? [] : [...unsupported],read,git,revision}
 }
 class CheckFailed extends Error {}
+const pythonRoot = text => /^root_package\s*=\s*(\w+)\s*$/m.exec(text)?.[1]
 function check(dir,stage,run) {
   const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage)
   for (const {lang,feature,paths} of jobs) {
     const label = lang+' '+feature
     const [packages,config,...extras] = catalogue[lang][feature]
-    const files = feature === 'tests' ? paths.filter(f => catalogue[lang].test.test(f)) : paths
+    let files = feature === 'tests' ? paths.filter(f => catalogue[lang].test.test(f)) : paths
     const manifests = lang === 'python' ? ['pyproject.toml','uv.lock'] : ['package.json','package-lock.json']
     for (const name of unique([config,...extras,...manifests])) {
       try {
         const text = read(name).trim()
         if (!text) throw Error()
+        if (lang === 'python' && feature === 'boundaries' && name === config && pythonRoot(text) !== 'tests')
+          files = paths.filter(f => !(f.startsWith('tests/') && catalogue.python.test.test(f)))
         if (extras.includes(name)) {
           if (!Array.isArray(JSON.parse(text))) throw Error()
         } else if (name.endsWith('.json')) {
@@ -121,7 +124,7 @@ function check(dir,stage,run) {
         }
       } catch { throw Error(label+': restore valid '+name+' in the '+stage+' snapshot.') }
     }
-    if (paths.length && !files.length) throw Error(label+': add a discoverable test file.')
+    if (feature === 'tests' && paths.length && !files.length) throw Error(label+': add a discoverable test file.')
     const args = revision ? [revision] : []
     if (stage!=='boundaries' && git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...paths,config,...extras,...manifests))
       throw Error(label+': resolve unstaged or mismatched inputs before checking.')
@@ -216,7 +219,7 @@ function local({lang,feature,packages,config,files}) {
       ['--config',config,'--output-type','json','--ignore-known',catalogue.typescript.boundaries[2]]
     if (!files.length) return {packages:installed,files:[],exit:0}
     if (py) {
-      const root=/^root_package\s*=\s*(\w+)\s*$/m.exec(fs.readFileSync(config,'utf8'))?.[1]
+      const root=pythonRoot(fs.readFileSync(config,'utf8'))
       const inputs=new Set(files)
       for (const file of files) {
         const parts=file.split('/')
@@ -262,7 +265,8 @@ function local({lang,feature,packages,config,files}) {
     return {packages:installed,files:[],exit:0}
   }
   if (!files.length && pkg !== 'typescript') {
-    invoke('--version')
+    if (pkg === 'eslint') invoke('--config',config,'--stdin','--stdin-filename','empty.ts','--max-warnings','0')
+    else invoke('--version')
     return {packages:installed,files:[],exit:0}
   }
   const inputs = files.map(f => './'+f)

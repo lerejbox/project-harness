@@ -305,6 +305,28 @@ test('empty-settings checks run the selected config even before source exists',t
   }
 })
 
+test('empty TypeScript projects reject malformed ESLint settings',t=>{
+  const {dir,put,git}=project(t,choices(['typescript'],'lint'),[])
+  const deps=['eslint','@eslint/js','typescript-eslint','typescript']
+  put('package.json',JSON.stringify({devDependencies:Object.fromEntries(deps.map(p=>[p,'*']))}))
+  put('package-lock.json',JSON.stringify({packages:Object.fromEntries(deps.map(p=>['node_modules/'+p,{version:'1'}]))}))
+  for(const name of deps) put('node_modules/'+name+'/package.json',JSON.stringify({name,version:'1',bin:'stub.cjs'}))
+  put('node_modules/eslint/stub.cjs',`
+    const args=process.argv.slice(2)
+    if(args.includes('--version')) process.exit(0)
+    if(!args.includes('--config')) process.exit(2)
+    require('node:fs').readFileSync(args[args.indexOf('--config')+1],'utf8').includes('[broken') && process.exit(2)
+  `)
+  for(const bad of [false,true]) {
+    put('eslint.config.js',bad?'export default [broken':'export default [{files:["**/*.ts"]}]')
+    git('add','.')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+    assert.equal(result.status,bad?1:0,result.stderr)
+    if(bad) assert.match(result.stderr,/typescript lint: execution failed/)
+  }
+})
+
 test('suffix-only filenames remain application files under harness globs',t=>{
   const {dir,put,git}=project(t,choices([],'format'),['checks/.tool.py'])
   put('.github/harness-paths','.github/\nchecks/*.tool.py\n')
@@ -427,6 +449,19 @@ test('boundaries also prove empty projects and require a registered config',t=>{
   assert.throws(()=>check(dir,'commit',job=>({...job,exit:0})),/register/)
   const empty=boundaryCLI(t,'typescript',[])
   assert.match(empty('commit',"return {status:2,stdout:''}").stderr,/boundaries/)
+})
+
+test('Python boundaries cover the app alongside a separate pytest suite',t=>{
+  const files=['app/__init__.py','app/a.py','app/test_internal.py','tests/test_app.py']
+  const lint=`
+    const exists=f=>require('node:fs').existsSync(require('node:path').join(opts.cwd,f))
+    if(!exe.includes('lint-imports') || !exists('app/a.py') || !exists('app/test_internal.py') ||
+       exists('tests/test_app.py')) throw Error()
+    return {status:0,stdout:'No sibling cycles KEPT'}`
+  const result=boundaryCLI(t,'python',files)('commit',lint)
+  assert.equal(result.status,0,result.stderr)
+  const extra=boundaryCLI(t,'python',[...files,'tests/unrelated.py'])
+  assert.match(extra('commit',lint).stderr,/python boundaries: incomplete file coverage/)
 })
 
 test('boundaries reject an unrelated Python root even when a contract passes',t=>{
