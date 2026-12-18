@@ -42,7 +42,7 @@ function plan(c) {
 module.exports = {plan}
 
 const {execFileSync} = require('node:child_process')
-function snapshot(dir, stage) {
+function snapshot(dir, stage, proposed) {
   const boundariesOnly = stage === 'boundaries'
   const working = boundariesOnly || stage === 'prove' || stage === 'verify'
   if (!working && !['commit','ci'].includes(stage)) throw Error('Choose commit, ci, verify, boundaries or prove.')
@@ -54,7 +54,7 @@ function snapshot(dir, stage) {
   const revision = index || working ? '' : git('rev-parse','--verify','HEAD').trim()
   const read = file => working ? fs.readFileSync(path.join(dir,file),'utf8') : git('show',revision+':'+file)
   let choices
-  try { choices = JSON.parse(read('.github/tooling.json')) }
+  try { choices = proposed ?? JSON.parse(read('.github/tooling.json')) }
   catch { throw Error('Restore .github/tooling.json in the '+stage+' snapshot.') }
   const planned = plan(choices)
   if (stage === 'prove') {
@@ -71,6 +71,8 @@ function snapshot(dir, stage) {
   if ((index && !choices.commit) || (!enabled.length && !choices.boundaries?.length)) return {}
   const list = working ? git('ls-files','-z','--cached','--others','--exclude-standard') : index ? git('ls-files','-z','--cached') : git('ls-tree','-rz','--name-only',revision)
   const rules = read('.github/harness-paths').split(/\r?\n/).filter(r => r && !r.startsWith('#'))
+  // Setup registers the new configurations only after their checks pass.
+  if (proposed) rules.push(...Object.values(planned).flatMap(entry => entry.configs))
   for (const lang of choices.boundaries || []) {
     for (const file of catalogue[lang].boundaries.slice(1))
       if (!rules.includes(file)) throw Error(lang+': register '+file+' in harness-paths.')
@@ -120,8 +122,8 @@ function* batches(paths) {
   if (batch.length) yield batch
 }
 const pythonRoot = text => /^root_package\s*=\s*(\w+)\s*$/m.exec(text)?.[1]
-function check(dir,stage,run) {
-  const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage)
+function check(dir,stage,run,proposed) {
+  const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage,proposed)
   for (const {lang,feature,paths} of jobs) {
     const label = lang+' '+feature
     const [packages,config,...extras] = catalogue[lang][feature]
@@ -415,15 +417,15 @@ sys.exit(status)
 }
 if (require.main === module) {
   try {
-    const stage = process.argv[2]
-    if (stage === 'plan') {
-      let c
-      try { c = JSON.parse(fs.readFileSync(0,'utf8')) } catch { throw Error('Invalid tooling choices.') }
-      console.log(JSON.stringify(plan(c)))
-    } else {
-      for (const ext of check(process.cwd(),stage,local))
-        console.error('tooling: unsupported application extension .'+ext)
+    let stage = process.argv[2], proposed
+    if (stage === 'plan' || stage === 'preview') {
+      try { proposed = JSON.parse(fs.readFileSync(0,'utf8')) } catch { throw Error('Invalid tooling choices.') }
+      if (stage === 'plan') return console.log(JSON.stringify(plan(proposed)))
+      check(process.cwd(),'prove',local,proposed)
+      stage = 'verify'
     }
+    for (const ext of check(process.cwd(),stage,local,proposed))
+      console.error('tooling: unsupported application extension .'+ext)
   } catch (err) {
     console.error('tooling: '+err.message)
     process.exitCode = 1

@@ -245,7 +245,7 @@ function loadManaged(dir,run) {
   return {previous,target,read,old}
 }
 
-function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) {
+function provision(dir,name,choices,run,allowDownloads=false,mode) {
   const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
   if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
@@ -395,7 +395,7 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
         if (file!==policy && file!==receipt) replace(file,text)
       // Each restore owns its directory even when a later command fails and
       // the new policy and manifests roll back.
-      if (!prepareOnly) for (const [environment,...args] of restore) {
+      if (mode!=='--prepare') for (const [environment,...args] of restore) {
         const {folder,marker,identity}=environment
         const before=checkOwner(environment)
         let restored=false
@@ -411,11 +411,18 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
         }
         checkOwner(environment)
       }
+      if (mode==='--reconfigure') {
+        // Exercise the proposed checks while their inputs can still roll back.
+        try {
+          require('node:child_process').execFileSync(process.execPath,[require.resolve('./tooling.cjs'),'preview'],
+            {cwd:dir,input:files[policy],stdio:['pipe','inherit','inherit']})
+        } catch { throw Error('Check the selected tools and settings before retrying.') }
+      }
       for (const file of previous.keys()) if (!(file in files) && !(file in paused)) replace(file,null)
-      // Preserved baselines skip replace(), including its concurrent edit check.
-      for (const file of ['.importlinter',knownCycles,'.dependency-cruiser.cjs']) {
-        const expected=files[file]??(paused[file] ? previous.get(file) : undefined)
-        if (expected!==undefined && read(file)!==expected) throw Error('Review concurrent changes to '+file)
+      for (const file of new Set([...Object.keys(files),...previous.keys()])) {
+        const pending=file===policy || file===receipt || file in paused
+        const expected=(pending ? previous.get(file) : files[file])??null
+        if (read(file)!==expected) throw Error('Review concurrent changes to '+file)
       }
       replace(policy,files[policy])
       replace(receipt,files[receipt])
@@ -450,7 +457,7 @@ if (require.main===module) {
     }
     const input=JSON.parse(fs.readFileSync(0,'utf8'))
     provision(process.cwd(),process.argv[2],input,run,
-      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes',process.argv[3]==='--prepare')
+      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes',process.argv[3])
   } catch (e) {
     console.error(e instanceof SyntaxError || e.code ? 'Check tooling choices, file access and the saved records.' : e.message)
     process.exitCode=1

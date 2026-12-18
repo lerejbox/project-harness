@@ -841,10 +841,9 @@ wire_catalogue() {
   [ "$enabled" = no ] || [ "$pre_commit" = yes ] ||
     die "Resolve the conflicting commit choices before configuring tooling."
   check_catalogue_prerequisites "$plan"
-  if [ "$mode" = new ]; then provision_catalogue --prepare; else provision_catalogue; fi
+  if [ "$mode" = new ]; then provision_catalogue --prepare; else provision_catalogue --reconfigure; fi
   local boundary_check=""
   case "$plan" in *'"boundaries"'*)
-    [ "$mode" = new ] || prove_boundaries
     boundary_check='
 else
   node .github/tooling.cjs boundaries || problem "Review the module boundary rules."' ;;
@@ -1119,12 +1118,12 @@ activate_hooks() {
 }
 
 apply_choices() {
-  write_agents_md
-  [ "$mode" = new ] || activate_hooks
-  [ "$wizard" = yes ] || agent_trust
   local previous_language
   previous_language=$(current_language)
   set_language
+  write_agents_md
+  [ "$mode" = new ] || activate_hooks
+  [ "$wizard" = yes ] || agent_trust
   if [ -n "$release" ] && { [ -z "$previous_language" ] || [ "$previous_language" = catalogue ]; } && [ -n "$(current_language)" ]; then
     local file hash
     for file in $language_files; do
@@ -1151,8 +1150,8 @@ verify() {
     [ -n "$template_dir" ] || load_release
     if [ "$(current_language)" = catalogue ]; then
       catalogue_files >/dev/null || die "Review the saved tooling choices and settings."
-      # A rerun can change the enabled checks before the user stages them.
-      if [ "$mode" != new ]; then
+      # Installs and reruns exercise the checks before publishing their choices.
+      if [ "$mode" = verify ]; then
         node "$template_dir/.github/tooling.cjs" verify || die "Restore the enabled checks and retry --verify."
       fi
     fi
