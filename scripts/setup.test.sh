@@ -265,6 +265,11 @@ const path = require('node:path')
 if (path.basename(process.argv[1] || '') !== 'provision.cjs') return
 require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
   const [tool,op,...flags] = args.slice(5)
+  if (cmd === 'bash' && tool === 'uv' && flags.includes('--offline')) {
+    if (op === 'lock') fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "demo"\n')
+    else if (op !== 'sync') throw Error('Unexpected uv command')
+    return {status:0}
+  }
   if (cmd !== 'bash' || tool !== 'npm' || !['install','ci'].includes(op) ||
       flags.includes('--offline') !== (process.env.EXPECT_RETRIEVAL !== 'yes') ||
       !['--ignore-scripts','--no-audit','--no-fund'].every(f=>flags.includes(f))) throw Error('Unexpected command')
@@ -274,6 +279,8 @@ require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
     fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({packages:{'':root}}))
   }
   fs.appendFileSync(path.join(__dirname,'npm.log'),op+'\n')
+  if (op === 'ci' && process.env.EDIT_DURING_CI)
+    fs.appendFileSync(path.join(cwd,process.env.EDIT_DURING_CI),'# local edit\n')
   return {status:0}
 }
 JS
@@ -367,6 +374,20 @@ JS
   [ "$(git --git-dir="$remote" rev-parse main)" = "$sha" ]
   [ "$(grep -c dispatches "$GH_LOG")" = 1 ]
 
+  # A policy change rewires checks. Preserve edits made while npm was running.
+  cp .github/harness-configured "$work/before-restore"
+  cp scripts/check "$work/before-check"
+  if EDIT_DURING_CI=scripts/check bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output" 2>&1; then
+    echo "Accepted an edit to scripts/check during npm ci" >&2
+    exit 1
+  fi
+  grep -Fxq '# local edit' scripts/check
+  grep -Fq scripts/check "$work/ts-output"
+  cmp "$work/before-restore" .github/harness-configured
+  cp "$work/before-check" scripts/check
+  bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output"
+  grep -Fxq tsconfig.json .github/harness-paths
+
   for project in tsmissing tsignored tsrefused; do
     empty_clone "$project"
     cd "$work/$project"
@@ -417,6 +438,19 @@ JS
   [ "$(cat "$work/npm.log")" = $'install\nci' ]
   bash scripts/setup --yes >"$work/ts-output"
   [ "$(cat "$work/npm.log")" = $'install\nci\nci' ]
+
+  # A dependency update must fit in one PR, including when Tests uses the manifest.
+  empty_clone pairs
+  cd "$work/pairs"
+  policy='{"languages":["python","typescript"],"commit":false,"features":{"format":true,"lint":true,"types":true,"tests":true}}'
+  install_ts v9.8.7 >"$work/ts-output"
+  pairs=$'pyproject.toml\nuv.lock\npackage.json\npackage-lock.json'
+  configs=$'ruff.toml\npyrightconfig.json\neslint.config.js\ntsconfig.json\n.prettierrc.json'
+  bash .github/harness-files.sh <<< "$pairs" | diff -u <(echo "$pairs") -
+  bash .github/harness-files.sh <<< "$configs" | diff -u <(echo "$configs") -
+  bash scripts/setup --yes --tooling-policy "${policy/\"tests\":true/\"tests\":false}" >"$work/ts-output"
+  bash .github/harness-files.sh --other <<< "$pairs" | diff -u <(echo "$pairs") -
+  bash .github/harness-files.sh <<< "$configs" | diff -u <(echo "$configs") -
 )
 [ "$?" = 0 ] || fail "selective TypeScript install, rerun or failure handling"
 

@@ -723,17 +723,24 @@ check_catalogue_prerequisites() {
 wire_catalogue() {
   local file hash plan settings digest ci="" enabled
   [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
+  local receipt=.github/harness-configured before="$template_dir/.git/before-tooling"
+  mkdir "$before" || die "Cannot save the current check settings."
+  for file in $language_files "$receipt"; do
+    if [ "$file" = "$receipt" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
+    [ -f "$file" ] && [ ! -L "$file" ] && cp "$file" "$before/${file##*/}" ||
+      die "Review $file before configuring tooling."
+  done
   case "$1" in
     catalogue)
       [ -s .github/tooling-files.json ] && [ -s .github/tooling.json ] ||
         die "Restore the recorded tooling files before retrying."
       [ -n "$tooling_policy" ] || tooling_policy=$(cat .github/tooling.json)
       for file in $language_files; do
-        hash=$(git hash-object "$file") && grep -Fxq "$hash $file" .github/harness-configured ||
+        hash=$(git hash-object --path="$file" "$before/${file##*/}") && grep -Fxq "$hash $file" "$before/harness-configured" ||
           die "Review changes to $file before configuring tooling."
       done ;;
     "") for file in $language_files; do
-          cmp -s "$template_dir/$file" "$file" || die "Review $file before configuring tooling."
+          cmp -s "$template_dir/$file" "$before/${file##*/}" || die "Review $file before configuring tooling."
         done ;;
     *) die "Review existing language checks before changing tool sets." ;;
   esac
@@ -759,6 +766,14 @@ else
   node .github/tooling.cjs boundaries || problem "Review the module boundary rules."' ;;
   esac
   digest=$(git hash-object .github/tooling.json) || die "Cannot record the tooling choices."
+  node .github/provision.cjs --verify >/dev/null || die "Review the prepared tooling files before retrying."
+  # Provisioning and boundary proof can take minutes. Check even an unchanged
+  # policy before apply_choices records the files as configured.
+  for file in $language_files "$receipt"; do
+    if [ "$file" = "$receipt" ] && [ ! -e "$before/harness-configured" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
+    [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$before/${file##*/}" "$file" ||
+      die "$file changed during tooling setup. Save your edits separately, restore the previous file and retry the same choices. For a new installation, retry in an empty clone."
+  done
   if [ "$1" = catalogue ]; then
     grep -Fxq "# setup: catalogue $digest" scripts/check && return 0
     for file in scripts/check .githooks/pre-commit .github/harness-paths .github/workflows/check.yml; do
@@ -767,7 +782,12 @@ else
   fi
   settings=$(printf '%s' "$plan" | node -e '
     const plan = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
-    for (const config of Object.values(plan).flatMap(entry => entry.configs)) console.log(config)
+    // When a manifest holds check settings, keep its lock file in the same PR.
+    for (const config of Object.values(plan).flatMap(entry => entry.configs)) {
+      console.log(config)
+      if (config === "pyproject.toml") console.log("uv.lock")
+      if (config === "package.json") console.log("package-lock.json")
+    }
   ') || die "Cannot read the selected tooling settings."
   while IFS= read -r file; do
     [ -n "$file" ] || continue
