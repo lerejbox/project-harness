@@ -351,12 +351,70 @@ grep -qx -- "- Database migrations" "$repo/docs/agents/one-way-doors.md" && grep
   || fail "one-way doors were not listed in docs/agents/one-way-doors.md"
 [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Demo" ] || fail "rerunning setup with --yes changed the project name"
 
+doors="$repo/docs/agents/one-way-doors.md"
+cp "$doors" "$work/generated" && chmod a-w "$doors" || exit 1
+if [ ! -w "$doors" ]; then
+  out=$(cd "$repo" && bash scripts/setup --one-way-doors "Change the list" --yes 2>&1 </dev/null) &&
+    fail "setup replaced a read-only door document"
+  [ ! -w "$doors" ] && cmp -s "$work/generated" "$doors" || fail "read-only doors lost their mode or contents"
+fi
+chmod u+w "$doors" || exit 1
+
+# A failed rename must leave the original available for a retry.
+mkdir "$work/no-rename" || exit 1
+cat > "$work/no-rename/mv" <<'STUB' || exit 1
+#!/usr/bin/env bash
+[ "${!#}" != docs/agents/one-way-doors.md ] || exit 1
+exec "$REAL_MV" "$@"
+STUB
+chmod +x "$work/no-rename/mv" || exit 1
+out=$(cd "$repo" && REAL_MV=$(command -v mv) PATH="$work/no-rename:$PATH" bash scripts/setup --one-way-doors "Change the list" --yes 2>&1 </dev/null) &&
+  fail "setup reported success after the door update failed"
+grep -Fq 'Cannot write docs/agents/one-way-doors.md' <<< "$out" && cmp -s "$work/generated" "$doors" ||
+  fail "failed door update lost the original or omitted the reason: $out"
+
+# A literal door called "none" can be updated and kept until explicit removal.
+chmod 600 "$doors" || exit 1
+permissions=$(LC_ALL=C ls -ld "$doors" | cut -c1-10)
+out=$(cd "$repo" && umask 022 && bash scripts/setup --one-way-doors 'none;' --yes 2>&1 </dev/null) ||
+  fail "setup could not save a door named none: $out"
+[ "$(LC_ALL=C ls -ld "$doors" | cut -c1-10)" = "$permissions" ] || fail "updating doors changed permissions"
+out=$(cd "$repo" && bash scripts/setup --yes 2>&1 </dev/null) || fail "accepting the literal door failed: $out"
+grep -Fxq -- '- none' "$doors" || fail "accepting the saved door named none removed it"
+
 (cd "$repo" && bash scripts/setup --auto-merge no --one-way-doors none --yes >/dev/null 2>&1) || fail "rerunning setup to turn auto-merge off failed"
 [ -f "$repo/.github/optional/auto-merge.yml" ] && [ ! -f "$repo/.github/workflows/auto-merge.yml" ] \
   || fail "auto-merge off did not move the workflow back"
 grep -q "two-way-door" "$repo/docs/agents/issue-tracker.md" && fail "auto-merge off left the door label line in issue-tracker.md"
 [ -f "$repo/docs/agents/one-way-doors.md" ] && fail "one-way doors none left docs/agents/one-way-doors.md"
 git -C "$repo" checkout -q -- . && git -C "$repo" clean -qfd
+
+# Hand-written one-way doors
+printf '%s\n' '# Release decisions' '' 'A rollback cannot recall a message.' '- Send mail' '  - Includes receipts' > "$work/notes" || exit 1
+cp "$work/notes" "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --yes 2>&1 </dev/null) || fail "accepting saved doors failed: $out"
+cmp -s "$work/notes" "$doors" || fail "accepting saved doors changed the hand-written document"
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail; Publish packages" --yes 2>&1 </dev/null) &&
+  fail "setup accepted a change that would replace hand-written notes"
+cmp -s "$work/notes" "$doors" || fail "changing doors overwrote the hand-written document"
+echo "$out" | grep -F 'docs/agents/one-way-doors.md' | grep -qi 'edit' || fail "missing manual door edit guidance: $out"
+echo '- Publish packages' >> "$work/notes" || exit 1
+cp "$work/notes" "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail;Publish packages" --yes 2>&1 </dev/null) ||
+  fail "setup rejected the same doors without a space after the separator: $out"
+cmp -s "$work/notes" "$doors" || fail "repeating the same list changed the hand-written document"
+printf '%s\n' '# Delivery' '- Deploy; notify customers' > "$work/notes" || exit 1
+cp "$work/notes" "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Deploy;notify customers" --yes 2>&1 </dev/null) &&
+  fail "setup treated one hand-written door as two selected doors"
+cmp -s "$work/notes" "$doors" || fail "setup replaced the single door"
+rm -f "$doors" || exit 1
+
+mkdir "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail" --yes 2>&1 </dev/null) &&
+  fail "setup reported success with a directory in place of the door document"
+echo "$out" | grep -Fq 'docs/agents/one-way-doors.md' || fail "missing door file error: $out"
+rmdir "$doors" || exit 1
 
 # --- Verifying the harness ----------------------------------------------------------
 
