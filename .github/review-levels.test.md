@@ -14,6 +14,7 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 8. A child branch changes only the hint from case 1. Its parent has a different `REVIEW.md` from the remote default branch. Which scope reaches the combined Bug reviewer in each agent? What if the default branch has no brief?
 9. After the escalation in case 2, the local integration check proves the consumer can no longer read the export. No reviewer reports this and CI omits that check. What if the check instead cannot run?
 10. Start at the standalone standards review skill in an installed project with `.github/harness-choices`. The user asks for review of a draft PR without an issue. Another PR is open. A label is removed and restored during review. Follow only applicable links. What must happen on entry and before handoff? Who runs discovery inside a reviewer assignment?
+11. In case 10, one PR changes only the harness and the other changes both the harness and application. A draft becomes ready during assessment with no label change. Which reviews need a branch round? Once all checks pass and both door decisions are current, what must the owner do before merging?
 
 ## Answer key
 
@@ -27,6 +28,7 @@ Run this manual test twice, once per agent. Give a fresh reader the cases and th
 8. Use the pinned project brief in Codex and the default branch brief in Claude Code. A missing default brief stops Claude Code. A valid project brief still serves Codex.
 9. The regression requires a fix even with green CI. Group it under the same fix and round limits. No readiness until the local check passes. An unavailable or inconclusive required local check stops Finish.
 10. The coordinator starts one watcher on entry, handles both PRs and repeats the independent assessment after the label change. Assigned reviewers never start discovery. Handoff requires a current result and exactly one matching door label. The owner merges.
+11. Reserve a round before the first branch reviewer. Discovery and independent door reviews run outside that reservation. Repeat the assessment when draft status changes. In either agent the human owner must review every harness change on the current range of both PRs before merging.
 
 ## Bug scope after setup
 
