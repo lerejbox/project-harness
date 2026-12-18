@@ -476,6 +476,22 @@ JS
     cmp "$work/expected-doors" "$doors"
   done
 
+  # An enabled compiler must work before the first push, even with commit checks off.
+  empty_clone tscompiler
+  cd "$work/tscompiler"
+  : > "$GH_LOG"
+  result=0
+  FAIL_TSC=yes install_ts v9.8.7 >"$work/ts-output" 2>&1 || result=$?
+  refs=$(git ls-remote origin)
+  if [ -n "$refs" ] || grep -q dispatches "$GH_LOG"; then
+    echo "Published a project with a failing compiler" >&2
+    exit 1
+  fi
+  [ "$result" != 0 ]
+  grep -Fq 'typescript types: execution failed' "$work/ts-output"
+  grep -qx result=failed "$work/ts-status"
+  if grep -Eq '^(installation|first_check)=verified$' "$work/ts-status" || grep -q '^Verified' "$work/ts-output"; then exit 1; fi
+
   for project in tsmissing tsignored tsrefused; do
     empty_clone "$project"
     cd "$work/$project"
