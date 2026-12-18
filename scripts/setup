@@ -1665,6 +1665,9 @@ if [ -z "$mode" ]; then
     mode=new
   fi
 fi
+if [ "$mode" = existing ] && [ -n "$release" ]; then
+  die "Cannot combine --existing with --release. Adoption uses the template branch. Use a release only for an empty clone."
+fi
 if [ -n "$requested_policy" ]; then
   case "$mode" in new|reconfigure) ;; *) die "Supply tooling choices only on installation or reconfiguration." ;; esac
   [ -z "$language" ] || die "Choose either --tooling-policy or --language."
