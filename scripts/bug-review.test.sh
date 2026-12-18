@@ -193,7 +193,10 @@ expect() {
 check_schema() {
   node -e '
     const assert = require("node:assert/strict")
-    const schema = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+    const read = path => require("node:fs").readFileSync(path, "utf8").replace(/\n+$/, "")
+    const received = read(0)
+    assert.equal(received, read(process.argv[1]))
+    const schema = JSON.parse(received)
     function fields(object, expected) {
       assert.equal(object.type, "object")
       assert.equal(object.additionalProperties, false)
@@ -206,7 +209,7 @@ check_schema() {
     assert.equal(report.reviewed_files.items.type, "string")
     const item = fields(report.findings.items, {file:"string", line:"integer", severity:"string", description:"string"})
     assert.deepEqual(new Set(item.severity.enum), new Set(["important", "pre_existing", "nit"]))
-  ' || problem "wrong declaration schema for $1"
+  ' "$(dirname "$script")/../.github/review-declaration.json" || problem "wrong declaration schema for $1"
 }
 
 # --- Claude Code: direct review with the default branch scope -------------------------
