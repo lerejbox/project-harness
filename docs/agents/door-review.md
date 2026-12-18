@@ -2,7 +2,7 @@
 
 The session coordinator owns discovery and handoff for every PR in a project with `.github/harness-choices`, including drafts, human contributions and PRs without an issue. Assigned reviewers work only on their briefs.
 
-At the start of a PR session, run `node .github/door-review.cjs watch` in a separate process from a trusted checkout. Reuse that watcher throughout the session. Read each `review` list as PR numbers needing the steps below. The first list covers all open PRs. Later lists flag new PRs and changes to commits, labels or event history. A repeated number requires a fresh assessment even if the labels look unchanged. An empty list gives no clearance.
+At the start of a PR session, run `node .github/door-review.cjs watch` in a separate process from a trusted checkout. Reuse that watcher throughout the session. Read each `review` list as PR numbers needing the steps below. The first list covers all open PRs. Later lists flag new PRs and changes to the head, base, draft status, labels or latest label event. A repeated number requires a fresh assessment even if the labels look unchanged. An empty list gives no clearance.
 
 The command only reads GitHub while it runs. Stop it when the session ends. If it fails, report the gap and treat earlier results as stale until checked again. Restart discovery once access is restored.
 

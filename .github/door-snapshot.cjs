@@ -97,18 +97,46 @@ function repository(gh) {
   return repo
 }
 
+// One query per open-PR page. The latest event changes even when a label
+// disappears and returns between polls. Handoff still reads the entire history.
+function latestLabels(gh, repo, page) {
+  const [owner, name] = repo.split('/')
+  const fields = page.map(({ number }) => {
+    if (!Number.isSafeInteger(number) || number < 1) throw Error('invalid open PR')
+    return 'p' + number + ':pullRequest(number:' + number + ') { ...latest }'
+  })
+  const query = `query($owner:String!, $name:String!) {
+    repository(owner:$owner, name:$name) { ${fields.join(' ')} }
+  }
+  fragment latest on PullRequest {
+    number state
+    timelineItems(last:1, itemTypes:[LABELED_EVENT, UNLABELED_EVENT]) {
+      nodes { ... on LabeledEvent { id } ... on UnlabeledEvent { id } }
+    }
+  }`
+  const result = gh('api', 'graphql', '-f', 'owner=' + owner, '-f', 'name=' + name, '-f', 'query=' + query)
+  if (result.errors || !result.data?.repository) throw Error('incomplete PR timelines')
+  return result.data.repository
+}
+
 function openPulls(run) {
   const gh = (...args) => JSON.parse(run('gh', args))
   const repo = repository(gh)
   const pages = gh('api', 'repos/' + repo + '/pulls?state=open&per_page=100', '--paginate', '--slurp')
   if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw Error('incomplete PR list')
   const open = new Map()
-  for (const pull of pages.flat()) {
-    const pr = pull.number
-    if (!Number.isSafeInteger(pr) || pr < 1 || open.has(pr)) throw Error('invalid open PR')
-    const { head, base, tip, labels, author, draft } = pullIdentity(pull, repo, pr)
-    const generation = eventDigest(gh, repo, pr)
-    open.set(pr, JSON.stringify([repo, author, head, base, tip, draft, labels, generation]))
+  for (const page of pages) {
+    if (!page.length) continue
+    const latest = latestLabels(gh, repo, page)
+    for (const pull of page) {
+      const pr = pull.number
+      const entry = latest['p' + pr]
+      const nodes = entry?.timelineItems?.nodes
+      if (open.has(pr) || entry?.number !== pr || entry.state !== 'OPEN' || !Array.isArray(nodes) ||
+          nodes.length > 1 || (nodes.length && !nodes[0]?.id?.trim())) throw Error('invalid PR timeline')
+      const { head, base, tip, labels, author, draft } = pullIdentity(pull, repo, pr)
+      open.set(pr, JSON.stringify([repo, author, head, base, tip, draft, labels, nodes[0]?.id]))
+    }
   }
   return open
 }
