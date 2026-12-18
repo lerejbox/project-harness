@@ -1,0 +1,92 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { scopeOf } = require('./door.cjs')
+const { snapshot } = require('./door-snapshot.cjs')
+
+const head = 'a'.repeat(40), tip = 'b'.repeat(40), mergeBase = 'c'.repeat(40)
+const repo = 'org/project'
+const pull = {
+  number: 7, state: 'open', draft: true, user: { login: 'author' },
+  head: { sha: head, ref: 'topic', repo: { full_name: 'fork/project' } },
+  base: { sha: tip, ref: 'main', repo: { full_name: repo } },
+  labels: [{ name: 'two-way-door' }, { name: 'docs' }]
+}
+
+const file = 'docs/agents/one-way-doors.md'
+function read({ first = pull, last = first, shallow = false, pages = [[]], later = pages, mode, paths = 'src/a\0', harness = '' } = {}) {
+  let histories = 0, pulls = 0
+  return snapshot(7, ['worker'], (command, args, input) => {
+    if (command === 'gh') {
+      if (args.join(' ') === 'repo view --json nameWithOwner') return JSON.stringify({ nameWithOwner: repo })
+      if (args[0] === 'api' && args[1] === 'repos/org/project/pulls/7') return JSON.stringify(pulls++ ? last : first)
+      if (args.join(' ') === 'api repos/org/project/issues/7/events --paginate --slurp') {
+        return JSON.stringify(histories++ ? later : pages)
+      }
+    }
+    if (command === 'git') {
+      assert.equal(args[0], '--no-lazy-fetch')
+      if (args.includes('--is-shallow-repository')) return String(shallow) + '\n'
+      if (args.includes('merge-base') && args.slice(-2).join(' ') === tip + ' ' + head) return mergeBase + '\n'
+      if (args.includes('diff') && args.includes('--no-renames') && args.includes('-z') &&
+          args.slice(-3).join(' ') === mergeBase + ' ' + head + ' --') return paths
+      if (args.includes('ls-tree') && args.at(-2) === tip && args.at(-1) === file) {
+        return mode ? mode + ' blob ' + 'd'.repeat(40) + '\t' + file + '\0' : ''
+      }
+      if (args.includes('cat-file') && args.at(-1) === tip + ':' + file) return '# Risk\n\nBilling\n'
+    }
+    if (command === 'bash') {
+      assert.deepEqual(args, ['.github/harness-files.sh'])
+      assert.equal(input, paths.replaceAll('\0', '\n'))
+      return harness
+    }
+    assert.fail('unexpected command ' + command + ' ' + args.join(' '))
+  })
+}
+
+test('an open fork draft without an issue yields a manual review scope', () => {
+  const s = read()
+  assert.match(s.generation, /^[a-f0-9]{64}$/)
+  assert.deepEqual(scopeOf(s), {
+    repo, pr: 7, author: 'author', implementers: ['worker'], head, base: 'main', tip,
+    mergeBase, generation: s.generation, definitions: [], scope: 'application'
+  })
+  assert.deepEqual(s.labels, ['docs', 'two-way-door'])
+  assert.deepEqual([s.state, s.draft, s.auto], ['open', true, false])
+})
+
+test('a rename across the harness boundary counts both names', () => {
+  const harness = '.github/check\n'
+  assert.equal(read({ paths: '.github/check\0src/$(name)\0', harness }).scope, 'mixed')
+  assert.equal(read({ paths: '.github/check\0', harness }).scope, 'harness')
+  for (const paths of ['', 'partial', 'x\ny\0', 'x\ry\0', 'bad\ufffd\0']) {
+    assert.throws(() => read({ paths }), /paths/)
+  }
+})
+
+test('custom definitions come from a regular file at the base tip', () => {
+  assert.deepEqual(read({ mode: '100644' }).definitions, ['# Risk\n\nBilling'])
+  assert.throws(() => read({ mode: '120000' }), /definitions/)
+})
+
+test('a label removal and restoration on a later page invalidates a review', () => {
+  const label = { name: 'two-way-door' }
+  const pages = [[{ id: 1, event: 'labeled', label }]]
+  const later = [...pages, [{ id: 2, event: 'unlabeled', label }, { id: 3, event: 'labeled', label }]]
+  assert.notEqual(read({ pages }).generation, read({ pages: later }).generation)
+  assert.throws(() => read({ pages, later }), /changed/)
+  for (const partial of [[], [null], [...pages, ...pages], [[{ event: 'labeled' }]]]) {
+    assert.throws(() => read({ pages: partial }), /events/)
+  }
+})
+
+test('only a stable open PR with full local history yields a snapshot', () => {
+  for (const change of [
+    { head: { ...pull.head, sha: 'e'.repeat(40) } },
+    { base: { ...pull.base, sha: 'f'.repeat(40) } },
+    { labels: [] }, { draft: false }, { state: 'closed' }, { number: 8 }
+  ]) {
+    assert.throws(() => read({ last: { ...pull, ...change } }), /PR/)
+  }
+  assert.throws(() => read({ first: { ...pull, state: 'closed' } }), /open PR/)
+  assert.throws(() => read({ shallow: true }), /history/)
+})
