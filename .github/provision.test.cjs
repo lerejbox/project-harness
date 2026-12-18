@@ -60,6 +60,19 @@ test('npm application dependencies survive verification and tool changes',t=>{
   assert.equal(verify(dir).status,0)
 })
 
+test('npm rejects an application addition missing its locked package',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  apply(policy(['typescript'],'types'))
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'1.0.0'}
+  fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+  run(dir,'npm',['install'])
+  const lock=JSON.parse(read('package-lock.json'))
+  delete lock.packages['node_modules/app']
+  fs.writeFileSync(path.join(dir,'package-lock.json'),JSON.stringify(lock))
+  assert.equal(verify(dir).status,1)
+})
+
 function withUvLock(run) {
   return function runner(cwd,cmd,args) {
     if (args[0]!=='lock') return run(cwd,cmd,args)
