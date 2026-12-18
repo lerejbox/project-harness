@@ -664,6 +664,13 @@ EOF
   prove "Tests (vitest)" "$ts_tests" setup-canary.test.js $'import { expect, test } from "vitest";\ntest("canary", () => expect(1).toBe(2));'
 }
 
+catalogue_files() {
+  local digest
+  digest=$(git hash-object .github/tooling.json) &&
+    grep -Fxq "# setup: catalogue $digest" scripts/check &&
+    node .github/provision.cjs --verify
+}
+
 wire_catalogue() {
   local file hash plan settings digest ci="" enabled
   [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
@@ -971,6 +978,9 @@ verify() {
   local problems="" file target lost label placeholder check_output state
   if [ -n "$release" ]; then
     [ -n "$template_dir" ] || load_release
+    if [ "$(current_language)" = catalogue ]; then
+      catalogue_files >/dev/null || die "Review the saved tooling choices and settings."
+    fi
     [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
       die "The recorded commit disagrees with $release. Review the release before continuing."
   else
@@ -1183,7 +1193,10 @@ start_new_project() {
   local record
   local records=()
   if [ "$(current_language)" = catalogue ]; then
-    records+=(.github/tooling.json .github/tooling-files.json .github/harness-configured)
+    local managed
+    managed=$(catalogue_files) || die "Review the saved tooling choices and settings. Nothing was pushed."
+    records+=(.github/harness-configured)
+    while IFS= read -r record; do records+=("$record"); done <<< "$managed"
   fi
   for record in .github/harness-version "$choices_file" .github/workflows/check.yml scripts/setup "${records[@]}"; do
     (set -o pipefail
