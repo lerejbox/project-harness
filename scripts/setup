@@ -1182,8 +1182,6 @@ save_selection() {
 load_release() {
   [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Give the README tag with --release vX.Y.Z."
   fetch_template "refs/tags/$release"
-  grep -Fq "https://raw.githubusercontent.com/$template_repo/$release/scripts/setup" "$template_dir/README.md" ||
-    die "The README in $release selects a different setup release."
   [ -f "$template_dir/.codex/hooks.json" ] && [ -f "$template_dir/.agents/skills/standards-review/SKILL.md" ] ||
     die "$release predates the shared agent guardrails. Choose a compatible release."
 }
