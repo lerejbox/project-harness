@@ -56,7 +56,10 @@ function checkPath(file, dir, tree = false) {
 const moveCommand = /^(?:mv|move|mi|move-item)$/
 const copyCommand = /^(?:cp|copy|copy-item|install)$/
 
-function checkFiles(name, args, dir) {
+function checkFiles(name, args, dir, raw = args) {
+  // Keep quoted PowerShell values such as '-Path' separate from named arguments.
+  if (/^(?:new-item|ni)$/.test(name))
+    args = args.filter((_, i) => !/^-(?:value|itemtype|type)$/i.test(raw[i - 1]))
   const move = moveCommand.test(name)
   const transfer = move || copyCommand.test(name)
   // Normalize named destinations to the final position before separating paths.
@@ -75,10 +78,10 @@ function checkFiles(name, args, dir) {
     !(name === 'sed' && arg === '' && args[i - 1] === '-i' && i + 2 < args.length))
   // PowerShell content operands can themselves look like protected paths.
   if (/^(?:(?:set|add)-content|sc|ac|out-file)$/.test(name)) {
-    const index = args.findIndex(arg => /^-(?:literalpath|path|filepath)$/i.test(arg))
+    const index = raw.findIndex(arg => /^-(?:literalpath|path|filepath)$/i.test(arg))
     if (index !== -1) return checkPath(args[index + 1], dir)
     const values = ['-value', '-encoding', '-inputobject']
-    const file = args.find((arg, i) => !arg.startsWith('-') && !values.includes(args[i - 1]?.toLowerCase()))
+    const file = args.find((arg, i) => !raw[i].startsWith('-') && !values.includes(raw[i - 1]?.toLowerCase()))
     return checkPath(file, dir)
   }
 
@@ -190,14 +193,14 @@ function shell(text, base = start) {
   let dir = base
   // Keep quoted arguments together, including paths containing spaces.
   const tokens = text.match(/(?:[^\s"';&|>]+|"[^"]*"|'[^']*')+|>&[0-9]+|>>?|[;&|\n]/g) || []
+  const unquote = word => word.replace(/["']/g, '')
   let words = []
   let redirect = false
   for (const token of [...tokens, ';']) {
     if (/^>&[0-9]+$/.test(token)) continue
-    const value = token.replace(/["']/g, '')
     if (redirect) {
       if (/^[;&|\n]$/.test(token)) block('missing redirection target')
-      checkPath(value, dir)
+      checkPath(unquote(token), dir)
       redirect = false
       continue
     }
@@ -206,10 +209,11 @@ function shell(text, base = start) {
       continue
     }
     if (!/^[;&|\n]$/.test(token)) {
-      words.push(value)
+      words.push(token)
       continue
     }
-    const args = words
+    const raw = words
+    const args = raw.map(unquote)
     words = []
     while (args.length && (/^[a-z_][a-z_0-9]*=/i.test(args[0]) || /^(?:.*\/)?(?:env|sudo|command)$/.test(args[0])))
       args.shift()
@@ -232,7 +236,7 @@ function shell(text, base = start) {
       if (moveCommand.test(name) || copyCommand.test(name) ||
           /^(?:rm|rmdir|del|erase|rd|ren|rename|touch|tee|truncate|out-file|sc|ac|ni|ri|(?:remove|rename|new|set|add|clear)-(?:item|content))$/.test(name) ||
           (name === 'sed' && rest.some(arg => /^-[a-z]*i/.test(arg)))) {
-        checkFiles(name, rest, dir)
+        checkFiles(name, rest, dir, raw.slice(raw.length - rest.length))
       }
       if (name === 'gh') checkRepository(rest)
       if (/^(?:cd|pushd|set-location)$/.test(name) && rest.length) dir = path.resolve(dir, rest.at(-1))
