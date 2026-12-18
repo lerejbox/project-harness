@@ -97,7 +97,9 @@ while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
   # Codex on Windows can end its lines with CRLF.
-  none|notices|unexpected|response|truncated|unclosed) printf '(none)\r\n' > "$answer" ;;
+  none|notices|unexpected|response|truncated|unclosed)
+    printf '%s\r\n' '{"status":"complete","reason":"Reviewed app.py. No findings.","reviewed_files":["app.py"],"findings":[]}' > "$answer" ;;
+  legacy) printf '(none)\r\n' > "$answer" ;;
   partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
   blank) printf 'app.py:1 — important — \n' > "$answer" ;;
   spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
@@ -173,7 +175,8 @@ fi
 
 expect codex 0 findings 'app.py:1 — important — x is never "read".'
 expect codex 0 findings 'bug-review: Codex 0.177.4, 2 findings.'
-expect codex 0 none 'bug-review: Codex 0.177.4, no findings.'
+expect codex 0 none $'Reviewed app.py. No findings.\nbug-review: Codex 0.177.4, no findings.'
+expect codex nonzero legacy 'format error'
 expect codex nonzero refused 'neither findings nor "(none)"'
 expect codex nonzero contradictory 'neither findings nor "(none)"'
 expect codex nonzero partial 'incomplete'
@@ -218,7 +221,7 @@ $actual"
 }
 check_codex_args "$want"
 # Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
-for part in "git diff $base...$tip" 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+for part in "git diff $base...$tip" 'REVIEW-MD-MARKER: report bugs only.' '--output-schema' 'pre_existing' 'reviewed_files' 'incomplete'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
 $(cat "$work/args.codex")"
 done
