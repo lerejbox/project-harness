@@ -8,9 +8,13 @@ trap 'rm -rf "$root"' EXIT
 root=$(cd "$root" && pwd)
 export TMPDIR="$root" GH_CONFIG_DIR="$root/inherited" GH_TOKEN=example GITHUB_TOKEN=example
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=example
+# An inherited startup file would put the fallback ahead of the verified stub.
+printf 'export PATH="$TMPDIR/bin:$PATH"\n' > "$root/profile"
+export BASH_ENV="$root/profile"
 . .github/offline.sh "$root"
 [[ "$GH_TOKEN" == dummy && -z "${GITHUB_TOKEN:-}" && "$GH_CONFIG_DIR" != "$root/inherited" ]]
-[[ -d "$GH_CONFIG_DIR" && -z "$(ls -A "$GH_CONFIG_DIR")" ]]
+entries=$(ls -A "$GH_CONFIG_DIR")
+[[ -d "$GH_CONFIG_DIR" && -z "$entries" ]]
 [[ "$GIT_ALLOW_PROTOCOL" == file && "$GIT_TERMINAL_PROMPT" == 0 ]]
 helper=$(git config --get credential.helper)
 [[ -z "$helper" ]]
@@ -53,14 +57,15 @@ reject() {
 
 for suite in setup wait-for-checks; do reject "$suite" "missing gh" "offline: expected gh"; done
 rm "$root/bin/chmod"
-# A child Bash can reload a profile that puts a different gh ahead of the stub.
-printf 'export PATH="%s/bin:$PATH"\n' "$root" > "$root/profile"
-if ! (unset -f bash; BASH_ENV="$root/profile" bash scripts/wait-for-checks.test.sh) > "$root/watcher.log" 2>&1 || [ -e "$called" ]; then
-  echo "FAIL: child shell did not keep the watcher's gh stub" >&2
-  head -2 "$root/watcher.log" >&2
-  if [ -e "$called" ]; then head -2 "$called" >&2; rm "$called"; fi
-  failed=1
-fi
+mkdir "$root/selected"
+printf '#!/usr/bin/env bash\necho selected\n' > "$root/selected/gh"
+chmod +x "$root/selected/gh"
+(
+  export PATH="$root/selected:$PATH"
+  offline_gh "$root/selected"
+  selected=$(bash -c 'gh --version')
+  [[ "$selected" == selected && ! -e "$called" ]]
+)
 gh() { echo shadow >> "$called"; exit 1; }
 export -f gh
 reject wait-for-checks "shadowed gh" "offline: expected gh"

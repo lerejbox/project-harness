@@ -2,6 +2,7 @@
 # Tests for harness-files.sh: which changed paths count as harness files.
 # scripts/check runs this file.
 cd "$(dirname "$0")" || exit 1
+set -o pipefail
 stub=$(mktemp -d) || exit 1
 trap 'rm -rf "$stub"' EXIT
 . ./offline.sh "$stub" || exit 1
@@ -77,9 +78,9 @@ expect harness '.claude/.gitignore'
 # Agents' worktrees live under .claude/ and hold ordinary work.
 expect other '.claude/worktrees/12-some-branch/src/app.py'
 
-got=$(REPO=owner/repo bash ./harness-files.sh 7 | tr '\n' ' ')
+got=$(REPO=owner/repo bash ./harness-files.sh 7 | tr '\n' ' ') || exit 1
 [ "$got" = "foo.sh .github/harness-paths scripts/check " ] || { echo "FAIL: pull request adding foo.sh to the list gave harness files: $got" >&2; fail=1; }
-got=$(REPO=owner/repo bash ./harness-files.sh --other 7 | tr '\n' ' ')
+got=$(REPO=owner/repo bash ./harness-files.sh --other 7 | tr '\n' ' ') || exit 1
 [ "$got" = "src/app.py " ] || { echo "FAIL: pull request adding foo.sh to the list gave other files: $got" >&2; fail=1; }
 got=$(REPO=owner/repo bash ./harness-files.sh --other 8) || exit 1
 [ -z "$got" ] || { echo "FAIL: pull request adding and listing only foo.sh is not harness-only; other files: $got" >&2; fail=1; }
