@@ -85,11 +85,21 @@ function file(path) {
 }
 
 function cli([action, agents, ...args]) {
-  if (action === 'select' && [3, 5].includes(args.length)) {
-    const [path, provider, axis, model, effort] = args
+  if (action === 'select' || action === 'launch') {
+    const [path, provider, axis, ...settings] = args
+    const id = action === 'launch' ? settings.shift() : undefined
+    if (args.length < 3 || ![0, 2].includes(settings.length) || (action === 'launch' && !id)) {
+      throw Error('Invalid reviewer arguments.')
+    }
+    const [model, effort] = settings
     const saved = path === '-' ? plan(agents, null, []) : file(path)
     const explicit = model === undefined ? undefined : { model, effort }
-    console.log(JSON.stringify(select(saved, agents, provider, axis, explicit)))
+    if (action === 'select') {
+      console.log(JSON.stringify(select(saved, agents, provider, axis, explicit)))
+      return
+    }
+    const { session, observed } = JSON.parse(readFileSync(0, 'utf8'))
+    console.log(confirm.launch(saved, agents, { provider, axis, id, explicit }, session, observed))
     return
   }
   if (action === 'verify' && args.length <= 2) {
