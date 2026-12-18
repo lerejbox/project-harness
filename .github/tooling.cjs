@@ -131,7 +131,7 @@ function check(dir,stage,run) {
         const text = read(name).trim()
         if (!text) throw Error()
         if (lang === 'python' && feature === 'boundaries' && name === config && pythonRoot(text) !== 'tests')
-          files = paths.filter(f => !(f.startsWith('tests/') && catalogue.python.test.test(f)))
+          files = paths.filter(f => !f.startsWith('tests/'))
         if (extras.includes(name)) {
           if (!Array.isArray(JSON.parse(text))) throw Error()
         } else if (name.endsWith('.json')) {
