@@ -112,6 +112,9 @@ case "$1" in
   repo) exit 99 ;;
   label)
     if [ "${GH_STUB_CHANGE:-}" = late ]; then echo mine > .github/private.txt; fi
+    if [ "${GH_STUB_CHANGE:-}" = after-labels ] && [ "$2 $3" = "create two-way-door" ]; then
+      git symbolic-ref HEAD refs/heads/moved || exit 1
+    fi
     case "${GH_STUB_EDIT:-}" in
       .github/harness-choices|.github/reviewer-settings|scripts/check) echo '# local edit' >> "$GH_STUB_EDIT" || exit 1 ;;
     esac
@@ -318,6 +321,9 @@ require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
   fs.appendFileSync(path.join(__dirname,'npm.log'),op+'\n')
   if (op === 'ci' && process.env.EDIT_DURING_CI)
     fs.appendFileSync(path.join(cwd,process.env.EDIT_DURING_CI),'# local edit\n')
+  if (op === 'ci' && process.env.MOVE_ORIGIN_DURING_CI === 'yes')
+    require('node:child_process').execFileSync('git',
+      ['remote','set-url','origin',path.resolve(cwd,'../remotes/other.git')],{cwd})
   return {status:0}
 }
 JS
@@ -473,6 +479,24 @@ JS
   if [ -n "$(git ls-remote origin)" ]; then echo "Published an edit made during npm ci" >&2; exit 1; fi
   grep -Fq 'scripts/bug-review' "$work/ts-output"
   if grep -Eq 'dispatches|label create' "$GH_LOG"; then exit 1; fi
+
+  # A destination change must stop the next repository write, including on reruns.
+  empty_clone movedorigin
+  cd "$work/movedorigin"
+  : > "$GH_LOG"
+  if MOVE_ORIGIN_DURING_CI=yes install_ts v9.8.7 >"$work/ts-output" 2>&1; then exit 1; fi
+  grep -Fq 'branch or origin changed' "$work/ts-output"
+  if grep -Eq 'label create|api -X PUT|dispatches' "$GH_LOG"; then
+    echo "Changed repository settings after origin moved during npm ci" >&2
+    exit 1
+  fi
+  cd "$work/tsplan"
+  git branch moved
+  : > "$GH_LOG"
+  if GH_STUB_CHANGE=after-labels bash scripts/setup --yes --dependabot yes >"$work/ts-output" 2>&1; then exit 1; fi
+  grep -Fq 'branch or origin changed' "$work/ts-output"
+  grep -Fq 'label create two-way-door' "$GH_LOG"
+  if grep -Fq 'api -X PUT' "$GH_LOG"; then exit 1; fi
 
   # Switching from Decide later to Types changes both kinds of file.
   empty_clone delayed
