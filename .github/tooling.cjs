@@ -159,7 +159,12 @@ function local({lang,feature,packages,config,files}) {
     if (p.status !== 0) throw new CheckFailed()
     return p.stdout
   }
-  if (!files.length) {
+  if (!files.length && pkg === 'ruff') {
+    invoke(feature === 'format' ? 'format' : 'check','--config',config,
+      ...(feature === 'format' ? ['--check'] : []),'--stdin-filename','empty.py','-')
+    return {packages:installed,files:[],exit:0}
+  }
+  if (!files.length && pkg !== 'typescript') {
     invoke('--version')
     return {packages:installed,files:[],exit:0}
   }
