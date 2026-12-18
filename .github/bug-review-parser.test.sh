@@ -108,6 +108,11 @@ check_reports() {
     check 'review status alone' "$prefix Not reviewed." incomplete
     check 'partial scope' "$prefix I reviewed only README.md." incomplete
     check 'unreviewed Windows path' "$prefix Could not inspect src\My File.ts." incomplete
+    check 'drive colon in review target' "$prefix Could not inspect \`C:\repo\app.py\` because the diff was truncated." incomplete
+    check 'verification of a bug is not a limitation' "$prefix I verified that importing an empty file deletes existing records." '1 finding'
+    check 'quoted product file' "$prefix Cannot read \`config.json\` because the loader resolves it relative to the working directory." '1 finding'
+    check 'negative coverage with an auxiliary' "$prefix I have not reviewed the diff." incomplete
+    check 'two locations on one line' "$prefix Missing guard. app.py:2 (important):" format
     check 'missing scanner output' "$prefix No findings are displayed when the scanner returns a single match." '1 finding'
     check 'a path identifies review scope' "$prefix Could not inspect app.py." incomplete
     check 'reason after a path' "$prefix Could not inspect app.py because the diff was truncated." incomplete
