@@ -12,11 +12,8 @@ if [ -f "$here/.github/harness-version" ]; then
   echo "setup.test.sh: skipped; it tests the project-harness template, and this is a project set up from it."
   exit 0
 fi
-# A git hook exports these; inherited, they point the test repos' git commands at this repo.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
-
 setup="$here/scripts/setup"
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -37,8 +34,13 @@ check_edit_rules() {
 }
 
 # Git with no user or system config, so results do not depend on this machine.
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$work/gitconfig"
-git config --file "$work/gitconfig" init.defaultBranch main
+. "$here/.github/offline.sh" "$work" || exit 1
+# Interactive setup detects a project by looking up from its working directory.
+if git -C "$work" rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo "offline: choose a TMPDIR outside any Git worktree." >&2
+  exit 1
+fi
+git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main || exit 1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 
 # The template: the harness as it is in this checkout, committed in a repo of its own.
@@ -61,7 +63,7 @@ export HARNESS_TEMPLATE_DIR="$template" HARNESS_SETUP_NO_INSTALL=1
 bin="$work/bin"
 mkdir -p "$bin" "$work/remotes"
 export GH_LOG="$work/gh.log" GH_REMOTES="$work/remotes"
-cat > "$bin/gh" <<'STUB'
+cat > "$bin/gh" <<'STUB' || exit 1
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$1" in
@@ -132,10 +134,12 @@ JSON
 esac
 exit 0
 STUB
-for tool in gitleaks semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
-printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude"
-chmod +x "$bin"/*
+tools=(gitleaks semgrep uv npm npx)
+for tool in "${tools[@]}"; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool" || exit 1; done
+printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude" || exit 1
+chmod +x "$bin"/* || exit 1
 export PATH="$bin:$PATH"
+(cd "$work" && offline_tools "$bin" gh "${tools[@]}" claude) || exit 1
 
 # A new project, every answer given as a flag. Prints setup's output; returns its exit code.
 new_project() { # name, then any extra flags
@@ -283,10 +287,11 @@ bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   for name in claude claude.exe codex codex.exe; do [ -e "$dir/$name" ] && continue 2; done
   printf '%s:' "$dir"
 done)
-mkdir -p "$work/no-agent" "$work/codex"
-for tool in gh gitleaks uv npm npx; do cp "$bin/$tool" "$work/no-agent/$tool"; done
-printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/codex/codex"
-chmod +x "$work/codex/codex"
+mkdir -p "$work/no-agent" "$work/codex" || exit 1
+for tool in gh "${tools[@]}"; do cp "$bin/$tool" "$work/no-agent/" || exit 1; done
+(cd "$work" && PATH="$work/no-agent:$bare_path" offline_tools "$work/no-agent" gh "${tools[@]}") || exit 1
+printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/codex/codex" || exit 1
+chmod +x "$work/codex/codex" || exit 1
 out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project codexonly) || fail "setup refused Codex without Claude Code: $out"
 out=$(PATH="$work/no-agent:$bare_path" new_project noagent) && fail "setup went ahead with neither Claude Code nor Codex"
 echo "$out" | grep -q "Claude Code 2.1.333 or later, or Codex" || fail "setup did not name both agents when neither is installed: $out"
