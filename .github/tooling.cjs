@@ -268,7 +268,8 @@ function local({lang,feature,packages,config,files}) {
   const reported = lines => lines.filter(Boolean).map(f => path.relative('.',f).split(path.sep).join('/'))
   let covered = files
   if (py && feature === 'tests') {
-    const collected = invoke('--collect-only','-q',...inputs)
+    // pyproject.toml already requests -q. A second -q hides the collected test IDs.
+    const collected = invoke('--collect-only',...inputs)
     covered = reported(collected.split(/\r?\n/).filter(l => l.includes('::')).map(l => l.split('::')[0]))
     invoke('-q',...inputs)
   } else if (py && feature === 'types') {
