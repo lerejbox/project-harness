@@ -25,12 +25,30 @@ function valid(value, rule) {
   throw Error('Unsupported declaration schema')
 }
 
+// JSON.parse keeps the last of repeated keys. Each colon outside a string
+// in valid JSON must still have one corresponding property after parsing.
+function parseDeclaration(text) {
+  let retained = 0
+  const value = JSON.parse(text, (_, item) => {
+    if (item && typeof item === 'object' && !Array.isArray(item)) retained += Object.keys(item).length
+    return item
+  })
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    if (quoted && text[i] === '\\') i++
+    else if (text[i] === '"') quoted = !quoted
+    else if (!quoted && text[i] === ':') retained--
+  }
+  if (retained !== 0) throw Error('Duplicate keys')
+  return value
+}
+
 function report() {
   let review
   try {
-    review = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw))
+    review = parseDeclaration(new TextDecoder('utf-8', { fatal: true }).decode(raw))
   } catch {
-    return reject('format error. Expected a JSON declaration.')
+    return reject('format error. Expected a JSON declaration with unique keys.')
   }
   if (agent === 'claude') {
     if (review?.type !== 'result' || review.is_error !== false || review.subtype !== 'success' ||
