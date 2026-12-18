@@ -469,6 +469,35 @@ HOOK
 )
 [ "$?" = 0 ] || fail "changed reviewer choice reached push or lacked a diagnosis"
 
+# Verify saved choices before applying any edits, including a valid-looking replacement.
+(
+  set -e -o pipefail
+  trap 'echo "Saved reviewer regression at line $LINENO" >&2' ERR
+  new_project fixed --agents claude --reviewer claude=sample:high --required-checks no >"$work/reviewer-output"
+  cd "$work/fixed"
+  git show HEAD:.github/reviewer-settings | grep -x claude=sample:high >/dev/null
+  echo claude=session > .github/reviewer-settings
+  for issue in changed missing unmarked; do
+    case "$issue" in
+      missing) rm .github/reviewer-settings ;;
+      unmarked)
+        git show HEAD:.github/harness-choices | sed '/^reviewer/d' > .github/harness-choices ;;
+    esac
+    for action in --verify --yes; do
+      if bash scripts/setup "$action" >"$work/reviewer-output" 2>&1; then exit 1; fi
+      grep -q 'reviewer-settings' "$work/reviewer-output"
+    done
+    if [ "$issue" = changed ]; then grep -qx claude=session .github/reviewer-settings
+    else [ ! -e .github/reviewer-settings ]; fi
+  done
+  # A release that never recorded reviewers inherits the session on its next setup.
+  git commit -qam "Fixture without reviewer settings"
+  bash scripts/setup --yes >"$work/reviewer-output" 2>&1
+  grep -qx reviewers=1 .github/harness-choices
+  printf 'claude=session\n' | cmp - .github/reviewer-settings
+)
+[ "$?" = 0 ] || fail "verification, repair or migration of saved reviewers"
+
 for record in .github/harness-version .github/workflows/check.yml scripts/setup \
     .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh \
     .github/reviewer.cjs .github/reviewer-settings; do
