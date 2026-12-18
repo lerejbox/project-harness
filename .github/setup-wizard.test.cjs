@@ -10,6 +10,23 @@ function choose(input, args = ['new','v9.8.7','field-notes','','main']) {
   })
 }
 
+test('editing a terminal answer keeps the question on the line', () => {
+  // Give readline terminal input through a pipe so the test works in CI.
+  const tty = `
+    process.stdin.isTTY = process.stderr.isTTY = true
+    process.stdin.setRawMode = () => {}
+    process.stderr.columns = 80
+    require(process.argv[1])
+  `
+  const r = spawnSync(process.execPath, ['-e', tty, file, 'new', 'v9.8.7', 'notes', '', 'main'], {
+    input: 'Notess\x7f\r/quit\r', encoding: 'utf8', timeout: 5000,
+    env: {...process.env, TERM: 'xterm', NO_COLOR: '1'}
+  })
+  assert.equal(r.status, 2, r.stderr)
+  assert.match(r.stderr, /Name \[notes\]  > Notes(?!s)/)
+  assert.equal(r.stdout, '')
+})
+
 test('one approval produces an explicit, editable plan for a new project', () => {
   const r = choose(['', 'Keep field notes.', '2', '', '4', '', '3', '2', 'yes'])
   assert.equal(r.status, 0, r.stderr)
