@@ -2,7 +2,9 @@
 // Prompts go to the terminal. The installer receives a plan only after confirmation.
 const readline = require('node:readline')
 const {stdin, stderr: screen} = process
-const [mode, release, name, description, branch] = process.argv.slice(2)
+const [mode, release, name, description, branch, selected, savedSkills, hook, rules, alerts,
+  doors, savedPolicy, claude, codex] = process.argv.slice(2)
+const rerun = mode === 'reconfigure'
 const terminal = Boolean(stdin.isTTY && screen.isTTY)
 const color = terminal && !process.env.NO_COLOR
 const paint = (seq, s) => color ? '\x1b[' + seq + 'm' + s + '\x1b[0m' : s
@@ -163,11 +165,31 @@ function plan() {
   }
 }
 
+function restore() {
+  const a = ['claude','codex','both'].indexOf(selected)
+  const policy = JSON.parse(savedPolicy)
+  const prior = savedSkills === 'none' ? [] : savedSkills.split(',')
+  const language = langNames.findIndex(group => group.length === policy.languages.length &&
+    group.every(item => policy.languages.includes(item)))
+  if (a < 0 || language < 0 || ![hook,rules,alerts].every(x => ['yes','no'].includes(x)) ||
+      !prior.every(name => skills.some(([label]) => name === label))) throw Error('Unknown settings')
+  cfg.agents = [a]
+  cfg.skills = prior.map(name => skills.findIndex(([label]) => label === name))
+  cfg.protections = [hook,rules,alerts].flatMap((value,i) => value === 'yes' ? [i] : [])
+  cfg.languages = [language]
+  cfg.features = ['format','lint','types','tests'].flatMap((key,i) => policy.features[key] ? [i] : [])
+  cfg.boundaries = policy.boundaries || []
+  cfg.commit = policy.commit
+  cfg.doors = doors
+  cfg.reviewers = {claude: claude || 'session', codex: codex || 'session'}
+}
+
 async function main() {
   line(title('Project Harness') + '    ' + release)
-  line('  ' + name + '   ' + branch + '   empty clone')
+  line('  ' + name + '   ' + branch + (rerun ? '   saved choices' : '   empty clone'))
   line('  Enter keeps a bracketed answer. Type /quit to cancel.')
-  for (let i = 1; i <= 5; i++) await edit(i)
+  if (rerun) restore()
+  else for (let i = 1; i <= 5; i++) await edit(i)
   for (;;) {
     section('6', 'Review your choices')
     display('1  Project', cfg.name)
@@ -184,10 +206,12 @@ async function main() {
       display('   Run checks', cfg.commit ? 'Before commits and in CI' : 'In CI')
       line('  Setup will download the selected tools and their dependencies.')
     }
-    line('\n  Setup will push one commit to origin/' + branch + ' and wait for Check.')
-    const answer = (await ask('Enter 1–5 or A to edit or yes to install', 'no')).toLowerCase()
+    if (rerun) line('\n  Setup will apply your settings and leave file changes for review.')
+    else line('\n  Setup will push one commit to origin/' + branch + ' and wait for Check.')
+    const answer = (await ask('Enter 1–5 or A to edit or yes to ' + (rerun ? 'apply' : 'install'), 'no')).toLowerCase()
     if (answer === 'yes' || answer === 'y') break
-    if (/^[1-5]$/.test(answer)) await edit(Number(answer))
+    if (rerun && answer === '3') line('  A rerun keeps the installed skills. Review skill changes separately.')
+    else if (/^[1-5]$/.test(answer)) await edit(Number(answer))
     else if (answer === 'a') await advanced()
     else if (['no', 'n'].includes(answer)) throw cancel
     else line('  Choose 1–5, A, yes or no.')
