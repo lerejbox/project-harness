@@ -157,6 +157,42 @@ test('large type checks retain one project and reject late snapshot changes',t=>
   assert.deepEqual(calls,[files,files])
 })
 
+for(const lang of ['python','typescript']) test('large lint inputs require every file in '+lang,t=>{
+  const py=lang==='python'
+  const files=longPaths(py?'.py':'.ts')
+  const {dir,put,git}=project(t,choices([lang],'lint'),files)
+  if(py) {
+    for(const name of ['ruff.toml','pyproject.toml','uv.lock']) put(name)
+  } else {
+    const deps=['eslint','@eslint/js','typescript-eslint','typescript']
+    put('eslint.config.js')
+    put('package.json',JSON.stringify({devDependencies:Object.fromEntries(deps.map(p=>[p,'*']))}))
+    put('package-lock.json',JSON.stringify({packages:Object.fromEntries(deps.map(p=>['node_modules/'+p,{version:'1'}]))}))
+    for(const name of deps) put('node_modules/'+name+'/package.json',JSON.stringify({name,version:'1',bin:'stub.cjs'}))
+  }
+  git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
+  put('inert.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(args.join(' ').length>32000 || !args.includes('--config')) throw Error()
+      const inputs=args.filter(a=>a.startsWith('./'))
+      if(!args.includes('--show-files')) console.log(JSON.stringify(inputs))
+      const rows=inputs.filter(f=>f!==process.env.OMIT)
+      return {status:0,stdout:args.includes('ruff') ? rows.join('\\n') : JSON.stringify(rows.map(filePath=>({filePath})))}
+    }
+  `)
+  const run=(stage,omit='')=>require('node:child_process').spawnSync(process.execPath,
+    ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],
+    {cwd:dir,encoding:'utf8',env:{...process.env,OMIT:omit}})
+  for(const stage of ['commit','ci']) {
+    const clean=run(stage)
+    assert.equal(clean.status,0,clean.stderr)
+    assert.deepEqual(clean.stdout.trim().split(/\r?\n/).flatMap(line=>JSON.parse(line)),files.map(f=>'./'+f))
+  }
+  assert.match(run('commit','./'+files.at(-1)).stderr,/lint: incomplete file coverage/)
+})
+
 test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
   const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
   const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
