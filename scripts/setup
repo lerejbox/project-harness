@@ -1133,7 +1133,7 @@ apply_choices() {
   previous_language=$(current_language)
   set_language
   write_agents_md
-  [ "$mode" = new ] || activate_hooks
+  [ -n "$release" ] || activate_hooks
   [ "$wizard" = yes ] || agent_trust
   if [ -n "$release" ] && { [ -z "$previous_language" ] || [ "$previous_language" = catalogue ]; } && [ -n "$(current_language)" ]; then
     local file hash
@@ -1652,6 +1652,7 @@ reconfigure() {
   if [ -n "$release" ]; then
     save_selection
     verify_reviewers "$agents" "$reviewer_plan"
+    activate_hooks
   fi
   after=$(worktree_tree)
   verify
