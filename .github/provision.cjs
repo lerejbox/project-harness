@@ -256,7 +256,7 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
   const saved=JSON.parse(previous.get(receipt)??'{}')
   const inactive={}
   const retained=[]
-  const environments=[]
+  const environments={}
   for (const [lang,folder,manifest,lockfile] of [
     ['python','.venv','pyproject.toml','uv.lock'],
     ['typescript','node_modules','package.json','package-lock.json']
@@ -280,9 +280,9 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
       }
     }
     const info=fs.lstatSync(target(folder),{throwIfNoEntry:false})
-    if (info && (!info.isDirectory() || read(marker)!==identity || (!old[lang] && owner!==name)))
+    if (info && (!info.isDirectory() || read(marker)!==identity))
       throw Error('Move the existing '+folder+' environment before preparing tools.')
-    environments.push({folder,marker,identity})
+    environments[lang]={folder,marker,identity}
   }
   const next=managed(selected)
   const paused={}
@@ -340,7 +340,7 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
       if (equal(old.python?.packages,packages)) files['pyproject.toml']=before
     }
     lock('pyproject.toml','uv.lock','uv','lock',...offline)
-    if (selected.python) restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
+    if (selected.python) restore.push([environments.python,'uv','sync',...offline,'--locked','--no-install-project'])
   }
   function prepareTypescript() {
     const before=previous.get('package.json')
@@ -357,7 +357,7 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
     files['package.json']=before && equal(pkg,JSON.parse(before)) ? before : json(pkg)
     const flags=[...offline,'--ignore-scripts','--no-audit','--no-fund']
     lock('package.json','package-lock.json','npm','install','--package-lock-only',...flags)
-    if (selected.typescript) restore.push(['npm','ci',...flags])
+    if (selected.typescript) restore.push([environments.typescript,'npm','ci',...flags])
   }
   try {
     preparePython()
@@ -390,8 +390,10 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
     try {
       for (const [file,text] of Object.entries(files))
         if (file!==policy && file!==receipt) replace(file,text)
-      if (!prepareOnly) for (const args of restore) command(dir,...args)
-      for (const {folder,marker,identity} of environments) {
+      // Each restore owns its directory even when a later command fails and
+      // the new policy and manifests roll back.
+      if (!prepareOnly) for (const [{folder,marker,identity},...args] of restore) {
+        command(dir,...args)
         if (!fs.lstatSync(target(folder),{throwIfNoEntry:false})?.isDirectory()) continue
         if (read(marker)===null) fs.writeFileSync(target(marker),identity,{flag:'wx'})
       }
