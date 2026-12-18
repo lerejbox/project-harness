@@ -88,6 +88,19 @@ test('Decide later installs nothing and CI flags newly committed Python or TypeS
   assert.doesNotMatch(r.stderr, /download the selected tools/)
 })
 
+test('turning off language tools is explicit and stays off on a rerun', () => {
+  const off = {languages: [], features: {format: false, lint: false, types: false, tests: false},
+    commit: false, boundaries: []}
+  const saved = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex', 'none',
+    'yes', 'yes', 'no', 'none', JSON.stringify(off), '', 'session']
+  for (const r of [choose(['', 'Keep notes.', '2', '', '5', '', 'yes']), choose(['4', '', 'yes'], saved)]) {
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1]), off)
+    assert.match(r.stderr, /Review your choices[\s\S]*Language +Off/)
+    assert.doesNotMatch(r.stderr, /Review your choices[\s\S]*(CI will fail|download the selected tools)/)
+  }
+})
+
 test('owners see what protections do before confirming new or saved choices', () => {
   const saved = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex', 'none',
     'yes', 'yes', 'no', 'none', JSON.stringify({languages: [], features: {}, commit: false}), '', 'session']
