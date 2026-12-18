@@ -984,6 +984,8 @@ install_release() {
     selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
   done
   load_release
+  [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
+    die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   (set -o pipefail
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
