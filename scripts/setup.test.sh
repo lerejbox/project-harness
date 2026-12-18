@@ -444,6 +444,24 @@ JS
     if [ "$project" = tsmissing ]; then [ ! -e AGENTS.md ]; else git rev-parse --verify HEAD >/dev/null; fi
   done
 
+  # Switching from Decide later to Types changes both kinds of file.
+  empty_clone delayed
+  cd "$work/delayed"
+  policy='{"languages":[],"commit":false,"features":{"format":false,"lint":false,"types":true,"tests":false}}' \
+    install_ts v9.8.7 >"$work/ts-output"
+  bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output"
+  {
+    git diff --name-only HEAD
+    git ls-files --others --exclude-standard
+  } | LC_ALL=C sort >"$work/changed"
+  bash .github/harness-files.sh --other <"$work/changed" >"$work/application"
+  diff -u <(printf '%s\n' .gitignore package-lock.json package.json) "$work/application"
+  bash .github/harness-files.sh <"$work/changed" | grep -Fxq tsconfig.json
+  grep -Fq 'separate pull requests' "$work/ts-output"
+  grep -Fq '.gitignore package-lock.json package.json' "$work/ts-output"
+  grep -Fq 'before enabling' "$work/ts-output"
+  git diff --cached --quiet
+
   # Unicode display names survive catalogue setup and switching the checks off.
   empty_clone unicode
   cd "$work/unicode"
