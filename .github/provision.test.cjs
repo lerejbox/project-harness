@@ -502,3 +502,22 @@ test('boundaries install only selected settings and retire unchanged files on op
   apply(c)
   assert.deepEqual(fs.readdirSync(dir),before)
 })
+
+test('verification allows only explicit Python ignore_imports in the cycle contract',t=>{
+  const {dir,apply,read}=fixture(t)
+  const file='.importlinter'
+  const write=text=>fs.writeFileSync(path.join(dir,file),text)
+  apply({...policy(['python']),boundaries:['python']})
+  const edited=read(file).replace('# ignore_imports =\n#     app.store -> app.ui',
+    'ignore_imports =\n    app.store -> app.ui\n    app.ui.view -> app.store')
+  write(edited)
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  assert.ok(result.stdout.split(/\r?\n/).includes(file))
+  for (const invalid of [edited.replace('acyclic_siblings','layers'),
+      edited.replace('app.store ->','app.* ->'),edited.replace(' -> ',' => '),
+      edited+'\nunmatched_ignore_imports_alerting = none\n']) {
+    write(invalid)
+    assert.match(verify(dir).stderr,/\.importlinter/)
+  }
+})
