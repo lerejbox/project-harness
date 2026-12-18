@@ -102,6 +102,21 @@ function snapshot(dir, stage) {
   return {jobs,unsupported:working ? [] : [...unsupported],read,git,revision}
 }
 class CheckFailed extends Error {}
+// Leave room for quoting, executable paths and fixed arguments on Windows.
+function* batches(paths) {
+  let batch = [], size = 0
+  for (const file of paths) {
+    const cost = file.length + 3
+    if (batch.length && size + cost > 12000) {
+      yield batch
+      batch = []
+      size = 0
+    }
+    batch.push(file)
+    size += cost
+  }
+  if (batch.length) yield batch
+}
 const pythonRoot = text => /^root_package\s*=\s*(\w+)\s*$/m.exec(text)?.[1]
 function check(dir,stage,run) {
   const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage)
@@ -281,8 +296,11 @@ function local({lang,feature,packages,config,files}) {
     const report = JSON.parse(invoke('--project',config,'--outputjson',...inputs))
     if (report.summary?.filesAnalyzed !== files.length) covered = []
   } else if (py && feature === 'format') {
-    covered = files.filter(file => /^1 file already formatted$/m.test(
-      invoke('format','--config',config,'--check','./'+file)))
+    for (const batch of batches(inputs)) {
+      const summary = invoke('format','--config',config,'--check',...batch).trim()
+      const noun = batch.length === 1 ? 'file' : 'files'
+      if (summary !== batch.length+' '+noun+' already formatted') covered = []
+    }
   } else if (py) {
     covered = reported(invoke('check','--config',config,'--show-files',...inputs).split(/\r?\n/))
     invoke('check','--config',config,...inputs)
