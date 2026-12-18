@@ -166,7 +166,7 @@ done
 # Only an exact changed path can resolve an otherwise ambiguous bare location.
 mkdir -p "$repo/my dir" "$repo/src"
 paths=('my file.ts' 'my long file.ts' 'my dir/app.py' 'src/my long file.ts'
-       'src/My File.ts' 'My File.ts' 'cost $HOME [1].ts')
+       'src/My File.ts' 'Another File.ts' 'cost $HOME [1].ts')
 report=
 for file in "${paths[@]}"; do
   printf 'x\n' > "$repo/$file"
