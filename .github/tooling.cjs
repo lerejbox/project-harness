@@ -55,8 +55,13 @@ function snapshot(dir, stage) {
   const files = {python:[],typescript:[]}
   const unsupported = new Set()
   for (const file of list.split('\0').filter(Boolean)) {
-    if (rules.some(r => ('/'+file+(r.endsWith('/')?'': '/')).includes('/'+r+(r.endsWith('/')?'':'/')) &&
-        (r.endsWith('/') || file === r || file.endsWith('/'+r)))) continue
+    if (rules.some(rule => {
+      if (rule.endsWith('/')) return ('/'+file).includes('/'+rule)
+      const star = rule.indexOf('/*.')
+      if (star < 0) return ('/'+file).endsWith('/'+rule)
+      return ('/'+path.posix.dirname(file)).endsWith('/'+rule.slice(0,star)) &&
+        file.endsWith(rule.slice(star+2))
+    })) continue
     if (/(^|\/)(vendor|vendored|third_party|node_modules|dist|coverage|generated|__generated__|\.venv)\/|\.generated\./i.test(file)) continue
     const lang = Object.keys(catalogue).find(l => catalogue[l].source.test(file))
     if (lang) files[lang].push(file)
