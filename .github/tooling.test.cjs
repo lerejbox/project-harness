@@ -232,3 +232,16 @@ test('a reported violation differs from a tool that could not start',t=>{
   assert.match(result.stderr,/typescript types: execution failed/)
   assert.doesNotMatch(result.stderr,/private|unavailable/)
 })
+
+test('01-glob excludes only direct harness matches at any depth',t=>{
+  const {dir,put,git}=project(t,choices([], 'lint'),[])
+  put('.github/harness-paths','.github/\nchecks/*.tool.py\n')
+  put('lib/checks/run.tool.py')
+  git('add','.')
+  assert.deepEqual(check(dir,'commit'),[])
+  git('-c','user.name=t','-c','user.email=t@example.org','commit','-qm','rules')
+  assert.deepEqual(check(dir,'ci'),[])
+  put('lib/checks/src/app.tool.py')
+  git('add','.')
+  assert.throws(()=>check(dir,'commit'),/python.*lint/)
+})
