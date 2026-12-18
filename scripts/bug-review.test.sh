@@ -161,7 +161,10 @@ for agent in claude codex; do
   for location in 'app.py:1 — important —' 'app.py:1 (important):'; do
     for status in 'I could not run this review, so there are no findings.' \
         'I could not read app.py.' 'I could not read `app.py` because the diff was truncated.' \
-        'I skipped one file.'; do
+        'I skipped one file.' \
+        'I could not review part of the diff.' \
+        'I could not read `./app.py` because the diff was truncated.' \
+        'I could not review the diff because only the first page is shown here.'; do
       REPORT="$location $status" expect "$agent" nonzero report 'incomplete review'
     done
     expect_report "$agent" "$location I only get the first row when exporting two records." '1 finding'
