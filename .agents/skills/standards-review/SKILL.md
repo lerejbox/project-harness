@@ -107,7 +107,9 @@ Require a report or skip record for each assignment before aggregating. Append t
 
 Completed Standards and Issue reports require findings or an explicit statement of no findings.
 
-**Combined Bug brief.** Give the reviewer the pinned diff command, `REVIEW.md` for the Bug section alone and the severity definitions from the Codex brief in `scripts/bug-review`. Stop on missing or empty inputs. Require location, severity, trigger and impact per finding, or explicit no findings. Allow at most 15 minutes for the combined review.
+**Combined Bug brief.** Require the project’s `REVIEW.md` at the pinned head. In Codex use that text. In Claude Code use `git show origin/HEAD:REVIEW.md` even for a child branch (prefix with `MSYS_NO_PATHCONV=1` in Git Bash). Stop before launch for any missing, unreadable or blank required brief.
+
+Supply that scope for the Bug section alone, the pinned diff command and the severity definitions from the Codex brief in `scripts/bug-review`. Require location, severity, trigger and impact per finding, or explicit no findings. Allow at most 15 minutes for the combined review.
 
 **Standards sub-agent prompt** should include:
 
