@@ -35,6 +35,12 @@ check_reports() {
   check 'summary before completion' $'No findings.\nReview complete.' 'no findings'
   check 'same line completion' 'No findings. Review complete.' 'no findings'
   check 'same line completion first' 'Review complete. No findings.' 'no findings'
+  check 'marker with supporting summary' '(none). No findings.' 'no findings'
+  check 'summary with supporting marker' 'No issues found. (none)' 'no findings'
+  check 'related sentences on one line' 'Review complete. (none). No findings.' 'no findings'
+  check 'unsupported trailing claim' '(none). No findings. I skipped a file.' reject
+  check 'duplicate markers on one line' '(none). (none)' contradictory
+  check 'marker, summary and a finding' $'(none). No findings.\napp.py:1 (nit): typographical error.' contradictory
   check 'unknown text after summary' 'Review complete. No findings. Probably.' reject
   check 'text after same line completion' 'No findings. Review complete. I skipped a file.' reject
   check 'same line completion with a finding' $'No findings. Review complete.\napp.py:1 (nit): missing key.' contradictory
