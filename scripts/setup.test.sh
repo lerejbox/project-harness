@@ -21,6 +21,15 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
+check_edit_rules() {
+  local settings="$1/.claude/settings.json"
+  if grep -E '"(Edit|Write)([(]|")' "$settings"; then
+    fail "$settings gained a harness edit rule"
+  elif [ "$?" -ne 1 ]; then
+    fail "could not check $settings"
+  fi
+}
+
 # Git with no user or system config, so results do not depend on this machine.
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$work/gitconfig"
 git config --file "$work/gitconfig" init.defaultBranch main
@@ -140,7 +149,7 @@ for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Se
 done
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
-grep -Eq '"(Edit|Write)([(]|")' "$repo/.claude/settings.json" && fail "new project gained a harness edit rule"
+check_edit_rules "$repo"
 for rule in pull_request non_fast_forward deletion required_status_checks; do
   grep -q "\"type\": \"$rule\"" "$GH_LOG.rules" || fail "missing default branch rule $rule"
 done
@@ -374,8 +383,8 @@ has_tool_set() {
   for file in $3; do
     case "$file" in package.json | pyproject.toml) continue ;; esac
     grep -qxF "$file" "$repo/.github/harness-paths" || fail "$language: $file is not in .github/harness-paths"
-    grep -qF "Edit(**/$file)" "$repo/.claude/settings.json" && fail "$language: setup added an edit rule for $file"
   done
+  check_edit_rules "$repo"
   grep -qF -- "$4" "$repo/scripts/check" || fail "$language: scripts/check does not run: $4"
   grep -qF -- "$5" "$repo/.github/workflows/check.yml" || fail "$language: check.yml does not run: $5"
   grep -qF -- "$6" "$repo/.githooks/pre-commit" || fail "$language: the commit hook does not run: $6"
@@ -444,8 +453,6 @@ else
   [ "$(git -C "$repo" branch --show-current)" = adopt-harness ] || fail "setup --existing did not work on an adopt-harness branch"
   [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
-  jq -e '.permissions.allow | index("Bash(npm test)")' "$repo/.claude/settings.json" >/dev/null 2>&1 \
-    || fail "existing: the project's own allow rule was lost from .claude/settings.json"
   jq -e '.permissions == {"allow":["Bash(npm test)"],"ask":["Edit(private/**)"]}' "$repo/.claude/settings.json" >/dev/null 2>&1 \
     || fail "existing: setup changed the project's permissions"
   grep -q "git-guardrail.sh" "$repo/.claude/settings.json" || fail "existing: .claude/settings.json did not gain the git guardrail hook"

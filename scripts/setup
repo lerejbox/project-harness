@@ -468,11 +468,6 @@ append_missing_lines() { # file, line...
   for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
 }
 
-# Include project check settings in the pull request review.
-protect() {
-  append_missing_lines .github/harness-paths "$1"
-}
-
 # Runs a check clean, then with a planted violation, which it must catch.
 prove() { # label, command, file, content
   bash -c "$2" >/dev/null 2>&1 || die "$1 fails before any violation is planted. Run it to see why: $2"
@@ -530,8 +525,7 @@ EOF
   printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
   formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" | insert_after .githooks/pre-commit "$hook_marker"
   append_missing_lines .gitignore ".venv/" "__pycache__/"
-  protect ruff.toml
-  protect pyrightconfig.json
+  append_missing_lines .github/harness-paths ruff.toml pyrightconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing ruff, basedpyright and pytest with uv..."
   uv add --quiet --dev basedpyright pytest ruff || die "uv could not install the Python tools."
@@ -595,9 +589,7 @@ EOF
   formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx'" |
     insert_after .githooks/pre-commit "$hook_marker"
   append_missing_lines .gitignore "node_modules/"
-  protect .prettierrc.json
-  protect eslint.config.js
-  protect tsconfig.json
+  append_missing_lines .github/harness-paths .prettierrc.json eslint.config.js tsconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing prettier, eslint, typescript and vitest with npm..."
   npm install --silent --save-dev @eslint/js eslint prettier typescript typescript-eslint vitest ||
@@ -730,7 +722,7 @@ $uv_ci_step"
   [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker"
   for config in ruff.toml .ruff.toml pyrightconfig.json mypy.ini eslint.config.js eslint.config.mjs eslint.config.cjs \
     .eslintrc.json .eslintrc.js .eslintrc.cjs tsconfig.json .prettierrc .prettierrc.json prettier.config.js; do
-    [ -f "$config" ] && protect "$config"
+    [ -f "$config" ] && append_missing_lines .github/harness-paths "$config"
   done
   say "Tools: scripts/check now runs:$found."
   say "  Tools setup does not recognise stay unwired; add them under \"Project checks\" in scripts/check."
@@ -770,7 +762,7 @@ adopt_existing() {
   say ""
   say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
   say "Then run bash scripts/setup again to require the checks before merging."
-  say "Have Claude Code or Codex reconcile harness files in a separate pull request for owner approval."
+  say "For remaining harness changes, follow 'Harness issue' in docs/agents/issue-tracker.md."
   say "It is agent work, so review its pull request line by line."
 }
 
