@@ -265,13 +265,17 @@ out=$(cd "$opt" && bash scripts/setup --verify --capabilities 3>"$work/current" 
   fail "verification of saved choices failed"
 cmp -s "$work/changed" "$work/current" || fail "read-only verification changed the capability record"
 
-empty_clone missingrecord
-echo '.github/harness-version' >> "$work/missingrecord/.git/info/exclude"
-: > "$GH_LOG"
-out=$(cd "$work/missingrecord" && bash "$setup" --new --release v9.8.7 --yes --required-checks no 2>&1) &&
-  fail "pushed without committed release provenance"
-grep -q 'harness-version' <<< "$out" && ! grep -q 'dispatches' "$GH_LOG" &&
-  [ -z "$(git -C "$work/missingrecord" ls-remote origin)" ] || fail "ignored release record reached push or lacked diagnosis"
+for record in .github/harness-version .github/workflows/check.yml scripts/setup; do
+  clone="missing-${record##*/}"
+  empty_clone "$clone"
+  mkdir -p "$work/$clone/.git/info" || exit 1
+  echo "$record" >> "$work/$clone/.git/info/exclude" || exit 1
+  : > "$GH_LOG"
+  out=$(cd "$work/$clone" && bash "$setup" --new --release v9.8.7 --yes --required-checks no 2>&1) &&
+    fail "setup accepted a commit without $record"
+  grep -Fq "$record" <<< "$out" && ! grep -q 'dispatches' "$GH_LOG" &&
+    [ -z "$(git -C "$work/$clone" ls-remote origin)" ] || fail "ignored $record reached push or lacked diagnosis"
+done
 empty_clone duplicate
 out=$(cd "$work/duplicate" && bash "$setup" --new --release v9.8.6 --release v9.8.7 --yes --required-checks no 2>&1) &&
   fail "another release flag replaced the download tag"
