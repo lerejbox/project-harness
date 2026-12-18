@@ -321,6 +321,22 @@ echo "$out" | grep -q "Claude Code 2.1.333 or later (you have 2.1.332)" || fail 
 out=$(PATH="$bin:$work/codex:$bare_path" CLAUDE_STUB_VERSION=2.1.332 new_project oldclaudecodex) || fail "old Claude hid usable Codex: $out"
 echo "$out" | grep -q 'Use Codex' || fail "setup did not warn about outdated Claude"
 
+# Codex-only projects keep the same protected skill copies on a rerun.
+: > "$GH_LOG"
+out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project selected --agents codex --skills retro --required-checks no) ||
+  fail "explicit Codex setup failed: $out"
+selected="$work/selected"
+out=$(cd "$selected" && PATH="$work/no-agent:$work/codex:$bare_path" bash scripts/setup --yes 2>&1) ||
+  fail "saved choices were not reusable: $out"
+grep -qx 'agents=codex' "$selected/.github/harness-choices" &&
+  grep -qx 'skills=retro' "$selected/.github/harness-choices" &&
+  [ -f "$selected/.agents/skills/retro/SKILL.md" ] &&
+  [ ! -d "$selected/.agents/skills/grill" ] && [ ! -d "$selected/.agents/skills/maintain" ] &&
+  diff -qr "$selected/.agents/skills" "$selected/.claude/skills" || fail "wrong skill set"
+[ "$(grep -c dispatches "$GH_LOG")" = 1 ] && ! grep -q 'rulesets' "$GH_LOG" ||
+  fail "rerun dispatched Check again or lost the protection opt-out"
+grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
+  fail "wrong trust guidance for Codex"
 # A refused ruleset (a private repo on a free plan) fails setup without a write.
 : > "$GH_LOG"
 out=$(GH_STUB_RULESET=refused new_project freeplan) && fail "reported success after refused ruleset: $out"
