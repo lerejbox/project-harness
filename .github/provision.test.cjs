@@ -428,6 +428,23 @@ test('a local environment outside the recorded selection is never replaced',t=>{
   }
 })
 
+test('a saved policy cannot authorize replacing an unrelated local environment',t=>{
+  for (const [lang,folder] of [['python','.venv'],['typescript','node_modules']]) {
+    const {dir,apply,read,calls}=fixture(t)
+    const selected=policy([lang],'format')
+    apply(selected)
+    const receipt=read('.github/tooling-files.json')
+    calls.length=0
+    fs.mkdirSync(path.join(dir,folder))
+    fs.writeFileSync(path.join(dir,folder,'local'),'keep')
+    assert.throws(()=>apply(selected),/environment/)
+    assert.deepEqual(calls,[])
+    assert.equal(read(folder+'/local'),'keep')
+    assert.equal(fs.existsSync(path.join(dir,folder,'.harness-owner')),false)
+    assert.equal(read('.github/tooling-files.json'),receipt)
+  }
+})
+
 test('128 policies prepare exactly the requested direct dependencies and settings',t=>{
   for (const languages of [[],['python'],['typescript'],['typescript','python']]) {
     for (const commit of [false,true]) for (let mask=0;mask<16;mask++) {
