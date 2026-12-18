@@ -5,7 +5,7 @@ if [[ "$1" != /* || "$1" == *:* ]]; then
   return 1
 fi
 for name in "${!GIT_@}"; do unset "$name"; done
-unset GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST
+unset GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN GH_HOST BASH_ENV
 export GH_CONFIG_DIR="$1/gh-config" GH_TOKEN=dummy GH_PROMPT_DISABLED=1
 mkdir "$GH_CONFIG_DIR" || return 1
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$1/gitconfig"
