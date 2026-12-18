@@ -84,6 +84,21 @@ function file(path) {
   return readFileSync(path, 'utf8')
 }
 
+function evidence() {
+  let input
+  try {
+    input = JSON.parse(readFileSync(0, 'utf8'))
+  } catch {
+    throw Error('Expected reviewer launch evidence as JSON on stdin.')
+  }
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (!record(input) || Object.keys(input).length !== 2 || !record(input.observed) ||
+      !(input.session === null || record(input.session))) {
+    throw Error('Expected session and observed launch records.')
+  }
+  return input
+}
+
 function cli([action, agents, ...args]) {
   if (action === 'select' || action === 'launch') {
     const [path, provider, axis, ...settings] = args
@@ -98,7 +113,7 @@ function cli([action, agents, ...args]) {
       console.log(JSON.stringify(select(saved, agents, provider, axis, explicit)))
       return
     }
-    const { session, observed } = JSON.parse(readFileSync(0, 'utf8'))
+    const { session, observed } = evidence()
     console.log(confirm.launch(saved, agents, { provider, axis, id, explicit }, session, observed))
     return
   }
