@@ -405,14 +405,14 @@ EOF
 
 # Security updates need alerts, so enable alerts first.
 set_dependabot() {
-  local endpoint error
+  local endpoint
   if [ "$dependabot" = no ]; then
     say "Dependabot settings unchanged. To disable an existing protection, get approval first, then turn it off in the repository's Settings under Code security."
     return 0
   fi
   for endpoint in vulnerability-alerts automated-security-fixes; do
-    error=$(gh api -X PUT "repos/{owner}/{repo}/$endpoint" 2>&1 >/dev/null) ||
-      { say "Dependabot: GitHub refused to change $endpoint: $error"; return 0; }
+    gh api -X PUT "repos/{owner}/{repo}/$endpoint" >/dev/null 2>&1 ||
+      { say "Dependabot: GitHub refused to change $endpoint. Check admin access and repository settings."; return 0; }
   done
 }
 
@@ -420,16 +420,16 @@ set_dependabot() {
 dependabot_state() {
   local enabled error
   enabled=$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>&1) ||
-    case $enabled in *"(HTTP 404)"*) enabled=false ;; *) say "$enabled"; return 1 ;; esac
+    case $enabled in *"(HTTP 404)"*) enabled=false ;; *) return 1 ;; esac
   case $enabled in
     true) say on; return ;;
     false) ;;
-    *) say "unexpected security updates response: $enabled"; return 1 ;;
+    *) return 1 ;;
   esac
   if error=$(gh api "repos/{owner}/{repo}/vulnerability-alerts" 2>&1); then
     say alerts
   else
-    case $error in *"(HTTP 404)"*) say off ;; *) say "$error"; return 1 ;; esac
+    case $error in *"(HTTP 404)"*) say off ;; *) return 1 ;; esac
   fi
 }
 
@@ -921,7 +921,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
-  if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings: $state"
+  if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings. Check admin access and retry --verify."
   elif [ "$state" = on ]; then say "Dependabot alerts and security updates: on."
   elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
   else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
