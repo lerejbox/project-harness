@@ -218,6 +218,8 @@ function shell(text, base = start) {
     while (args.length && (/^[a-z_][a-z_0-9]*=/i.test(args[0]) || /^(?:.*\/)?(?:env|sudo|command)$/.test(args[0])))
       args.shift()
     if (!args.length) continue
+    // Redirections and substitutions have already been checked. These arguments are output.
+    if (/^(?:echo|write-output|printf)$/i.test(args[0])) continue
     if (/(^|[\\/])(?:ba|da|z)?sh(?:\.exe)?$/i.test(args[0])) {
       const option = args.findIndex(arg => /^-[a-z]*c[a-z]*$/i.test(arg))
       if (option !== -1) {
