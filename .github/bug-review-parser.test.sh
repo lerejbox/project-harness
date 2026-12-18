@@ -42,6 +42,8 @@ check_reports() {
   check 'summary with supporting marker' 'No issues found. (none)' 'no findings'
   check 'related sentences on one line' 'Review complete. (none). No findings.' 'no findings'
   check 'explicit coverage after a summary' 'No findings. I reviewed the entire diff.' 'no findings'
+  check 'whole diff summary' 'No findings. I reviewed the whole diff.' 'no findings'
+  check 'coverage of a mixed-case path' 'app.py:1 (nit): Could not inspect src/My File.ts.' incomplete
   check 'explicit coverage on its own line' $'We reviewed the full diff.\n(none)' 'no findings'
   check 'partial coverage after a summary' 'No findings. I reviewed only the README.' reject
   check 'coverage is not a result' 'I reviewed the entire diff.' format
