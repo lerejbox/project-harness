@@ -24,8 +24,22 @@ function fixture(t) {
     }
     return 0
   }
-  return {dir,read,calls,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
+  return {dir,read,calls,run,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
 }
+test('failed installation preserves concurrent edits to new and replaced manifests',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  apply(policy(['python'],'format'))
+  const before=read('uv.lock')
+  assert.throws(()=>apply(policy(['python','typescript'],'tests'),(cwd,cmd,args)=>{
+    if (args[0]!=='ci') return run(cwd,cmd,args)
+    for (const file of ['package.json','pyproject.toml'])
+      fs.writeFileSync(path.join(dir,file),'concurrent edit')
+    return 1
+  }),/npm ci/)
+  for (const file of ['package.json','pyproject.toml']) assert.equal(read(file),'concurrent edit')
+  assert.equal(read('uv.lock'),before)
+  assert.equal(fs.existsSync(path.join(dir,'package-lock.json')),false)
+})
 test('a cold cache needs explicit permission for selected dependencies only',t=>{
   const {dir,read}=fixture(t)
   const stub=path.join(dir,'packages.cjs')
