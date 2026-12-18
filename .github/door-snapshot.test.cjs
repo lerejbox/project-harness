@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const { scopeOf } = require('./door.cjs')
 const { snapshot } = require('./door-snapshot.cjs')
+const { watch } = require('./door-review.cjs')
 
 const head = 'a'.repeat(40), tip = 'b'.repeat(40), mergeBase = 'c'.repeat(40)
 const repo = 'org/project'
@@ -13,6 +14,21 @@ const pull = {
 }
 
 const file = 'docs/agents/one-way-doors.md'
+test('the active session sees every open PR, including unlinked drafts beyond page one', async () => {
+  const notices = []
+  const run = (command, args) => {
+    assert.equal(command, 'gh')
+    if (args.join(' ') === 'repo view --json nameWithOwner') return JSON.stringify({ nameWithOwner: repo })
+    if (args.join(' ') === 'api repos/org/project/pulls?state=open&per_page=100 --paginate --slurp') {
+      return JSON.stringify([[{ ...pull, number: 5, draft: false }], [pull]])
+    }
+    if (/^api repos\/org\/project\/issues\/(5|7)\/events --paginate --slurp$/.test(args.join(' '))) return '[[]]'
+    assert.fail('unexpected GitHub request')
+  }
+  await watch(run, batch => notices.push(batch), async () => false)
+  assert.deepEqual(notices, [[5, 7]])
+})
+
 function read({ first = pull, last = first, shallow = false, pages = [[]], later = pages, mode, paths = 'src/a\0', harness = '' } = {}) {
   let histories = 0, pulls = 0
   return snapshot(7, ['worker'], (command, args, input) => {
