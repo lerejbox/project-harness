@@ -249,6 +249,15 @@ grep -qx 'result=failed' "$work/failed" && grep -qx 'first_check=pending' "$work
 out=$(new_project nochannel --capabilities 3>&-) && fail "missing descriptor accepted"
 [ ! -e "$work/nochannel/AGENTS.md" ] || fail "missing channel left project changes"
 
+out=$(cd "$opt" && bash scripts/setup --yes --pre-commit yes --capabilities 3>"$work/changed" 2>&1) ||
+  fail "could not opt in on rerun"
+grep -qx 'pre_commit=yes' "$opt/.github/harness-choices" &&
+  grep -qx 'pre_commit=verified' "$work/changed" && grep -qx 'first_check=pending' "$work/changed" ||
+  fail "rerun lost opt-in or reused stale Check evidence"
+out=$(cd "$opt" && bash scripts/setup --verify --capabilities 3>"$work/current" 2>&1) ||
+  fail "verification of saved choices failed"
+cmp -s "$work/changed" "$work/current" || fail "read-only verification changed the capability record"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
