@@ -217,3 +217,18 @@ test('Python tools require an installed version present in the uv lock',t=>{
     assert.match(result.stderr,/dependency/)
   }
 })
+
+test('a reported violation differs from a tool that could not start',t=>{
+  const {dir,put,git}=project(t,choices(['typescript'],'types'),['main.ts'])
+  put('tsconfig.json','{}')
+  put('package.json','{"devDependencies":{"typescript":"*"}}')
+  put('package-lock.json','{"packages":{"node_modules/typescript":{"version":"6.0.3"}}}')
+  git('add','.')
+  put('node_modules/typescript/package.json','{"name":"typescript","version":"6.0.3","bin":{"tsc":"fake.cjs"}}')
+  put('node_modules/typescript/fake.cjs',"console.error('private details');process.exit(2)")
+  const result=require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/typescript types: execution failed/)
+  assert.doesNotMatch(result.stderr,/private|unavailable/)
+})
