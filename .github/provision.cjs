@@ -71,10 +71,7 @@ function managed(selection) {
   return files
 }
 
-function provision(dir,name,choices,run) {
-  const selected = plan(choices)
-  if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
-  const files = {[policy]:json(choices)}
+function loadManaged(dir) {
   const target = file=>path.join(dir,file)
   function read(file) {
     const info=fs.lstatSync(target(file),{throwIfNoEntry:false})
@@ -95,6 +92,14 @@ function provision(dir,name,choices,run) {
     }
     previous.set(receipt,saved)
   }
+  return {previous,target,read}
+}
+
+function provision(dir,name,choices,run) {
+  const selected = plan(choices)
+  if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
+  const files = {[policy]:json(choices)}
+  const {previous,target,read}=loadManaged(dir)
   for (const file of managed(selected))
     if (!previous.has(file) && read(file)!==null) throw Error('Preserve existing '+file+' before configuring tooling.')
   for (const [lang,folder,manifest] of [['python','.venv','pyproject.toml'],['typescript','node_modules','package.json']]) {
@@ -181,6 +186,12 @@ module.exports = {provision}
 
 if (require.main===module) {
   try {
+    if (process.argv[2]==='--verify') {
+      const {previous}=loadManaged(process.cwd())
+      if (!previous.has(policy)) throw Error('Restore the tooling receipt.')
+      for (const file of previous.keys()) console.log(file)
+      return
+    }
     const input=JSON.parse(fs.readFileSync(0,'utf8'))
     provision(process.cwd(),process.argv[2],input,(cwd,tool,args)=>
       require('node:child_process').spawnSync('bash',['--noprofile','--norc','-c','exec "$@"','tools',tool,...args],
