@@ -66,12 +66,10 @@ git -C "$template" init -q && git -C "$template" add -A
 (cd "$here" && git ls-files -s) | awk '$1 == "100755" { print $4 }' | while IFS= read -r f; do
   [ -f "$template/$f" ] && git -C "$template" update-index --chmod=+x -- "$f"
 done
-sed 's@/v0.1.0/scripts/setup@/v9.8.7/scripts/setup@g' "$template/README.md" > "$work/readme"
-cp "$work/readme" "$template/README.md" || exit 1
 git -C "$template" commit -qam template
 export HARNESS_TEMPLATE_DIR="$template" HARNESS_SETUP_NO_INSTALL=1
 
-# Pin a local release with main ahead of it. Never contact the upstream.
+# Pin a local release without rewriting the README to name it. Keep main ahead.
 git -C "$template" tag v9.8.7 || exit 1
 echo newer > "$template/only-on-main"
 git -C "$template" add only-on-main && git -C "$template" commit -qm newer || exit 1
