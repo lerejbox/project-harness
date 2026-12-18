@@ -232,6 +232,12 @@ for flag in --command-guardrails --protected-files; do
     grep -qx 'result=failed' "$work/denied" && [ ! -e "$work/deny$flag/AGENTS.md" ] || fail "missing safe refusal for $flag"
 done
 
+out=$(new_project active --pre-commit yes --dependabot no --required-checks no) || fail "hook setup failed"
+out=$(cd "$work/active" && bash scripts/setup --yes --pre-commit no --capabilities 3>"$work/conflict" 2>&1) && fail "accepted false opt-out"
+grep -qx 'pre_commit=unsupported' "$work/conflict" &&
+  grep -qx 'pre_commit=yes' "$work/active/.github/harness-choices" &&
+  [ "$(git -C "$work/active" config --get core.hooksPath)" = .githooks ] || fail "active hook lost or misreported"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
