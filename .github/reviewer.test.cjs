@@ -48,7 +48,15 @@ test('only inheritance can proceed without settings evidence and mismatches alwa
   const pair = { model: 'sample', effort: 'high' }
   const request = { provider: 'codex', axis: 'Standards', id: 'a' }
   const check = (session, observed) => confirm.launch(saved, 'both', request, session, observed)
-  assert.equal(check(), 'unverified')
+  assert.throws(() => check())
+  for (const key of Object.keys(request)) {
+    for (const invalid of [undefined, null, '', ' ', 4, 'wrong']) {
+      assert.throws(() => check(pair, { ...request, ...pair, [key]: invalid }))
+    }
+  }
+  for (const id of [undefined, null, '', ' ', 4, ' child', 'child\n']) {
+    assert.throws(() => confirm.launch(saved, 'both', { ...request, id }, pair, { ...request, id, ...pair }))
+  }
   assert.equal(check(pair, { ...request, model: 'sample' }), 'unverified')
   assert.equal(check(pair, { ...request, ...pair }), 'verified')
   assert.throws(() => check(pair, { ...request, effort: 'low' }))
