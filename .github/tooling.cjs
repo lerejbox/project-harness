@@ -96,7 +96,7 @@ function check(dir,stage,run) {
     try { result = run({lang,feature,packages,config,files}) }
     catch { throw Error(label+': execution unavailable. Check local dependencies and settings.') }
     if (!Array.isArray(result?.packages) || packages.some(p => !result.packages.includes(p)))
-      throw Error(label+': missing dependency. Restore the locked environment.')
+      throw Error(label+': missing or mismatched dependency. Restore the locked environment.')
     if (result.exit !== 0) throw Error(label+': execution failed. Run the selected check locally.')
     if (!Array.isArray(result.files) || files.some(f => !result.files.includes(f)))
       throw Error(label+': incomplete file coverage. Check include and ignore rules.')
@@ -117,8 +117,11 @@ function local({lang,feature,packages,config,files}) {
     if (py) return spawnSync(venv,['-I','-c','import importlib.metadata as m,sys; m.version(sys.argv[1])',pkg],
       {stdio:'ignore'}).status === 0
     try {
+      const root = 'node_modules/'+pkg
+      const entry = json(root+'/package.json')
+      const locked = json('package-lock.json').packages?.[root]?.version
       return Object.hasOwn(json('package.json').devDependencies || {},pkg) &&
-        json('node_modules/'+pkg+'/package.json').name === pkg
+        entry.name === pkg && typeof locked === 'string' && locked.length > 0 && entry.version === locked
     } catch { return false }
   })
   if (installed.length !== packages.length) return {packages:installed}
