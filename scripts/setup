@@ -1020,7 +1020,7 @@ first_check() {
       *) die "Check run $id failed or does not match the first dispatch on $sha. Inspect Actions." ;;
     esac
   done
-  jobs=$(actions_api "$endpoint/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | join(" ")' 2>/dev/null) &&
+  jobs=$(actions_api "$endpoint/attempts/1/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | join(" ")' 2>/dev/null) &&
     [ "$jobs" = "Check success" ] || die "Check run $id has no confirmed successful Check job."
   say "Check run $id passed on $sha."
 }
