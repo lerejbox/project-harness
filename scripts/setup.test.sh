@@ -407,6 +407,17 @@ JS
     if [ "$project" = tsmissing ]; then [ ! -e AGENTS.md ]; else git rev-parse --verify HEAD >/dev/null; fi
   done
 
+  # Unicode display names survive catalogue setup and switching the checks off.
+  empty_clone unicode
+  cd "$work/unicode"
+  bash "$work/saved-setup" --new --yes --release v9.8.7 --name '東京' --description Demo \
+    --pre-commit no --dependabot no --required-checks no --tooling-policy "$policy" >"$work/ts-output"
+  grep -Fxq '# 東京' AGENTS.md
+  node -e 'require("node:assert/strict").match(require("./package.json").name, /^[a-z0-9]+(-[a-z0-9]+)*$/)'
+  bash scripts/setup --yes --tooling-policy "$off" >"$work/ts-output"
+  grep -Fxq '# 東京' AGENTS.md
+  [ ! -e package.json ]
+
   # A successful package command without a usable checker cannot prove a cycle rule.
   empty_clone tsboundary
   cd "$work/tsboundary"
