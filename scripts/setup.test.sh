@@ -56,10 +56,21 @@ git -C "$template" init -q && git -C "$template" add -A
 (cd "$here" && git ls-files -s) | awk '$1 == "100755" { print $4 }' | while IFS= read -r f; do
   [ -f "$template/$f" ] && git -C "$template" update-index --chmod=+x -- "$f"
 done
-git -C "$template" commit -qm template
+sed 's@/v0.1.0/scripts/setup@/v9.8.7/scripts/setup@g' "$template/README.md" > "$work/readme"
+cp "$work/readme" "$template/README.md" || exit 1
+git -C "$template" commit -qam template
 export HARNESS_TEMPLATE_DIR="$template" HARNESS_SETUP_NO_INSTALL=1
 
-# Stubs. gh logs each call; "repo create" makes a bare remote from the template and clones it.
+# Pin a local release with main ahead of it. Never contact the upstream.
+git -C "$template" tag v9.8.7 || exit 1
+echo newer > "$template/only-on-main"
+git -C "$template" add only-on-main && git -C "$template" commit -qm newer || exit 1
+git config --file "$work/gitconfig" url."file://$template".insteadOf https://github.com/lerejbox/project-harness.git || exit 1
+export GIT_ALLOW_PROTOCOL=file
+unset GH_REPO
+[ "$GH_TOKEN" = dummy ] && [ -d "$GH_CONFIG_DIR" ] && [ "$GIT_ALLOW_PROTOCOL" = file ] ||
+  { echo "offline: setup needs the isolated GitHub and Git settings." >&2; exit 1; }
+# Stubs. gh logs each call and rejects repository creation.
 bin="$work/bin"
 mkdir -p "$bin" "$work/remotes"
 export GH_LOG="$work/gh.log" GH_REMOTES="$work/remotes"
@@ -69,12 +80,7 @@ echo "$*" >> "$GH_LOG"
 case "$1" in
   --version) echo "gh version ${GH_STUB_VERSION:-2.94.0} (2026-01-01)" ;;
   auth) exit "${GH_STUB_AUTH:-0}" ;;
-  repo)
-    if [ "$2" = create ]; then
-      [ "$6" != --public ] || touch "$GH_REMOTES/$3.public"
-      git clone -q --bare "$HARNESS_TEMPLATE_DIR" "$GH_REMOTES/$3.git"
-      git clone -q "$GH_REMOTES/$3.git" "$3"
-    fi ;;
+  repo) exit 99 ;;
   label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
     # Dependabot's settings: one file per protection. GH_STUB_DEPENDABOT=refused is a user without admin rights;
@@ -96,6 +102,15 @@ case "$1" in
     esac
     project="$GH_REMOTES/$(basename "$PWD")"
     case "$*" in
+      *actions/workflows/check.yml/dispatches*)
+        [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] || exit 2
+        [[ "$*" = *"ref=main"* ]] || exit 3
+        echo 155; exit 0 ;;
+      *actions/runs/155/jobs*)
+        echo "Check success"; exit 0 ;;
+      *actions/runs/155*)
+        printf '155 workflow_dispatch .github/workflows/check.yml main %s completed success 1\n' "${GH_STUB_HEAD:-$(git rev-parse HEAD)}"
+        exit 0 ;;
       *".default_branch"*) echo main; exit 0 ;;
       *".visibility"*) if [ -f "$project.public" ]; then echo public; else echo private; fi; exit 0 ;;
       *"POST"*"actions/policies"*)
@@ -137,34 +152,76 @@ STUB
 tools=(gitleaks semgrep uv npm npx)
 for tool in "${tools[@]}"; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool" || exit 1; done
 printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude" || exit 1
+printf '#!/usr/bin/env bash\necho scanner-noise >&2\nexit "${SCAN_EXIT:-0}"\n' > "$bin/gitleaks" || exit 1
 chmod +x "$bin"/* || exit 1
 export PATH="$bin:$PATH"
 (cd "$work" && offline_tools "$bin" gh "${tools[@]}" claude) || exit 1
+mkdir "$work/both" || exit 1
+printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/both/codex" || exit 1
+chmod +x "$work/both/codex" || exit 1
+export PATH="$work/both:$PATH"
+offline_tools "$work/both" codex || exit 1
+
+empty_clone() {
+  git init -q --bare "$GH_REMOTES/$1.git" &&
+    git clone -q "$GH_REMOTES/$1.git" "$work/$1" 2>/dev/null || exit 1
+  echo "empty clone $1" >> "$GH_LOG"
+}
 
 # A new project, every answer given as a flag. Prints setup's output; returns its exit code.
 new_project() { # name, then any extra flags
   local name=$1
   shift
-  (cd "$work" && bash "$setup" --new "$name" --name "Demo" --description "A demo app." \
+  empty_clone "$name"
+  (cd "$work/$name" && bash "$setup" --new --release v9.8.7 --name "Demo" --description "A demo app." \
     --language other --auto-merge no --one-way-doors none --required-checks yes --yes "$@" 2>&1 </dev/null)
 }
 
+# Windows instructions must name this installation, even when plain bash opens WSL.
+case "$OSTYPE" in
+  msys*) bash "$setup" --help | grep -Fq "$(cygpath -am /)/bin/bash.exe" ||
+    fail "setup does not identify the Git Bash executable" ;;
+esac
+
+# --- Refusals -------------------------------------------------------------------
+empty_clone occupied
+echo keep > "$work/occupied/.draft"
+: > "$GH_LOG"
+out=$(cd "$work/occupied" && bash "$setup" --new --release v9.8.7 --yes 2>&1) &&
+  fail "accepted a clone containing a hidden file"
+[ ! -s "$GH_LOG" ] && [ "$(cat "$work/occupied/.draft")" = keep ] || fail "changed the occupied clone"
+git clone -q --bare "$template" "$GH_REMOTES/source.git" && git clone -q "$GH_REMOTES/source.git" "$work/source" || exit 1
+out=$(cd "$work/source" && bash "$setup" --yes 2>&1) && fail "reconfigured the release source as a project"
+[ ! -s "$GH_LOG" ] || fail "contacted GitHub outside an installed project"
+
+empty_clone redirected
+: > "$GH_LOG"
+out=$(cd "$work/redirected" && GH_REPO=elsewhere/example bash "$setup" --new --release v9.8.7 --yes 2>&1) &&
+  fail "accepted an ambiguous GitHub target"
+[ ! -s "$GH_LOG" ] && [ ! -e "$work/redirected/AGENTS.md" ] || fail "configured a redirected target"
 # --- From scratch ----------------------------------------------------------------
 
 : > "$GH_LOG"
 out=$(new_project demo) || fail "setup --new exited non-zero: $out"
 echo "$out" | grep -q '/hooks' && echo "$out" | grep -q 'git status and gh pr merge --help' || fail "missing trust and verification instructions"
+grep -q 'scanner-noise' <<< "$out" && fail "success leaked scanner output"
 for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Set-Location -LiteralPath' '$env:CODEX_HOME =' 'Blocked by the project guardrail: merging a pull request'; do
   grep -qF "$step" <<< "$out" || fail "missing Orca owner step: $step"
 done
+[ "$(grep -c 'actions/workflows/check.yml/dispatches' "$GH_LOG")" = 1 ] &&
+  grep -q 'actions/runs/155/jobs' "$GH_LOG" &&
+  grep -q 'Check run 155 passed' <<< "$out" || fail "missing exact Check dispatch or result"
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
 check_edit_rules "$repo"
 for rule in pull_request non_fast_forward deletion required_status_checks; do
   grep -q "\"type\": \"$rule\"" "$GH_LOG.rules" || fail "missing default branch rule $rule"
 done
-grep -qx "repo create demo --template lerejbox/project-harness --private --clone" "$GH_LOG" \
-  || fail "setup --new did not create a private repo from the template; gh calls: $(cat "$GH_LOG")"
+[ ! -e "$repo/only-on-main" ] || fail "installed main instead of the release"
+grep -q "^repo create" "$GH_LOG" && fail "setup tried to create a repository"
+[ "$(git -C "$repo" rev-list --count HEAD)" = 1 ] || fail "initial push included upstream history"
+grep -qx 'release=v9.8.7' "$repo/.github/harness-choices" &&
+  grep -qx 'source=lerejbox/project-harness' "$repo/.github/harness-choices" || fail "release provenance missing"
 [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Demo" ] || fail "AGENTS.md title is not the project name: $(sed -n 1p "$repo/AGENTS.md")"
 [ "$(sed -n 3p "$repo/AGENTS.md")" = "A demo app." ] || fail "AGENTS.md line 3 is not the description: $(sed -n 3p "$repo/AGENTS.md")"
 [ "$(git -C "$repo" config core.hooksPath)" = ".githooks" ] || fail "setup did not turn the commit hooks on"
@@ -174,7 +231,7 @@ done
 grep -q "^api -X POST repos/{owner}/{repo}/rulesets" "$GH_LOG" || fail "setup did not add the required-checks ruleset"
 [ -z "$(git -C "$repo" status --porcelain)" ] || fail "setup left uncommitted changes: $(git -C "$repo" status --porcelain)"
 [ "$(git -C "$repo" rev-parse HEAD)" = "$(git -C "$repo" rev-parse origin/main)" ] || fail "setup did not push its commit to main"
-[ "$(cat "$repo/.github/harness-version")" = "$(git -C "$template" rev-parse HEAD)" ] \
+[ "$(cat "$repo/.github/harness-version")" = "$(git -C "$template" rev-parse v9.8.7)" ] \
   || fail ".github/harness-version does not hold the template commit"
 
 [ "$(git -C "$repo" log -1 --format=%s)" = "Configure project-harness" ] || fail "setup's commit is not \"Configure project-harness\""
@@ -182,12 +239,13 @@ grep -q "^api -X POST repos/{owner}/{repo}/rulesets" "$GH_LOG" || fail "setup di
 grep -qx "ruleset added after the push" "$GH_LOG" || fail "setup added the ruleset before pushing its commit"
 
 [ ! -e "$GH_LOG.policy" ] || fail "setup changed Actions policy in a private repo"
-out=$(new_project publicdemo --visibility public) || fail "public setup failed: $out"
+touch "$GH_REMOTES"/{publicdemo,refusedpolicy,later}.public
+out=$(new_project publicdemo) || fail "public setup failed: $out"
 grep -qF '"include":[".github/workflows/harness.yml"],"exclude":[]' "$GH_LOG.policy" &&
   grep -qF '"allowed_events":["pull_request_target"]' "$GH_LOG.policy" &&
   grep -q Harness "$GH_LOG.rules" || fail "public repo needs scoped Harness policy and both checks"
 : > "$GH_LOG"
-out=$(GH_STUB_POLICY=1 new_project refusedpolicy --visibility public) && fail "policy refusal returned success: $out"
+out=$(GH_STUB_POLICY=1 new_project refusedpolicy) && fail "policy refusal returned success: $out"
 echo "$out" | grep -q 'Settings > Actions' && echo "$out" | grep -q 'add Harness' &&
   ! grep -q 'POST .*/rulesets' "$GH_LOG" || fail "policy refused without safe manual recovery: $out"
 : > "$GH_LOG"
@@ -205,13 +263,15 @@ grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "overrode conflicting polic
 out=$(GH_STUB_POST=refused new_project norules) && fail "ruleset refusal returned success"
 out=$(GH_STUB_ACTIVE=false new_project inactive) && fail "accepted inactive ruleset after creation"
 : > "$GH_LOG"
-out=$(new_project later --visibility public --required-checks no) || fail "opt-out: $out"
+out=$(new_project later --required-checks no) || fail "opt-out: $out"
 grep -qE 'actions/policies|rulesets' "$GH_LOG" && fail "changed protections without consent"
 out=$(cd "$work/later" && bash scripts/setup --required-checks yes --yes 2>&1) || fail "later adoption: $out"
 grep -q 'POST .*/actions/policies' "$GH_LOG" || fail "later adoption skipped public policy"
 out=$(cd "$repo" && GH_STUB_RULES="check:Check check:Harness" bash scripts/setup --yes 2>&1) && fail "accepted incomplete same-name ruleset"
 echo "$out" | grep -q 'incomplete' || fail "did not explain incomplete protection: $out"
 
+out=$(GH_STUB_HEAD=wrong new_project wronghead) && fail "accepted Check on another commit"
+grep -q 'Check run 155' <<< "$out" || fail "did not name the mismatched run"
 # Agent-specific skills must survive verification and a refresh of harness skills.
 mkdir -p "$repo/.claude/skills/local-claude" "$repo/.agents/skills/local-codex"
 echo 'Claude only' > "$repo/.claude/skills/local-claude/SKILL.md"
@@ -225,6 +285,9 @@ grep -qx 'Claude only' "$repo/.claude/skills/local-claude/SKILL.md" &&
   [ ! -e "$repo/.claude/skills/local-codex" ] && [ ! -e "$repo/.agents/skills/local-claude" ] ||
   fail "sync modified project-specific skills"
 
+out=$(SCAN_EXIT=1 new_project scanerror) && fail "scanner failure allowed the initial push"
+grep -q 'pre-commit' <<< "$out" && ! grep -q 'scanner-noise' <<< "$out" &&
+  [ -z "$(git -C "$work/scanerror" ls-remote origin)" ] || fail "scanner failure was noisy or not actionable"
 # The same answers give the same files.
 out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
 [ "$(git -C "$work/demo-again" rev-parse "HEAD^{tree}")" = "$(git -C "$repo" rev-parse "HEAD^{tree}")" ] \
@@ -234,8 +297,8 @@ out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
 grep -qx "api -X PUT repos/{owner}/{repo}/vulnerability-alerts" "$work/gh.dependabot.log" \
   && grep -qx "api -X PUT repos/{owner}/{repo}/automated-security-fixes" "$work/gh.dependabot.log" \
   || fail "setup did not turn on Dependabot alerts and security updates; gh calls: $(cat "$work/gh.dependabot.log")"
-[ "$(grep -n "^repo create" "$work/gh.dependabot.log" | cut -d: -f1)" -lt "$(grep -n "vulnerability-alerts" "$work/gh.dependabot.log" | head -1 | cut -d: -f1)" ] \
-  || fail "setup turned on Dependabot before creating the repo"
+[ "$(grep -n "^empty clone demo" "$work/gh.dependabot.log" | cut -d: -f1)" -lt "$(grep -n "vulnerability-alerts" "$work/gh.dependabot.log" | head -1 | cut -d: -f1)" ] \
+  || fail "setup turned on Dependabot before the clone existed"
 out=$(cd "$repo" && bash scripts/setup --verify 2>&1) || fail "setup --verify failed with Dependabot on: $out"
 echo "$out" | grep -q "Dependabot alerts and security updates: on" || fail "setup --verify did not report Dependabot on: $out"
 : > "$GH_LOG"
@@ -292,6 +355,7 @@ for tool in gh "${tools[@]}"; do cp "$bin/$tool" "$work/no-agent/" || exit 1; do
 (cd "$work" && PATH="$work/no-agent:$bare_path" offline_tools "$work/no-agent" gh "${tools[@]}") || exit 1
 printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/codex/codex" || exit 1
 chmod +x "$work/codex/codex" || exit 1
+(cd "$work" && PATH="$work/no-agent:$work/codex:$bare_path" offline_tools "$work/codex" codex) || exit 1
 out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project codexonly) || fail "setup refused Codex without Claude Code: $out"
 out=$(PATH="$work/no-agent:$bare_path" new_project noagent) && fail "setup went ahead with neither Claude Code nor Codex"
 echo "$out" | grep -q "Claude Code 2.1.333 or later, or Codex" || fail "setup did not name both agents when neither is installed: $out"
@@ -301,6 +365,22 @@ echo "$out" | grep -q "Claude Code 2.1.333 or later (you have 2.1.332)" || fail 
 out=$(PATH="$bin:$work/codex:$bare_path" CLAUDE_STUB_VERSION=2.1.332 new_project oldclaudecodex) || fail "old Claude hid usable Codex: $out"
 echo "$out" | grep -q 'Use Codex' || fail "setup did not warn about outdated Claude"
 
+# Codex-only projects keep the same protected skill copies on a rerun.
+: > "$GH_LOG"
+out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project selected --agents codex --skills retro --required-checks no) ||
+  fail "explicit Codex setup failed: $out"
+selected="$work/selected"
+out=$(cd "$selected" && PATH="$work/no-agent:$work/codex:$bare_path" bash scripts/setup --yes 2>&1) ||
+  fail "saved choices were not reusable: $out"
+grep -qx 'agents=codex' "$selected/.github/harness-choices" &&
+  grep -qx 'skills=retro' "$selected/.github/harness-choices" &&
+  [ -f "$selected/.agents/skills/retro/SKILL.md" ] &&
+  [ ! -d "$selected/.agents/skills/grill" ] && [ ! -d "$selected/.agents/skills/maintain" ] &&
+  diff -qr "$selected/.agents/skills" "$selected/.claude/skills" || fail "wrong skill set"
+[ "$(grep -c dispatches "$GH_LOG")" = 1 ] && ! grep -q 'rulesets' "$GH_LOG" ||
+  fail "rerun dispatched Check again or lost the protection opt-out"
+grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
+  fail "wrong trust guidance for Codex"
 # A refused ruleset (a private repo on a free plan) fails setup without a write.
 : > "$GH_LOG"
 out=$(GH_STUB_RULESET=refused new_project freeplan) && fail "reported success after refused ruleset: $out"
@@ -315,10 +395,10 @@ echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name th
 
 # Answers typed at the prompts; Enter takes the default.
 : > "$GH_LOG"
-out=$(cd "$work" && printf 'typed\n\nTyped Project\nTyped at the prompt.\n3\n\n\n\n\n' | bash "$setup" 2>&1) \
+empty_clone typed
+out=$(cd "$work/typed" && printf 'Typed Project\nTyped at the prompt.\n3\n\n\n\n\n' | bash "$setup" --new --release v9.8.7 2>&1) \
   || fail "setup with typed answers exited non-zero: $out"
-grep -qx "repo create typed --template lerejbox/project-harness --private --clone" "$GH_LOG" \
-  || fail "typed answers did not create a private repo named typed"
+grep -q "^repo create" "$GH_LOG" && fail "typed setup tried to create a repository"
 [ "$(sed -n 1p "$work/typed/AGENTS.md")" = "# Typed Project" ] || fail "typed project name did not reach AGENTS.md"
 
 # --- Rerunning setup to change a choice -------------------------------------------
@@ -365,6 +445,12 @@ grep -v "lychee --offline" "$repo/scripts/check" > "$work/check" && cp "$work/ch
 out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with a line removed from scripts/check"
 echo "$out" | grep -q "scripts/check" || fail "setup --verify did not name scripts/check: $out"
 git -C "$repo" checkout -q -- scripts/check
+
+# An extra line can change behavior while retaining every original line.
+echo 'echo changed' >> "$repo/scripts/bug-review"
+out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "accepted content that differs from the tag"
+grep -q 'scripts/bug-review' <<< "$out" || fail "did not identify the release mismatch"
+git -C "$repo" checkout -- scripts/bug-review
 
 # A CLAUDE.md hides AGENTS.md from Claude Code, so scripts/check and --verify fail on one, at the root or in a
 # subfolder, and name the fix. A CLAUDE.md that only imports AGENTS.md passes.
