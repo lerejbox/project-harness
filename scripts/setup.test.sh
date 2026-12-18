@@ -339,6 +339,55 @@ done
 )
 [ "$?" = 0 ] || fail "setup lost or silently skipped the pre-commit insertion"
 
+# Reviewer settings and the choices that attest them must survive one failed publication.
+(
+  set -e
+  trap 'echo "Selection recovery regression at line $LINENO" >&2' ERR
+  new_project paired --agents both --pre-commit no --required-checks no --dependabot no >"$work/pair-log"
+  cd "$work/paired"
+  choices=.github/harness-choices
+  reviewer=.github/reviewer-settings
+  cat > "$work/publish.cjs" <<'JS'
+const fs = require('node:fs')
+const path = require('node:path')
+const rename = fs.renameSync
+fs.renameSync = (from, to) => {
+  const file = path.basename(to)
+  if (file === 'harness-choices' && process.env.FAULT === 'rename') {
+    fs.writeFileSync(process.env.WITNESS, 'failed rename')
+    throw Object.assign(Error('cannot rename'), {code:'EIO'})
+  }
+  rename(from, to)
+  if (file === 'reviewer-settings' && fs.readFileSync(to,'utf8').includes('sample:high') &&
+      ['reviewer-settings','harness-choices'].includes(process.env.FAULT))
+    fs.appendFileSync(path.join(path.dirname(to),process.env.FAULT),'# local edit\n')
+}
+JS
+  preload="$work/publish.cjs"
+  export WITNESS="$work/witness"
+  case "$OSTYPE" in msys*) preload=$(cygpath -am "$preload"); WITNESS=$(cygpath -am "$WITNESS") ;; esac
+  for fault in readonly rename harness-choices reviewer-settings; do
+    if [ "$fault" = readonly ]; then node -e 'require("node:fs").chmodSync(process.argv[1],0o444)' "$choices"; fi
+    status=0
+    FAULT="$fault" NODE_OPTIONS="--require=\"$preload\"" bash scripts/setup --yes --reviewer codex=sample:high \
+      --pre-commit yes >"$work/pair-log" 2>&1 || status=$?
+    node -e 'require("node:fs").chmodSync(process.argv[1],0o644)' "$choices"
+    [ "$status" != 0 ] && [ -z "$(git config --get core.hooksPath)" ] || exit 1
+    case "$fault" in
+      readonly) grep -Fq "$choices" "$work/pair-log" ;;
+      rename) grep -Fxq 'failed rename' "$work/witness" ;;
+      *) grep -Fxq '# local edit' ".github/$fault"
+         git show "HEAD:.github/$fault" > ".github/$fault" ;;
+    esac
+    git diff --exit-code -- "$reviewer" "$choices"
+  done
+  bash scripts/setup --yes --reviewer codex=sample:high --pre-commit yes >"$work/pair-log"
+  grep -Fxq codex=sample:high "$reviewer"
+  grep -Fxq "reviewer_hash=$(git hash-object --no-filters "$reviewer")" "$choices"
+  bash scripts/setup --verify >"$work/pair-log"
+)
+[ "$?" = 0 ] || fail "failed choices publication lost an earlier selection or a concurrent edit"
+
 # A rerun must not overwrite choices edited after confirmation.
 (
   set -e
