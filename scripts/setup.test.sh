@@ -97,7 +97,7 @@ case "$1" in
     case "$*" in *vulnerability-alerts* | *automated-security-fixes*)
       case "${GH_STUB_DEPENDABOT:-ok}:$*" in
         partial:*"-X PUT"*automated-security-fixes) echo "gh: updates refused (HTTP 403)" >&2; exit 1 ;;
-        refused:* | unreadable:api\ repos/*) echo "gh: Must have admin rights to Repository. (HTTP 403)" >&2; exit 1 ;;
+        refused:* | unreadable:api\ repos/*) echo "gh: private-diagnostic (HTTP 403)" >&2; exit 1 ;;
       esac
       case "$2" in -X) endpoint=$4 ;; *) endpoint=$2 ;; esac
       dependabot="$GH_REMOTES/$(basename "$PWD").${endpoint##*/}"
@@ -338,17 +338,21 @@ echo "$out" | grep -q "Dependabot alerts and security updates: off" || fail "set
 : > "$GH_LOG"
 (cd "$work/nodependabot" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "rerunning setup with Dependabot off failed"
 grep -q -- "-X PUT" "$GH_LOG" && fail "rerunning setup with --yes turned on the Dependabot the repo has off"
-# A refusal (no admin rights) shows GitHub's error, and setup still finishes.
+out=$(GH_STUB_DEPENDABOT=refused new_project privateerror --required-checks no) || fail "refused optional setting stopped setup"
+if [[ "$out" = *private-diagnostic* ]] || ! grep -q 'could not read the Dependabot settings.*admin' <<< "$out"; then
+  fail "Dependabot disclosed a private response or lost recovery guidance"
+fi
+# A refused write keeps setup usable.
 out=$(GH_STUB_DEPENDABOT=refused new_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
-echo "$out" | grep -q "Must have admin rights" || fail "setup did not show GitHub's refusal of Dependabot: $out"
+echo "$out" | grep -q "refused to change vulnerability-alerts.*admin" || fail "setup did not show GitHub's refusal of Dependabot: $out"
 echo "$out" | grep -q "^Done" || fail "setup did not finish after GitHub refused Dependabot: $out"
 # The first PUT can succeed even if the second fails.
 out=$(GH_STUB_DEPENDABOT=partial new_project alertsonly) || fail "setup failed after enabling alerts: $out"
 echo "$out" | grep -q "Dependabot alerts: on. Security updates: off" || fail "setup misreported partial protection: $out"
-# A refused read is reported as unread with GitHub's error, never as off, and a rerun leaves both settings alone.
+# A refused read is reported as unread with recovery guidance, never as off, and a rerun leaves both settings alone.
 out=$(cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --verify 2>&1)
-echo "$out" | grep -q "could not read the Dependabot settings: gh: Must have admin rights" \
-  || fail "setup --verify did not say it could not read the Dependabot settings, with GitHub's error: $out"
+echo "$out" | grep -q "could not read the Dependabot settings.*admin" \
+  || fail "setup --verify did not say it could not read the Dependabot settings, with recovery guidance: $out"
 echo "$out" | grep -q "Dependabot alerts and security updates: off" && fail "setup --verify reported a refused read as Dependabot off: $out"
 : > "$GH_LOG"
 (cd "$work/nodependabot" && GH_STUB_DEPENDABOT=unreadable bash scripts/setup --yes >/dev/null 2>&1 </dev/null) \
