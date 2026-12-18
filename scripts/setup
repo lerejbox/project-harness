@@ -1175,6 +1175,12 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     [ -n "$agents" ] && [ "$skills" = "$(saved_choice skills)" ] ||
       die "Keep the recorded skills on a rerun. Review skill changes separately."
     validate_selection
+    for choice in required_checks dependabot; do
+      case "$(saved_choice "$choice")" in
+        yes|no) ;;
+        *) die "Restore $choice in $choices_file from the reviewed installation before retrying." ;;
+      esac
+    done
     required_checks=${required_checks:-$(saved_choice required_checks)}
     dependabot=${dependabot:-$(saved_choice dependabot)}
     load_release
