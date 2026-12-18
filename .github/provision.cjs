@@ -178,7 +178,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
     if (selected.python) {
       const {packages,checks}=selected.python
       files['pyproject.toml']='[project]\nname = "'+name+'"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n\n[dependency-groups]\ndev = '+JSON.stringify(packages)+'\n'
-      if (checks.includes('tests')) files['pyproject.toml']+='\n[tool.pytest.ini_options]\naddopts = "-q"\n'
+      if (checks.includes('tests')) files['pyproject.toml']+='\n[tool.pytest.ini_options]\naddopts = "-q"\npythonpath = ["."]\n'
       lock('pyproject.toml','uv.lock','uv','lock',...offline)
       restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
     }
