@@ -98,6 +98,11 @@ check_reports() {
     check 'missing review instructions in a finding' "$prefix REVIEW.md was not followed: missing from main." incomplete
     check 'missing coverage in a finding' "$prefix Could not inspect remaining files." incomplete
     check 'file not inspected' "$prefix Unable to inspect this file." incomplete
+    check 'a path identifies review scope' "$prefix Could not inspect app.py." incomplete
+    check 'reviewer stopped early' "$prefix Could not review the remaining changes." incomplete
+    check 'reviewer explicitly cannot finish' "$prefix I can't review the remaining files." incomplete
+    check 'ignored is a property of these files' "$prefix Ignored files are still uploaded." '1 finding'
+    check 'read failure in the program' "$prefix Cannot read CSV files larger than 2 GB because the parser truncates the length." '1 finding'
     check 'review not completed' "$prefix Could not complete the review." incomplete
     check 'caveat after a finding' "$prefix Missing guard. One thing I didn't verify: the rest of the diff." incomplete
     check 'save failure concerns the program' "$prefix Cannot save the file when offline." '1 finding'
