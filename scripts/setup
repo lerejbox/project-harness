@@ -1101,6 +1101,19 @@ load_reviewers() {
   done < "$reviewer_saved"
 }
 
+verify_reviewers() {
+  local selected=$1 hash
+  shift
+  cmp -s "$template_dir/.github/reviewer.cjs" .github/reviewer.cjs ||
+    die ".github/reviewer.cjs differs from $release."
+  node "$template_dir/.github/reviewer.cjs" verify "$selected" "$reviewer_file" "$@" &&
+    hash=$(git hash-object --no-filters "$reviewer_file") &&
+    [ "$(saved_choice agents)" = "$selected" ] &&
+    [ "$(saved_choice reviewers)" = 1 ] &&
+    [ "$(saved_choice reviewer_hash)" = "$hash" ] ||
+    die "Review $reviewer_file and $choices_file before retrying."
+}
+
 plan_reviewers() {
   reviewer_plan="$template_dir/.git/reviewer-plan"
   node "$template_dir/.github/reviewer.cjs" plan "$agents" "$reviewer_previous" "$reviewer_saved" \
@@ -1237,8 +1250,9 @@ start_new_project() {
     die "Commit failed. Check Git identity and run bash .githooks/pre-commit locally for diagnostics. Nothing was pushed."
   local sha
   sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
+  verify_reviewers "$agents" "$reviewer_plan"
   local record
-  local records=()
+  local records=(.github/reviewer.cjs "$reviewer_file")
   if [ "$(current_language)" = catalogue ]; then
     local managed
     managed=$(catalogue_files) || die "Review the saved tooling choices and settings. Nothing was pushed."
@@ -1273,7 +1287,10 @@ reconfigure() {
   apply_choices
   set_required_checks
   # Taken before verify, whose scripts/check run can leave files of its own.
-  [ -z "$release" ] || save_selection
+  if [ -n "$release" ]; then
+    save_selection
+    verify_reviewers "$agents" "$reviewer_plan"
+  fi
   after=$(worktree_tree)
   verify
   # Without both snapshots, say it anyway: a needless reminder beats a missed review.
