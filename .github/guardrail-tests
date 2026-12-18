@@ -75,6 +75,11 @@ const cases = [
   ['blocked', 'mv guardrail ../.github/'],
   ['allowed', 'mv ../scripts backup'],
   ['allowed', "Set-Content notes.txt '.github/guardrail'", 'PowerShell'],
+  ['allowed', "New-Item -ItemType File -Path notes.txt -Value ''", 'PowerShell'],
+  ['allowed', "ni notes.txt -Value '../.github/guardrail'", 'PowerShell'],
+  ['blocked', "New-Item -Value '' -Path ../.github/guardrail", 'PowerShell'],
+  ['allowed', "Add-Content AGENTS.md '-Path'", 'PowerShell'],
+  ['blocked', "Set-Content -Value '-Path' -LiteralPath ../.github/guardrail", 'PowerShell'],
   ['allowed', "Add-Content -Value '.github/guardrail' -Path notes.txt", 'PowerShell'],
   ['blocked', "Set-Content -Value ok -LiteralPath ../.github/guardrail", 'PowerShell'],
   ['blocked', 'git restore ../.github/workflows'],
@@ -221,7 +226,13 @@ try {
       run(command, expected, 'echo x >> ../' + file)
     }
     console.log(agent + ': checked ' + locked.length + ' locked and ' + editable.length + ' editable paths')
-    for (const [expected, text, tool] of cases) run(command, expected, text, tool)
+    for (const [expected, text, tool = 'Bash'] of cases) {
+      // Claude uses Edit and Write above. Codex sends shell commands as Bash.
+      if (agent === 'claude' && tool === 'apply_patch') continue
+      const event = agent === 'codex' && tool === 'PowerShell' ? 'Bash' : tool
+      assert.ok(matcher.test(event), event)
+      run(command, expected, text, event)
+    }
     assert.match(run(command, 'blocked', 'git push origin :'), /matching push destination/)
     run(command, 'blocked', 'git -C ../other push origin trunk')
     run(command, 'allowed', 'git -C ../other push origin HEAD')
