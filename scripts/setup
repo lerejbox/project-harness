@@ -972,6 +972,11 @@ load_release() {
     die "$release predates the shared agent guardrails. Choose a compatible release."
 }
 
+require_origin() {
+  [ -z "${GH_REPO:-}" ] && [ "$(git remote)" = origin ] ||
+    die "Unset GH_REPO and use a clone with only origin so Git and GitHub target the same repository."
+}
+
 require_empty_clone() {
   local refs files
   [ -d .git ] && [ -n "$top" ] && [ -z "$(git rev-parse --show-prefix)" ] ||
@@ -980,6 +985,7 @@ require_empty_clone() {
   refs=$(git for-each-ref) && [ -z "$refs$files" ] && git diff --cached --quiet ||
     die "Setup needs an empty clone with no files, staged changes or refs."
   branch=$(git symbolic-ref --short HEAD) || die "Choose the initial branch first."
+  require_origin
   local url push_url
   url=$(git remote get-url origin) && push_url=$(git remote get-url --push --all origin) &&
     [ "$url" = "$push_url" ] || die "Use one origin for fetching and pushing."
@@ -1170,6 +1176,7 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     die "Restore $choices_file before rerunning setup."
   fi
   if [ -f "$choices_file" ]; then
+    require_origin
     [ "$(saved_choice source)" = "$template_repo" ] || die "The saved release source differs."
     [ -z "$release" ] || [ "$release" = "$(saved_choice release)" ] || die "Cannot switch releases during a rerun."
     release=$(saved_choice release)

@@ -50,7 +50,7 @@ echo newer > "$template/only-on-main"
 git -C "$template" add only-on-main && git -C "$template" commit -qm newer || exit 1
 git config --file "$work/gitconfig" url."file://$template".insteadOf https://github.com/lerejbox/project-harness.git || exit 1
 export GIT_ALLOW_PROTOCOL=file
-unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+unset GH_REPO GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
 export GH_CONFIG_DIR="$work/gh-config"
 mkdir "$GH_CONFIG_DIR" || exit 1
 # Stubs. gh logs each call and rejects repository creation.
