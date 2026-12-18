@@ -146,6 +146,7 @@ case "$STUB" in
   legacy) printf '(none)\r\n' > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   empty) : > "$answer" ;;
+  stdout) echo 'Review stopped. No declaration was written.' ;;
   cutoff) printf '%s' '{"status":"complete","reason":"Reviewed all","reviewed_files":["app.py"],"findings":[{"file":' > "$answer" ;;
   edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
   error) echo 'Error: Not logged in.' >&2; exit 1 ;;
@@ -243,6 +244,7 @@ expect codex 0 spaced '1 finding.'
 echo dirty >> "$repo/app.py"
 expect codex nonzero edit 'clean working tree'
 expect codex nonzero empty 'format error. The review returned nothing.'
+expect codex nonzero stdout 'Review stopped. No declaration was written.'
 expect codex nonzero cutoff 'format error'
 expect codex nonzero cutoff '"findings":[{"file":'
 expect codex nonzero edit 'changed files'
