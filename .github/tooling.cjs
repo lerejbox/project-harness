@@ -151,7 +151,17 @@ function local({lang,feature,packages,config,files}) {
     covered = reported(invoke('check','--config',config,'--show-files',...inputs).split(/\r?\n/))
     invoke('check','--config',config,...inputs)
   } else if (feature === 'types') {
-    covered = reported(invoke('--project',config,'--noEmit','--listFiles').split(/\r?\n/))
+    // Preserve compiler options but give tsc only the roots from this Git snapshot.
+    const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'check-ts-'))
+    try {
+      const project = path.join(tmp,'tsconfig.json')
+      fs.writeFileSync(project, JSON.stringify({
+        extends:path.resolve(config), include:[], files:files.map(f=>path.resolve(f))
+      }))
+      covered = reported(invoke('--project',project,'--noEmit','--listFiles').split(/\r?\n/))
+    } finally {
+      fs.rmSync(tmp,{recursive:true,force:true})
+    }
   } else if (feature === 'lint') {
     const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...inputs))
     covered = reported(rows.map(row => row.filePath))
