@@ -945,6 +945,11 @@ existing_project() {
   git -C "$repo" remote set-head origin main
 }
 
+existing_project interactive
+out=$(cd "$work/interactive" && printf '\n' | bash "$setup" 2>&1)
+[[ "$out" == *"Start a new project, or add the harness to this one ("*"Choose [existing]:"*"Project name"* ]] ||
+  fail "setup without flags did not offer adoption by default: $out"
+
 adopt() { # name, then any extra flags
   local name=$1
   shift
