@@ -423,8 +423,9 @@ has_tool_set "$work/pyproj" python "pyproject.toml ruff.toml pyrightconfig.json"
 out=$(new_project tsproj --language typescript) || fail "setup --language typescript exited non-zero: $out"
 (
   set -e
-  cd "$work/tsproj"
-  # Stage a change to the installed reviewer alongside application code.
+  # Stage the formatter example separately so the installation stays clean.
+  git -C "$work/tsproj" worktree add -q --detach "$work/format-project" HEAD
+  cd "$work/format-project"
   test -s .github/review-declaration && test -s .github/review-declaration.json || exit 1
   for file in .github/review-declaration*; do
     sed '1s/^/ /' "$file" > "$work/edit"
