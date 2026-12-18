@@ -198,11 +198,16 @@ grep -q '[^[:space:]]' "$review_md" || stop "REVIEW.md is empty or unreadable."
 before=$(state) || stop "could not inspect the working tree."
 [[ $before != *$'\n'* ]] || stop "review requires a clean working tree. Preserve pending work before reviewing."
 range="$base...$before"
-# Preserve each provider's scope. Git Bash otherwise treats origin/HEAD:path as a path list.
-scope_ref=$before
-[ "$agent" != claude ] || scope_ref=origin/HEAD
-scope=$(MSYS_NO_PATHCONV=1 git show "$scope_ref:REVIEW.md") && [[ $scope =~ [^[:space:]] ]] ||
-  stop "missing or empty $scope_ref:REVIEW.md."
+# Read the exact blob we checked. A symlink blob contains only a path.
+read_scope() {
+  local entry mode type oid path
+  entry=$(git ls-tree --full-tree "$1" -- REVIEW.md) || stop "could not inspect $1:REVIEW.md."
+  read -r mode type oid path <<< "$entry"
+  [[ $mode == 100644 || $mode == 100755 ]] || stop "$1:REVIEW.md must be a regular file."
+  scope=$(git cat-file blob "$oid") && [[ $scope =~ [^[:space:]] ]] || stop "empty or unreadable $1:REVIEW.md."
+}
+read_scope "$before"
+if [ "$agent" = claude ]; then read_scope origin/HEAD; fi
 checks=$(cd "$(dirname "$0")/../.github" && pwd) || stop "could not locate the declaration schema."
 # Noninteractive Windows sandboxes can deny even git diff. Send the diff on stdin to avoid command-line limits.
 git diff "${diff_flags[@]}" "$range" -- > "$work/diff" || stop "could not read the diff from $base."
