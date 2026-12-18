@@ -42,6 +42,26 @@ test('reruns preserve fixed choices, add session defaults and require reset befo
   }
 })
 
+test('select uses only the current agent for Standards and Issue and honors a complete Codex pair', t => {
+  const { save, ok, rejects } = fixture(t)
+  save('both', 'codex=session\nclaude=sample:high\n')
+  save('fixed', 'codex=other:low\n')
+  for (const axis of ['Standards', 'Issue']) {
+    const args = ['select', 'both', 'both', 'codex', axis]
+    assert.deepEqual(JSON.parse(ok(...args)), {})
+    assert.deepEqual(JSON.parse(ok(...args, 'custom', 'low')), { model: 'custom', effort: 'low' })
+    assert.deepEqual(JSON.parse(ok('select', 'both', 'both', 'claude', axis)), { model: 'sample', effort: 'high' })
+    assert.deepEqual(JSON.parse(ok('select', 'claude', '-', 'claude', axis)), {})
+    rejects(...args, 'partial')
+    rejects('select', 'codex', 'fixed', 'codex', axis, 'custom', 'low')
+    rejects('select', 'both', 'both', 'claude', axis, 'custom', 'low')
+  }
+  rejects('select', 'codex', 'fixed', 'claude', 'Issue')
+  rejects('select', 'both', 'both', 'unknown', 'Issue')
+  rejects('select', 'both', 'both', 'codex', 'Security')
+  rejects('select', 'both', 'missing', 'codex', 'Issue')
+})
+
 test('verify and rerun reject corrupt records, verify also detects changed choices', t => {
   const { save, ok, rejects } = fixture(t)
   const rows = 'codex=example:xhigh\nclaude=session\n'
