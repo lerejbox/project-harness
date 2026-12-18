@@ -453,6 +453,27 @@ test('a local environment outside the recorded selection is never replaced',t=>{
   }
 })
 
+test('a new display name keeps the package names and their owned environments across reruns',t=>{
+  const {dir,read,apply,run}=fixture(t)
+  const selected=policy(['python','typescript'],'format')
+  function install(cwd,tool,args) {
+    if (['sync','ci'].includes(args[0]))
+      fs.mkdirSync(path.join(cwd,tool==='uv'?'.venv':'node_modules'),{recursive:true})
+    return run(cwd,tool,args)
+  }
+  apply(selected,install)
+  const files=['package.json','package-lock.json','pyproject.toml','uv.lock',
+    '.venv/.harness-owner','node_modules/.harness-owner']
+  const original=files.map(read)
+  for (const name of ['renamed','renamed']) {
+    provision(dir,name,selected,install)
+    assert.deepEqual(files.map(read),original)
+  }
+  provision(dir,'renamed',policy([]),install)
+  provision(dir,'again',selected,install)
+  assert.deepEqual(files.map(read),original)
+})
+
 test('a saved policy cannot authorize replacing an unrelated local environment',t=>{
   for (const [lang,folder] of [['python','.venv'],['typescript','node_modules']]) {
     const {dir,apply,read,calls}=fixture(t)
