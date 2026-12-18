@@ -23,6 +23,7 @@ Choosing between a to-do, a sub-issue and a related issue is your call. A small 
 
 ## Commits and closing
 
+- For any pull request in a project with `.github/harness-choices`, follow the [independent door review](door-review.md).
 - Every commit on an issue's branch ends with the number of the issue or sub-issue it serves, such as `(#12)`.
 - The pull request names every issue and sub-issue it closes (`Closes #12`), so GitHub closes them on merge. A pull request into another branch closes nothing; GitHub closes its issues when the chain reaches the default branch. An issue with no pull request, such as research, is closed by hand once its to-dos are ticked.
 
