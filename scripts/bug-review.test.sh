@@ -157,6 +157,15 @@ for agent in claude codex; do
   REPORT="$short_docs" expect "$agent" nonzero report 'incomplete review'
   expect_report "$agent" "$three" '3 findings'
   expect_report "$agent" "$same_location" '3 findings'
+  # A location and Markdown quoting cannot turn missing coverage into a finding.
+  for location in 'app.py:1 — important —' 'app.py:1 (important):'; do
+    for status in 'I could not run this review, so there are no findings.' \
+        'I could not read app.py.' 'I could not read `app.py` because the diff was truncated.' \
+        'I skipped one file.'; do
+      REPORT="$location $status" expect "$agent" nonzero report 'incomplete review'
+    done
+    expect_report "$agent" "$location I only get the first row when exporting two records." '1 finding'
+  done
 done
 
 # A fetch during the review leaves only README.md ahead of origin/main.
