@@ -138,6 +138,91 @@ test('formatter snapshot checks fit Windows command lines and catch late unstage
   for(const stage of ['commit','ci']) assert.match(run(stage).stderr,/python format: resolve unstaged/)
 })
 
+const longPaths = suffix => Array.from({length:320},(_,i)=>'src/'+'x'.repeat(100)+' '+(1000+i)+suffix)
+
+test('large type checks retain one project and reject late snapshot changes',t=>{
+  const files=longPaths('.py')
+  const {dir,put,git}=project(t,choices(['python'],'types'),[...files,'pyproject.toml','uv.lock'])
+  put('pyrightconfig.json','{}')
+  git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
+  const calls=[]
+  const run=job=>{
+    calls.push(job.files)
+    return {...job,exit:0}
+  }
+  for(const stage of ['commit','ci']) assert.deepEqual(check(dir,stage,run),[])
+  put(files.at(-1),'dirty')
+  for(const stage of ['commit','ci']) assert.throws(()=>check(dir,stage,run),/python types: resolve unstaged/)
+  assert.deepEqual(calls,[files,files])
+})
+
+for(const lang of ['python','typescript']) test('large lint inputs require every file in '+lang,t=>{
+  const py=lang==='python'
+  const files=longPaths(py?'.py':'.ts')
+  const {dir,put,git}=project(t,choices([lang],'lint'),files)
+  if(py) {
+    for(const name of ['ruff.toml','pyproject.toml','uv.lock']) put(name)
+  } else {
+    const deps=['eslint','@eslint/js','typescript-eslint','typescript']
+    put('eslint.config.js')
+    put('package.json',JSON.stringify({devDependencies:Object.fromEntries(deps.map(p=>[p,'*']))}))
+    put('package-lock.json',JSON.stringify({packages:Object.fromEntries(deps.map(p=>['node_modules/'+p,{version:'1'}]))}))
+    for(const name of deps) put('node_modules/'+name+'/package.json',JSON.stringify({name,version:'1',bin:'stub.cjs'}))
+  }
+  git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
+  put('inert.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(args.join(' ').length>32000 || !args.includes('--config')) throw Error()
+      const inputs=args.filter(a=>a.startsWith('./'))
+      if(!args.includes('--show-files')) console.log(JSON.stringify(inputs))
+      const rows=inputs.filter(f=>f!==process.env.OMIT)
+      return {status:0,stdout:args.includes('ruff') ? rows.join('\\n') : JSON.stringify(rows.map(filePath=>({filePath})))}
+    }
+  `)
+  const run=(stage,omit='')=>require('node:child_process').spawnSync(process.execPath,
+    ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],
+    {cwd:dir,encoding:'utf8',env:{...process.env,OMIT:omit}})
+  for(const stage of ['commit','ci']) {
+    const clean=run(stage)
+    assert.equal(clean.status,0,clean.stderr)
+    assert.deepEqual(clean.stdout.trim().split(/\r?\n/).flatMap(line=>JSON.parse(line)),files.map(f=>'./'+f))
+  }
+  assert.match(run('commit','./'+files.at(-1)).stderr,/lint: incomplete file coverage/)
+})
+
+test('oversized boundary graphs fail explicitly without splitting the graph',t=>{
+  const run=boundaryCLI(t,'typescript',longPaths('.ts'))
+  const result=run('boundaries',`
+    const files=args.filter(a=>a.startsWith('./'))
+    if(args.join(' ').length>32000) return {status:null,error:{code:'ENAMETOOLONG'}}
+    return {status:0,stdout:JSON.stringify({summary:{error:0},modules:files.map(f=>({source:f.slice(2)}))})}
+  `)
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/typescript boundaries: .*command line.*too long/)
+})
+
+test('oversized pytest inputs collect and run one complete suite',t=>{
+  const files=longPaths('_test.py')
+  const {dir,put}=project(t,choices(['python'],'tests'),[...files,'pyproject.toml','uv.lock'])
+  put('inert.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
+      if(args.join(' ').length>32000) return {status:null,error:{code:'E2BIG'}}
+      const file=args.find(a=>a.startsWith('@')).slice(1)
+      const paths=require('node:fs').readFileSync(file,'utf8').trimEnd().split('\\n')
+      console.log(JSON.stringify([args.includes('--collect-only'),paths]))
+      return {status:0,stdout:paths.map(f=>f+'::test_ok').join('\\n')}
+    }
+  `)
+  const output=execFileSync(process.execPath,['--require',path.join(dir,'inert.cjs'),
+    path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+  const expected=files.map(f=>'./'+f)
+  assert.deepEqual(output.trim().split(/\r?\n/).map(line=>JSON.parse(line)),[[true,expected],[false,expected]])
+})
+
 test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
   const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
   const {dir,put,git}=project(t,choices(['typescript'],'format'),files)

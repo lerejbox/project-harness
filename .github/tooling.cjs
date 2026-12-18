@@ -102,6 +102,7 @@ function snapshot(dir, stage) {
   return {jobs,unsupported:working ? [] : [...unsupported],read,git,revision}
 }
 class CheckFailed extends Error {}
+const tooLong = error => ['E2BIG','ENAMETOOLONG'].includes(error?.code)
 // Leave room for quoting, executable paths and fixed arguments on Windows.
 function* batches(paths) {
   let batch = [], size = 0
@@ -143,7 +144,7 @@ function check(dir,stage,run) {
     const args = revision ? [revision] : []
     if (stage !== 'boundaries') {
       const inputs = [...paths,config,...extras,...manifests]
-      for (const batch of feature === 'format' ? batches(inputs) : [inputs]) {
+      for (const batch of batches(inputs)) {
         if (git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...batch))
           throw Error(label+': resolve unstaged or mismatched inputs before checking.')
       }
@@ -151,6 +152,7 @@ function check(dir,stage,run) {
     let result
     try { result = run({lang,feature,packages,config,files}) }
     catch (error) {
+      if (tooLong(error)) throw Error(label+': command line too long. Run the complete check on a system with a larger argument limit.')
       if (!(error instanceof CheckFailed)) throw Error(label+': execution unavailable. Check local dependencies and settings.')
       result = {packages,exit:1}
     }
@@ -264,6 +266,7 @@ function local({lang,feature,packages,config,files}) {
     } else {
       result=spawnSync(cmd[0],[...cmd.slice(1),...args,...files.map(f=>'./'+f)],options)
     }
+    if (tooLong(result.error)) throw result.error
     if (result.status !== 0) throw new CheckFailed()
     if (py) {
       if (!/^No sibling cycles KEPT\b/m.test(result.stdout)) throw new CheckFailed()
@@ -276,7 +279,8 @@ function local({lang,feature,packages,config,files}) {
   const invoke = (...args) => execute(cmd[0],[...cmd.slice(1),...args])
   function execute(exe,args) {
     const p = spawnSync(exe,args,{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
-    if (p.error || p.status === null) throw Error()
+    if (p.error) throw p.error
+    if (p.status === null) throw Error()
     if (p.status !== 0) throw new CheckFailed()
     return p.stdout
   }
@@ -294,10 +298,25 @@ function local({lang,feature,packages,config,files}) {
   const reported = lines => lines.filter(Boolean).map(f => path.relative('.',f).split(path.sep).join('/'))
   let covered = files
   if (py && feature === 'tests') {
+    function pytest(flag) {
+      try { return invoke(flag,...inputs) }
+      catch (error) {
+        // pytest reads one argument per line. Never let a filename add arguments.
+        if (!tooLong(error) || inputs.some(f=>/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/.test(f))) throw error
+        const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'check-pytest-'))
+        try {
+          const list = path.join(tmp,'files.txt')
+          fs.writeFileSync(list,inputs.join('\n'))
+          return invoke(flag,'@'+list)
+        } finally {
+          fs.rmSync(tmp,{recursive:true,force:true})
+        }
+      }
+    }
     // pyproject.toml already requests -q. A second -q hides the collected test IDs.
-    const collected = invoke('--collect-only',...inputs)
+    const collected = pytest('--collect-only')
     covered = reported(collected.split(/\r?\n/).filter(l => l.includes('::')).map(l => l.split('::')[0]))
-    invoke('-q',...inputs)
+    pytest('-q')
   } else if (py && feature === 'types') {
     const report = JSON.parse(invoke('--project',config,'--outputjson',...inputs))
     if (report.summary?.filesAnalyzed !== files.length) covered = []
@@ -307,9 +326,17 @@ function local({lang,feature,packages,config,files}) {
       const noun = batch.length === 1 ? 'file' : 'files'
       if (summary !== batch.length+' '+noun+' already formatted') covered = []
     }
-  } else if (py) {
-    covered = reported(invoke('check','--config',config,'--show-files',...inputs).split(/\r?\n/))
-    invoke('check','--config',config,...inputs)
+  } else if (feature === 'lint') {
+    covered = []
+    for (const batch of batches(inputs)) {
+      if (py) {
+        covered.push(...reported(invoke('check','--config',config,'--show-files',...batch).split(/\r?\n/)))
+        invoke('check','--config',config,...batch)
+      } else {
+        const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...batch))
+        covered.push(...reported(rows.map(row => row.filePath)))
+      }
+    }
   } else if (feature === 'types') {
     // Preserve compiler options but give tsc only the roots from this Git snapshot.
     const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'check-ts-'))
@@ -322,9 +349,6 @@ function local({lang,feature,packages,config,files}) {
     } finally {
       fs.rmSync(tmp,{recursive:true,force:true})
     }
-  } else if (feature === 'lint') {
-    const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...inputs))
-    covered = reported(rows.map(row => row.filePath))
   } else if (feature === 'format') {
     // The CLI checks a batch but silently skips ignored files. Query the same
     // local package with both CLI ignore paths before accepting its result.
