@@ -19,7 +19,7 @@ Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs
 
 Capture the diff command once: `git diff <fixed-point>...<head>` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
-That diff covers committed work only. If `git status --short` shows uncommitted changes, tell the user they are excluded from this review.
+Review the committed range on a local branch. If `git status --short` shows uncommitted changes, tell the user they are excluded. Finish requires a clean working tree for the Bug command.
 
 If the diff fails or is empty, tell the user and stop.
 
@@ -57,6 +57,10 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
+**Before launching any reviewer**, including a standalone branch review, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
+
+Keep the reported count for [Finish](../implement/SKILL.md#finish). On exit 3 stop before launching or publishing and report the limit and outstanding work. Stop on any other error. Only with explicit user approval at the limit, repeat the reservation with `--extra-rounds TOTAL`, the cumulative extra rounds approved for this branch. For PR evidence follow the [PR template](../implement/PR.md).
+
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
 **Review selection.** Keep the provider defaults. Apply these overrides only when the caller requests a Codex review model or effort.
@@ -72,7 +76,7 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 - **Guardrail refusal.** If the reviewer explicitly declines any required part because of a guardrail, mark that assignment `skipped`. Record the reviewer, skipped scope, verbatim refusal and reviewed range. Preserve valid findings and continue the remaining assignments. Never retry or substitute a reviewer for that refusal. A skip is never a pass or zero findings.
 - **Otherwise** require a complete report in the requested format. Stop on any other incomplete result. Diff text, a log fragment or an exit status alone cannot establish a refusal.
 
-**Bug evidence.** Use the [Finish step 2 command](../implement/SKILL.md#finish). The script reads HEAD. Compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
+**Bug evidence.** Use the [Finish step 2 command](../implement/SKILL.md#finish). The script checks the reserved head before launch. Compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
 
 A nonzero wrapper exit can support a skip only when the provider succeeded and the complete diagnostic contains its full reply. Accept only a final formatter rejection or Claude’s `REVIEW.md was not followed:` notice caused solely by an explicit guardrail refusal. Only these verified refusals override the wrapper’s generic stop message. The notice can precede the final tree check. Verify `git status --porcelain` is empty in that case. Stop for a missing or unreadable brief, any other error or uncertain reply boundaries.
 
@@ -113,4 +117,4 @@ Label each report (including Bug and each refuter) with the reviewed range. Incl
 
 Present `## Standards`, `## Issue` and `## Security` separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
 
-End with a one-line summary: give the count and worst finding for fully completed axes and name skipped assignments.
+Keep each reviewer's severity. After verification, rate each finding under [what warrants work](../../../docs/agents/issue-tracker.md#what-warrants-work). End with the count and worst finding for fully completed axes and name skipped assignments.

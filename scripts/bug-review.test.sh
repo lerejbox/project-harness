@@ -34,6 +34,7 @@ done)
 mkdir -p "$work/claude" "$work/codex" "$work/timer"
 cat > "$work/claude/claude" <<'STUB'
 #!/usr/bin/env bash
+: > "$STUB_LOG.started" || exit 1
 [ "$1" = --version ] && { echo "${TEST_VERSION:-2.1.345} (Claude Code)"; exit 0; }
 { printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG.claude"
 echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
@@ -67,6 +68,7 @@ esac
 STUB
 cat > "$work/codex/codex" <<'STUB'
 #!/usr/bin/env bash
+: > "$STUB_LOG.started" || exit 1
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
 {
@@ -147,9 +149,11 @@ git -C "$repo" reset -q --keep HEAD~1
 expect claude nonzero error 'claude exited 1'
 
 # The guards reach Claude Code exactly as approved, and --fix never does.
+base=$(git -C "$repo" rev-parse main) || exit 1
+tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 expect claude 0 none 'no findings'
 want='-p
-/code-review low main...HEAD
+/code-review low '"$base...$tip"'
 --permission-mode
 default
 --strict-mcp-config
@@ -214,7 +218,7 @@ $actual"
 }
 check_codex_args "$want"
 # Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
-for part in 'git diff main...HEAD' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+for part in "git diff $base...$tip" 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
 $(cat "$work/args.codex")"
 done
@@ -308,6 +312,32 @@ done < "$work/args.sleep"
 
 # A fixed point is required: the default target is empty once the branch is pushed.
 out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude 2>&1) && problem "with no fixed point, it exited 0: $out"
+
+revision() {
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
+}
+
+# An independent launch reserved one commit, then another arrived before Bug started.
+git -C "$repo" switch -q -c moved || exit 1
+reserved=$(git -C "$repo" rev-parse HEAD) || exit 1
+(cd "$repo" && "$BASH" "$script" --begin-round "$reserved") || exit 1
+revision newer
+for agent in claude codex; do
+  STUB_LOG="$work/moved-$agent" BUG_REVIEW_HEAD="$reserved" expect "$agent" nonzero none 'expected the pinned head'
+  [ ! -e "$work/moved-$agent.started" ] || problem "$agent started for a different head"
+done
+
+# One branch shares four distinct reviewed commits across providers.
+git -C "$repo" switch -q -c rounds || exit 1
+for agent in codex claude codex claude; do
+  revision change
+  current=$(git -C "$repo" rev-parse HEAD) || exit 1
+  BUG_REVIEW_HEAD="$current" expect "$agent" 0 none 'no findings.'
+done
+expect codex 0 none 'no findings.'
+revision fifth
+out=$(cd "$repo" && PATH="$work/codex:$bare_path" STUB=none STUB_LOG="$work/fifth" "$BASH" "$script" --agent codex main 2>&1)
+[ "$?" -eq 3 ] && [ ! -e "$work/fifth.started" ] || problem "expected to stop before reviewing a fifth commit, got $out"
 
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
