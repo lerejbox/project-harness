@@ -19,7 +19,7 @@ Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs
 
 Capture the diff command once: `git diff <fixed-point>...<head>` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
-Review a clean local branch. If the working tree has uncommitted changes, stop and report them before reserving a round.
+Review the committed range on a local branch. If `git status --short` shows uncommitted changes, tell the user they are excluded. Finish requires a clean working tree for the Bug command.
 
 If the diff fails or is empty, tell the user and stop.
 

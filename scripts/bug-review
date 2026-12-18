@@ -63,9 +63,9 @@ if [ "${1:-}" = --begin-round ]; then
   if [ "$#" -ne 2 ]; then
     [[ $# -eq 4 && $3 = --extra-rounds && $4 =~ ^$extra_pattern$ ]] || usage
   fi
-  before=$(state) || round_error "could not inspect the working tree."
-  [[ $before != *$'\n'* && $before = "$2" ]] || round_error "expected the pinned head and a clean tree."
-  review_round "$before" "${4:-0}"
+  head=$(git rev-parse --verify HEAD) || round_error "could not identify the current commit."
+  [ "$head" = "$2" ] || round_error "expected the pinned head."
+  review_round "$head" "${4:-0}"
   exit $?
 fi
 
