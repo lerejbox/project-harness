@@ -503,6 +503,27 @@ test('boundaries install only selected settings and retire unchanged files on op
   assert.deepEqual(fs.readdirSync(dir),before)
 })
 
+test('verification accepts TypeScript known cycles without trusting edited JavaScript',t=>{
+  const {dir,apply,read}=fixture(t)
+  const file='.dependency-cruiser-known-violations.json'
+  const write=text=>fs.writeFileSync(path.join(dir,file),text)
+  apply({...policy(['typescript']),boundaries:['typescript']})
+  const cycle={from:'src/store.ts',to:'src/ui.ts',rule:{name:'no-cycles',severity:'error'}}
+  write(JSON.stringify([cycle]))
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  assert.ok(result.stdout.split(/\r?\n/).includes(file))
+  for (const invalid of ['[','{}','[{}]',JSON.stringify([{...cycle,to:null}]),
+      JSON.stringify([{...cycle,rule:{name:'other'}}])]) {
+    write(invalid)
+    assert.match(verify(dir).stderr,/known-violations/)
+  }
+  write(JSON.stringify([cycle]))
+  const config='.dependency-cruiser.cjs'
+  fs.writeFileSync(path.join(dir,config),read(config).replace('error','ignore'))
+  assert.match(verify(dir).stderr,/\.dependency-cruiser\.cjs/)
+})
+
 test('verification allows only explicit Python ignore_imports in the cycle contract',t=>{
   const {dir,apply,read}=fixture(t)
   const file='.importlinter'
