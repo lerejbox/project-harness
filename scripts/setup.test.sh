@@ -243,6 +243,12 @@ out=$(cd "$work/audit" && bash scripts/setup --verify --capabilities --required-
   fail "verification accepted overrides to saved protection choices"
 grep -qx 'result=failed' "$work/audit-result" || fail "verification reported success for conflicting options"
 
+out=$(GH_STUB_HEAD=wrong new_project mismatchcaps --capabilities 3>"$work/failed") && fail "accepted wrong Check"
+grep -qx 'result=failed' "$work/failed" && grep -qx 'first_check=pending' "$work/failed" &&
+  grep -qx 'installation=pending' "$work/failed" || fail "failed dispatch falsely verified"
+out=$(new_project nochannel --capabilities 3>&-) && fail "missing descriptor accepted"
+[ ! -e "$work/nochannel/AGENTS.md" ] || fail "missing channel left project changes"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
