@@ -27,6 +27,27 @@ function definitionsAt(git, tip) {
   return text ? [text] : []
 }
 
+function eventDigest(gh, repo, pr) {
+  const pages = gh('api', 'repos/' + repo + '/issues/' + pr + '/events', '--paginate', '--slurp')
+  if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) {
+    throw Error('incomplete PR events')
+  }
+  const seen = new Set()
+  const digest = createHash('sha256')
+  for (const page of pages) {
+    for (const e of page) {
+      if (!Number.isSafeInteger(e?.id) || e.id < 1 || seen.has(e.id) ||
+          typeof e.event !== 'string' || !e.event.trim() ||
+          (['labeled', 'unlabeled'].includes(e.event) && !e.label?.name?.trim())) {
+        throw Error('invalid PR events')
+      }
+      seen.add(e.id)
+      digest.update(JSON.stringify([e.id, e.event, e.label?.name]))
+    }
+  }
+  return digest.digest('hex')
+}
+
 function snapshot(pr, implementers, run) {
   if (!Number.isSafeInteger(pr) || pr < 1) throw Error('invalid PR number')
   const gh = (...args) => JSON.parse(run('gh', args))
@@ -41,8 +62,7 @@ function snapshot(pr, implementers, run) {
     throw Error('expected an open PR with both commits')
   }
   const labels = p.labels.map(label => label.name).sort()
-  const pages = gh('api', 'repos/' + repo + '/issues/' + pr + '/events', '--paginate', '--slurp')
-  const generation = createHash('sha256').update(JSON.stringify(pages)).digest('hex')
+  const generation = eventDigest(gh, repo, pr)
   if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') throw Error('need full history')
   const mergeBase = git('merge-base', '--all', tip, head).trim()
   if (!/^[a-f0-9]{40}$/.test(mergeBase)) throw Error('expected one merge base')
@@ -52,6 +72,7 @@ function snapshot(pr, implementers, run) {
     labels, state, draft, auto: false
   }
   scopeOf(s)
+  if (eventDigest(gh, repo, pr) !== generation) throw Error('PR events changed')
   return s
 }
 
