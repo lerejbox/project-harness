@@ -60,10 +60,14 @@ const confirm = {
   launch(saved, agents, request, session, observed) {
     const { provider, axis, id, explicit } = request
     const choice = select(saved, agents, provider, axis, explicit)
+    if (typeof id !== 'string' || !id || /[\s\x00-\x1f\x7f]/.test(id) ||
+        observed?.id !== id || observed.provider !== provider || observed.axis !== axis) {
+      throw Error('Missing or mismatched reviewer identity.')
+    }
     const { model, effort } = choice.model ? choice : session ?? {}
     let status = 'verified'
-    for (const [key, expected] of Object.entries({ provider, axis, id, model, effort })) {
-      const actual = observed?.[key]
+    for (const [key, expected] of Object.entries({ model, effort })) {
+      const actual = observed[key]
       if (expected == null || actual == null) {
         if (choice.model) throw Error('Missing reviewer launch evidence.')
         status = 'unverified'
