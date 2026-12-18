@@ -115,6 +115,7 @@ test('format-only Ruff never calls check, lint-only never calls format', t => {
       const calls = []
       cp.spawnSync = (_,args) => {
         calls.push(args)
+        if (args.includes('-c')) return {status:0,stdout:'["0.17.4",["0.17.4"]]'}
         return {status:0,stdout:args.includes("--show-files") ? "a.py" : "1 file already formatted"}
       }
       process.on('exit', () => console.log(JSON.stringify(calls)))
@@ -134,7 +135,7 @@ test('Python types require evidence that every requested file was analyzed', t =
   git('add','.')
   put('inert.cjs',`
     require('node:child_process').spawnSync = (_,args) => ({
-      status:0, stdout: JSON.stringify({summary:{filesAnalyzed:args.includes('--outputjson') ? Number(process.env.COUNT) : 0}})
+      status:0, stdout: args.includes('-c')?'["1.0",["1.0"]]':JSON.stringify({summary:{filesAnalyzed:args.includes('--outputjson') ? Number(process.env.COUNT) : 0}})
     })
   `)
   function probe(count) {
@@ -199,5 +200,20 @@ test('wrong and absent TypeScript lock entries stop before the compiler runs',t=
     assert.equal(result.status,1)
     assert.match(result.stderr,/dependency/)
     assert.equal(fs.existsSync(path.join(dir,'ran')),false)
+  }
+})
+
+test('Python tools require an installed version present in the uv lock',t=>{
+  const {dir,put}=project(t,choices(['python'],'format'),['a.py','ruff.toml','pyproject.toml','uv.lock'])
+  put('metadata.cjs',[
+    "require('node:child_process').spawnSync=(_,args)=>({status:0,stdout:args.includes('-c')?",
+    "JSON.stringify(['0.17.4',JSON.parse(process.env.LOCKED)]):'1 file already formatted'})"
+  ].join('\n'))
+  for (const locked of [['0.16.0'],[]]) {
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',path.join(dir,'metadata.cjs'),path.join(__dirname,'tooling.cjs'),'ci'],
+      {cwd:dir,encoding:'utf8',env:{...process.env,LOCKED:JSON.stringify(locked)}})
+    assert.equal(result.status,1)
+    assert.match(result.stderr,/dependency/)
   }
 })
