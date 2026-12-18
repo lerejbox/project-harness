@@ -301,6 +301,35 @@ test('failed installation preserves concurrent edits to new and replaced manifes
   assert.equal(read('uv.lock'),before)
   assert.equal(fs.existsSync(path.join(dir,'package-lock.json')),false)
 })
+test('an inherited uv environment cannot redirect the approved installation',t=>{
+  const {dir,read}=fixture(t)
+  const outside=path.join(dir,'other-project')
+  fs.mkdirSync(outside)
+  const stub=path.join(dir,'uv.cjs')
+  fs.writeFileSync(stub,`
+    const fs=require('node:fs'),path=require('node:path')
+    require('node:child_process').spawnSync=(cmd,args,{cwd,env})=>{
+      const [tool,op]=args.slice(5)
+      if (cmd!=='bash' || tool!=='uv' || !args.includes('--offline')) return {status:1}
+      if (op==='lock') fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\\n[[package]]\\nname = "ruff"\\n')
+      else if (op==='sync') {
+        const folder=path.resolve(cwd,env.UV_PROJECT_ENVIRONMENT||'.venv')
+        if (![path.join(cwd,'.venv'),path.join(cwd,'other-project')].includes(folder)) return {status:1}
+        fs.writeFileSync(path.join(folder,'ruff'),'installed')
+      } else return {status:1}
+      return {status:0}
+    }
+  `)
+  const result=require('node:child_process').spawnSync(process.execPath,
+    ['--require',stub,path.join(__dirname,'provision.cjs'),'demo'],{
+      cwd:dir,encoding:'utf8',input:JSON.stringify(policy(['python'],'lint')),
+      env:{...process.env,PATH:'',HARNESS_ALLOW_TOOL_DOWNLOADS:'no',UV_PROJECT_ENVIRONMENT:outside}
+    })
+  assert.equal(result.status,0,result.stderr)
+  assert.deepEqual(fs.readdirSync(outside),[])
+  assert.equal(read('.venv/ruff'),'installed')
+})
+
 test('a cold cache needs explicit permission for selected dependencies only',t=>{
   const {dir,read}=fixture(t)
   const stub=path.join(dir,'packages.cjs')
