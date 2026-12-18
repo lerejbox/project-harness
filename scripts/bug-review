@@ -19,7 +19,8 @@ extra_pattern='[1-9][0-9]{0,8}'
 # Keep one local history per branch, even across linked worktrees. Lock the
 # read and append together so two launches cannot spend the last round twice.
 review_round() (
-  local head=$1 extra=${2:-0} branch dir key log reviewed count=0 seen=no
+  local head=$1 expected=$2 extra=${3:-0} branch dir key log reviewed count=0 seen=no
+  [ "$head" = "$expected" ] || round_error "expected the pinned head."
   local initial=4 allowed
   allowed=$initial
   branch=$(git symbolic-ref -q HEAD) || round_error "start the review on a branch."
@@ -64,8 +65,7 @@ if [ "${1:-}" = --begin-round ]; then
     [[ $# -eq 4 && $3 = --extra-rounds && $4 =~ ^$extra_pattern$ ]] || usage
   fi
   head=$(git rev-parse --verify HEAD) || round_error "could not identify the current commit."
-  [ "$head" = "$2" ] || round_error "expected the pinned head."
-  review_round "$head" "${4:-0}"
+  review_round "$head" "$2" "${4:-0}"
   exit $?
 fi
 
@@ -228,7 +228,8 @@ before=$(state) || stop "could not inspect the working tree."
 [[ $before != *$'\n'* ]] || stop "review requires a clean working tree. Preserve pending work before reviewing."
 range="$base...$before"
 # The review and its version lookup share one deadline.
-review_round "$before" >/dev/null || exit $?
+# Finish supplies the earlier reservation. Direct calls pin their own head.
+review_round "$before" "${BUG_REVIEW_HEAD-$before}" >/dev/null || exit $?
 SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."
