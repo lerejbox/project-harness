@@ -1107,6 +1107,20 @@ grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
 )
 [ "$?" = 0 ] || fail "verification missed the removed implementation references"
 
+# A normal rerun leaves a modified Claude copy for review.
+(
+  set -e
+  cd "$work/skills-grill,maintain"
+  copy=.claude/skills/maintain/DEEPENING.md
+  echo 'Local guidance' >> "$copy"
+  cp "$copy" "$work/edited-skill"
+  if bash scripts/setup --yes >"$work/skills-output" 2>&1; then exit 1; fi
+  grep -Fq "$copy" "$work/skills-output"
+  cmp "$work/edited-skill" "$copy"
+  cmp "$template/.agents/skills/maintain/DEEPENING.md" .agents/skills/maintain/DEEPENING.md
+)
+[ "$?" = 0 ] || fail "a setup rerun replaced or accepted an edited Claude skill"
+
 # Invalid skill selections leave both clone and origin empty.
 (
   set -e
