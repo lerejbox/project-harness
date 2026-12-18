@@ -364,6 +364,10 @@ printf '%s\n' '# Release decisions' '' 'A rollback cannot recall a message.' '- 
 cp "$work/notes" "$doors" || exit 1
 out=$(cd "$repo" && bash scripts/setup --yes 2>&1 </dev/null) || fail "accepting saved doors failed: $out"
 cmp -s "$work/notes" "$doors" || fail "accepting saved doors changed the hand-written document"
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail; Publish packages" --yes 2>&1 </dev/null) &&
+  fail "setup accepted a change that would replace hand-written notes"
+cmp -s "$work/notes" "$doors" || fail "changing doors overwrote the hand-written document"
+echo "$out" | grep -F 'docs/agents/one-way-doors.md' | grep -qi 'edit' || fail "missing manual door edit guidance: $out"
 rm -f "$doors" || exit 1
 
 # --- Verifying the harness ----------------------------------------------------------
