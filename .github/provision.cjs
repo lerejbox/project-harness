@@ -111,12 +111,19 @@ function managed(selection) {
 }
 
 const equal=require('node:util').isDeepStrictEqual
-function npmTools(manifest,lock,tools) {
+function npmTools(manifest,lock,tools,reconcile=false) {
   const {dependencies,devDependencies,...settings}=JSON.parse(manifest)
   const {packages,lockfileVersion}=JSON.parse(lock)
   const root=packages['']
   if (!equal(root.dependencies,dependencies) || !equal(root.devDependencies,devDependencies))
     throw Error('Check package-lock.json against package.json.')
+  if (reconcile || dependencies) {
+    for (const [name,spec] of Object.entries({...dependencies,...devDependencies})) {
+      const version=packages['node_modules/'+name]?.version
+      if (!version || (/^\d+\.\d+\.\d+$/.test(spec) && version!==spec))
+        throw Error('Check direct dependency versions in package-lock.json.')
+    }
+  }
   const entries=tools.map(name=>[name,devDependencies[name],packages['node_modules/'+name]])
   return hash(json([settings,lockfileVersion,entries]))
 }
@@ -185,7 +192,7 @@ function loadManaged(dir) {
       previous.set(file,text)
     }
     if (changed.has('package.json') && changed.has('package-lock.json') &&
-        npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages)===hashes.npm) {
+        npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages,true)===hashes.npm) {
       changed.delete('package.json')
       changed.delete('package-lock.json')
     }
