@@ -480,6 +480,28 @@ test('empty-settings checks run the selected config even before source exists',t
   }
 })
 
+test('empty Python projects reject basedpyright settings diagnosed with exit zero',t=>{
+  const {dir,put,git}=project(t,choices(['python'],'types'),['pyproject.toml','uv.lock'])
+  put('double.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(args.includes('--version')) return {status:0,stdout:'1'}
+      const config=args[args.indexOf('--project')+1]
+      const {typeCheckingMode}=JSON.parse(require('node:fs').readFileSync(config))
+      return {status:0,stdout:'{"summary":{"filesAnalyzed":1}}',
+        stderr:typeCheckingMode==='broken'?'invalid "typeCheckingMode" value: "broken"':''}
+    }
+  `)
+  for(const typeCheckingMode of ['standard','broken']) {
+    put('pyrightconfig.json',JSON.stringify({typeCheckingMode}))
+    git('add','pyrightconfig.json')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',path.join(dir,'double.cjs'),path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+    assert.equal(result.status,typeCheckingMode==='standard'?0:1,result.stderr)
+    if(typeCheckingMode==='broken') assert.match(result.stderr,/python types: execution failed/)
+  }
+})
+
 test('empty TypeScript projects reject malformed ESLint settings',t=>{
   const {dir,put,git}=project(t,choices(['typescript'],'lint'),[])
   const deps=['eslint','@eslint/js','typescript-eslint','typescript']
