@@ -456,7 +456,8 @@ module.exports = {provision}
 if (require.main===module) {
   const run=(cwd,tool,args)=>
     require('node:child_process').spawnSync('bash',['--noprofile','--norc','-c','exec "$@"','tools',tool,...args],
-      {cwd,stdio:'ignore',timeout:120000,env:{...process.env,UV_PYTHON_DOWNLOADS:'never'}}).status
+      {cwd,stdio:'ignore',timeout:120000,env:{...process.env,
+        UV_PROJECT_ENVIRONMENT:path.join(cwd,'.venv'),UV_PYTHON_DOWNLOADS:'never'}}).status
   try {
     if (process.argv[2]==='--verify') {
       const {previous}=loadManaged(process.cwd(),run)
