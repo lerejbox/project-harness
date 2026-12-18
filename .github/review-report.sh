@@ -68,7 +68,8 @@ format_review() {
         # A finding may describe a failing program or name an INCOMPLETE_STATE.
         if (text ~ /^incomplete(:| (review|coverage|analysis|inspection)([[:space:][:punct:]]|$))/) return 1
         if (text ~ /^one thing (i|we) (did not|didn\047t) verify:/) return 1
-        if (text ~ /^(i|we) ((could )?only ((review|inspect|check)(ed)?|verify|verified) |(reviewed|inspected|checked|verified) only )/) return 1
+        if (text ~ /^(i|we) (could |was |were )?only (able to )?((review|inspect|check)(ed)?|verify|verified) / ||
+            text ~ /^(i|we) (reviewed|inspected|checked|verified) only /) return 1
       } else if (text ~ /^incomplete[[:space:]]/) return 1
       speaker = sub(/^(i|we) (was |were |have |had )?/, "", text)
       skipped = sub(/^(skipped|skipping|refused|omitted|ignored|unreviewed|unverified) /, "", text)
