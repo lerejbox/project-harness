@@ -3,10 +3,9 @@
 # scripts/check runs this file.
 set -u
 script="$(cd "$(dirname "$0")" && pwd)/bug-review"
-# A git hook exports GIT_DIR and its kin; inherited, the temporary repository's git commands would change this one.
-for name in $(env | sed -n 's/^\(GIT_[A-Za-z_]*\)=.*/\1/p'); do unset "$name"; done
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
+. "$(dirname "$0")/../.github/offline.sh" "$work" || exit 1
 fail=0
 problem() { echo "FAIL: $*" >&2; fail=1; }
 

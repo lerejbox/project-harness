@@ -26,9 +26,10 @@ echo "$out" | grep -q "config.txt" || fail "it did not name the file holding the
 echo "$out" | grep -qF "$token" && fail "it printed the secret unredacted: $out"
 
 # A scanner failure gives no evidence that a secret needs revoking.
-mkdir "$tmp/stub"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/stub/gitleaks"
-chmod +x "$tmp/stub/gitleaks"
+mkdir "$tmp/stub" || exit 1
+printf '#!/usr/bin/env bash\nexit 1\n' > "$tmp/stub/gitleaks" || exit 1
+chmod +x "$tmp/stub/gitleaks" || exit 1
+(cd "$tmp/work" && PATH="$tmp/stub:$PATH" offline_tools "$tmp/stub" gitleaks) || exit 1
 out=$(PATH="$tmp/stub:$PATH" run) && fail "a failed scanner passed"
 echo "$out" | grep -q "could not finish" || fail "scanner failure was not reported: $out"
 echo "$out" | grep -qi "revoke" && fail "scanner failure prompted credential revocation"
