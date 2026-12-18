@@ -31,11 +31,27 @@ function fixture(t) {
 }
 function verify(dir) {
   const stub=path.join(dir,'verify-tools.cjs')
+  const npm=path.join(dir,'npm.cjs')
+  fs.writeFileSync(npm,`
+    const fs=require('node:fs')
+    const pkg=JSON.parse(fs.readFileSync('package.json'))
+    const {packages}=JSON.parse(fs.readFileSync('package-lock.json'))
+    const spec=pkg.dependencies.app
+    if (packages[''].dependencies.app!==spec || packages['node_modules/app'].version!=='1.0.0') process.exit(2)
+    process.exit(spec==='^1.0.0'?0:1)
+  `)
   fs.writeFileSync(stub,`
     const fs=require('node:fs'),path=require('node:path')
     const runner=(${withUvLock})(()=>1)
+    const {spawnSync}=require('node:child_process')
     require('node:child_process').spawnSync=(cmd,args,{cwd,env})=>{
       const [tool,...flags]=args.slice(5)
+      if (cmd==='bash' && tool==='npm' && cwd!==process.cwd() &&
+          flags.join(' ')==='ci --dry-run --offline --ignore-scripts --no-audit --no-fund') {
+        const result=spawnSync(process.execPath,[path.join(__dirname,'npm.cjs')],{cwd,env})
+        fs.writeFileSync('npm-check',String(result.status))
+        return result
+      }
       if (cmd!=='bash' || env?.UV_PYTHON_DOWNLOADS!=='never' || cwd===process.cwd() ||
           tool!=='uv' || flags.join(' ')!=='lock --check --offline') return {status:1}
       const status=runner(cwd,tool,flags)
@@ -44,6 +60,7 @@ function verify(dir) {
     }
   `)
   fs.rmSync(path.join(dir,'uv-check'),{force:true})
+  fs.rmSync(path.join(dir,'npm-check'),{force:true})
   return require('node:child_process').spawnSync(process.execPath,
     ['--require',stub,path.join(__dirname,'provision.cjs'),'--verify'],
     {cwd:dir,encoding:'utf8',env:{...process.env,PATH:''}})
@@ -68,11 +85,31 @@ test('npm application dependencies survive verification and tool changes',t=>{
   assert.equal(verify(dir).status,1)
   run(dir,'npm',['install'])
   calls.length=0
-  apply({...initial,commit:true})
+  apply({...initial,commit:true},(cwd,cmd,args)=>{
+    if (!args.includes('--dry-run')) return run(cwd,cmd,args)
+    assert.notEqual(cwd,dir)
+    assert.deepEqual([cmd,...args],['npm','ci','--dry-run','--offline','--ignore-scripts','--no-audit','--no-fund'])
+    return 0
+  })
   assert.deepEqual(calls.map(c=>c[1]),['ci'])
   apply(policy(['typescript'],'types'))
   assert.deepEqual(JSON.parse(read('package.json')),{...pkg,devDependencies:{helper:'1.0.0',typescript:'*'}})
   assert.equal(verify(dir).status,0)
+})
+
+test('verification rejects matching npm root ranges that exclude the locked application version',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  apply(policy(['typescript'],'format'))
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'^2.0.0'}
+  fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+  run(dir,'npm',['install'])
+  const lock=read('package-lock.json')
+  assert.equal(JSON.parse(lock).packages['node_modules/app'].version,'1.0.0')
+  assert.equal(verify(dir).status,1)
+  assert.equal(read('npm-check'),'1')
+  assert.equal(read('package-lock.json'),lock)
+  assert.equal(fs.existsSync(path.join(dir,'node_modules')),false)
 })
 
 test('npm rejects an application addition missing its locked package',t=>{
@@ -129,6 +166,51 @@ test('disabling the last checks retains locked application dependencies without 
   }
   assert.ok(calls.every(args=>args.includes('--package-lock-only')))
   assert.equal(verify(dir).status,0)
+})
+
+test('reactivation restores only the same project’s retained pairs and environments after repeated Off',t=>{
+  for (const retain of [true,false]) {
+    const {dir,apply,read,run}=fixture(t)
+    const on=policy(['python','typescript'],'format')
+    const runner=withUvLock(run)
+    function install(cwd,cmd,args) {
+      if (['sync','ci'].includes(args[0]))
+        fs.mkdirSync(path.join(cwd,cmd==='uv'?'.venv':'node_modules'),{recursive:true})
+      return runner(cwd,cmd,args)
+    }
+    apply(on,install)
+    if (retain) {
+      const pkg=JSON.parse(read('package.json'))
+      pkg.dependencies={app:'1.0.0'}
+      fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+      run(dir,'npm',['install'])
+      fs.writeFileSync(path.join(dir,'pyproject.toml'),read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx"]'))
+      runner(dir,'uv',['lock'])
+    }
+    apply(policy([]),runner)
+    apply(policy([]),()=>assert.fail('Off invoked a tool'))
+    if (retain) {
+      const before=read('package.json')
+      fs.writeFileSync(path.join(dir,'package.json'),'{}')
+      assert.throws(()=>apply(policy(['typescript'],'format'),install),/package.json/)
+      assert.equal(read('package.json'),'{}')
+      fs.writeFileSync(path.join(dir,'package.json'),before)
+    }
+    const folder=path.join(dir,'node_modules')
+    fs.renameSync(folder,folder+'.saved')
+    fs.mkdirSync(folder)
+    assert.throws(()=>apply(policy(['typescript'],'format'),install),/node_modules|package.json/)
+    fs.rmdirSync(folder)
+    fs.renameSync(folder+'.saved',folder)
+    apply(on,install)
+    assert.match(read('package.json'),/prettier/)
+    assert.match(read('pyproject.toml'),/ruff/)
+    if (retain) {
+      assert.match(read('package-lock.json'),/"app"/)
+      assert.match(read('uv.lock'),/"httpx"/)
+    }
+    assert.equal(verify(dir).status,0)
+  }
 })
 
 test('uv rejects a changed requirement with stale lock metadata',t=>{
