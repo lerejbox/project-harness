@@ -99,6 +99,10 @@ export GH_LOG="$work/gh.log" GH_REMOTES="$work/remotes"
 cat > "$bin/gh" <<'STUB' || exit 1
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
+if [[ -n "${GH_STUB_FAIL_AT:-}" && "$*" = *"$GH_STUB_FAIL_AT"* ]]; then
+  echo "gh: private-diagnostic" >&2
+  exit 1
+fi
 case "$1" in
   --version) echo "gh version ${GH_STUB_VERSION:-2.94.0} (2026-01-01)" ;;
   auth)
@@ -981,6 +985,20 @@ grep -q "^api -X POST repos/{owner}/{repo}/rulesets" "$GH_LOG" || fail "setup di
 [ "$(git -C "$repo" log -1 --format=%s)" = "Configure project-harness" ] || fail "setup's commit is not \"Configure project-harness\""
 # Once on, the ruleset blocks pushes to the default branch, so the push must come first.
 grep -qx "ruleset added after the push" "$GH_LOG" || fail "setup added the ruleset before pushing its commit"
+
+# Failed lookups explain which setting to check without forwarding GitHub diagnostics.
+for request in 'label list' '.default_branch' 'rulesets --paginate'; do
+  case "$request" in
+    'label list') option=--verify; hint='list.*labels' ;;
+    '.default_branch') option=--yes; hint='default branch' ;;
+    *) option=--yes; hint='Branch protection incomplete' ;;
+  esac
+  out=$(cd "$repo" && GH_STUB_FAIL_AT="$request" bash scripts/setup "$option" 2>&1) &&
+    fail "setup ignored the failed $request request"
+  if [[ "$out" = *private-diagnostic* ]] || ! grep -qi "$hint" <<< "$out"; then
+    fail "$request needs redacted guidance"
+  fi
+done
 
 [ ! -e "$GH_LOG.policy" ] || fail "setup changed Actions policy in a private repo"
 touch "$GH_REMOTES"/{publicdemo,refusedpolicy,later}.public
