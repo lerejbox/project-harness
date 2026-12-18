@@ -1085,6 +1085,8 @@ start_new_project() {
   ask_choices
   before_repo=false
   check_language_prerequisites
+  git var GIT_AUTHOR_IDENT >/dev/null 2>&1 && git var GIT_COMMITTER_IDENT >/dev/null 2>&1 ||
+    die "Configure your Git identity for author and committer before installing."
   say "Installing $template_repo $release."
   install_release
   apply_choices
