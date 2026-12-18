@@ -204,7 +204,15 @@ read_scope() {
   entry=$(git ls-tree --full-tree "$1" -- REVIEW.md) || stop "could not inspect $1:REVIEW.md."
   read -r mode type oid path <<< "$entry"
   [[ $mode == 100644 || $mode == 100755 ]] || stop "$1:REVIEW.md must be a regular file."
-  scope=$(git cat-file blob "$oid") && [[ $scope =~ [^[:space:]] ]] || stop "empty or unreadable $1:REVIEW.md."
+  # Decode before testing for content. A UTF-8 byte-order mark alone is blank.
+  scope=$(
+    set -o pipefail
+    git cat-file blob "$oid" | node -e '
+      const text = new TextDecoder("utf-8", {fatal:true}).decode(require("node:fs").readFileSync(0))
+      if (!text.trim() || text.includes("\0")) process.exit(1)
+      process.stdout.write(text)
+    '
+  ) || stop "empty or unreadable $1:REVIEW.md."
 }
 read_scope "$before"
 if [ "$agent" = claude ]; then read_scope origin/HEAD; fi
