@@ -78,13 +78,17 @@ format_review() {
     }
     refused(line, 0) { incomplete = 1; next }
     # Accept the same complete statements on one line or several.
+    BEGIN {
+      diff_name = "the (entire |full |whole )?diff"
+      negative = "^no (issues|findings|bugs)"
+    }
     function summary_line(text, parts, n, i, markers, plain) {
-      sub(/[.]$/, "", text)
-      n = split(text, parts, /[.][[:space:]]+/)
+      sub(/[.!]$/, "", text)
+      n = split(text, parts, /[.!][[:space:]]+/)
       for (i = 1; i <= n; i++) {
-        if (parts[i] == "review complete" || parts[i] ~ /^(i|we) reviewed the (entire |full |whole )?diff$/) continue
+        if (parts[i] == "review complete" || parts[i] ~ ("^(i|we) reviewed " diff_name "$")) continue
         if (parts[i] == "(none)") markers++
-        else if (parts[i] ~ /^no (issues|findings|bugs)( found)?( in the (entire |full |whole )?diff)?$/) plain = 1
+        else if (parts[i] ~ (negative "( found)?( in " diff_name ")?$")) plain = 1
         else return 0
       }
       clean += markers
@@ -93,7 +97,7 @@ format_review() {
     }
     summary_line(line) { next }
     function clean_claim(text) {
-      return text ~ /^(\(none\)|no (issues|findings|bugs)([[:space:][:punct:]]|$))/
+      return text ~ /^\(none\)/ || text ~ (negative "([[:space:][:punct:]]|$)")
     }
     clean_claim(line) { conflict = 1; next }
 
