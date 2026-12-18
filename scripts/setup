@@ -1171,6 +1171,15 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new ;;
     --capabilities) : >&3 || die "Open descriptor 3 for setup results."; capabilities=yes ;;
+    --command-guardrails|--protected-files)
+      case "${2:-}" in
+        yes) ;;
+        no)
+          if [ "$1" = --command-guardrails ]; then command_status=unsupported
+          else files_status=unsupported; fi ;;
+        *) die "Choose yes or no for $1." ;;
+      esac
+      shift ;;
     --pre-commit)
       case "${2:-}" in yes|no) pre_commit=$2 ;; *) die "Choose yes or no for --pre-commit." ;; esac
       shift ;;
@@ -1194,6 +1203,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+if [ "$command_status" = unsupported ] || [ "$files_status" = unsupported ]; then
+  die "This release requires command guardrails and protected files. Keep both enabled."
+fi
 top=$(git rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$mode" ]; then
   if [ -n "$top" ] && [ -f "$top/.github/harness-version" ]; then
