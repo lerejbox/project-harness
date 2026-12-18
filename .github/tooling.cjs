@@ -288,7 +288,9 @@ function local({lang,feature,packages,config,files}) {
     if (p.status === null) throw Error()
     if (p.status !== 0) throw new CheckFailed()
     // basedpyright can diagnose invalid settings on stderr and still exit zero.
-    if (pkg === 'basedpyright' && !files.length && p.stderr.trim()) throw new CheckFailed()
+    if (pkg === 'basedpyright' && (files.length
+      ? /invalid "typeCheckingMode" value:/.test(p.stderr)
+      : p.stderr.trim())) throw new CheckFailed()
     return p.stdout
   }
   if (!files.length && pkg === 'ruff') {
