@@ -114,7 +114,7 @@ cat > "$work/claude/claude" <<'STUB' || exit 1
 #!/usr/bin/env bash
 : > "$STUB_LOG.started" || exit 1
 [ "$1" = --version ] && { echo "${TEST_VERSION:-2.1.345} (Claude Code)"; exit 0; }
-printf '%s\n' "$@" > "$STUB_LOG.claude" || exit 1
+printf '%s\0' "$@" > "$STUB_LOG.claude" || exit 1
 cat > "$STUB_LOG.claude-stdin" || exit 1
 case "$STUB" in
   prose) echo '{"type":"result","subtype":"success","is_error":false,"result":"(none)"}'; exit ;;
@@ -240,22 +240,20 @@ expect claude nonzero error '{"type":"result","is_error":true,"result":"Review u
 base=$(git -C "$repo" rev-parse main) || exit 1
 tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 expect claude 0 none 'no findings'
-want='--permission-mode
-default
---strict-mcp-config
---no-session-persistence
---tools
-
---output-format
-json
---json-schema'
-[ "$(sed -n '/^--permission-mode$/,/^--json-schema$/p' "$work/args.claude")" = "$want" ] || problem "unexpected Claude Code controls"
-check_schema claude < <(sed '1,/^--json-schema$/d' "$work/args.claude")
-[ "$(head -1 "$work/args.claude")" = -p ] || problem "Claude Code needs print mode"
-for part in "git diff $base...$tip" 'CLAUDE-SCOPE-FROM-DEFAULT' 'reviewed_files'; do
-  grep -qF -- "$part" "$work/args.claude" || problem "Claude Code brief lacks $part"
-done
-if grep -Eq 'REVIEW-MD-MARKER|^/code-review|^--fix$' "$work/args.claude"; then problem "wrong Claude Code command or scope"; fi
+# A multiline prompt and JSON schema are each one argument.
+node -e '
+  const assert = require("node:assert/strict")
+  const args = require("node:fs").readFileSync(0, "utf8").split("\0")
+  const prompt = args[1], schema = args[11]
+  assert.deepEqual(args, ["-p", prompt, "--permission-mode", "default", "--strict-mcp-config",
+    "--no-session-persistence", "--tools", "", "--output-format", "json", "--json-schema", schema, ""])
+  for (const part of [process.argv[1], "CLAUDE-SCOPE-FROM-DEFAULT", "reviewed_files"]) {
+    assert.ok(prompt.includes(part), "Claude Code brief lacks " + part)
+  }
+  assert.doesNotMatch(prompt, /REVIEW-MD-MARKER|^\/code-review|^--fix$/m)
+  process.stdout.write(schema)
+' "git diff $base...$tip" < "$work/args.claude" > "$work/claude-schema" || problem "wrong Claude Code invocation"
+check_schema claude < "$work/claude-schema"
 git -C "$repo" diff "$base...$tip" -- > "$work/full" || exit 1
 cmp -s "$work/full" "$work/args.claude-stdin" || problem "Claude Code did not receive the pinned diff"
 
