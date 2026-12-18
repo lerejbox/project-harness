@@ -368,6 +368,11 @@ out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail; Publish packa
   fail "setup accepted a change that would replace hand-written notes"
 cmp -s "$work/notes" "$doors" || fail "changing doors overwrote the hand-written document"
 echo "$out" | grep -F 'docs/agents/one-way-doors.md' | grep -qi 'edit' || fail "missing manual door edit guidance: $out"
+echo '- Publish packages' >> "$work/notes" || exit 1
+cp "$work/notes" "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail;Publish packages" --yes 2>&1 </dev/null) ||
+  fail "setup rejected the same doors without a space after the separator: $out"
+cmp -s "$work/notes" "$doors" || fail "repeating the same list changed the hand-written document"
 rm -f "$doors" || exit 1
 
 # --- Verifying the harness ----------------------------------------------------------
