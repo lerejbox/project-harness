@@ -351,6 +351,15 @@ grep -qx -- "- Database migrations" "$repo/docs/agents/one-way-doors.md" && grep
   || fail "one-way doors were not listed in docs/agents/one-way-doors.md"
 [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Demo" ] || fail "rerunning setup with --yes changed the project name"
 
+doors="$repo/docs/agents/one-way-doors.md"
+cp "$doors" "$work/generated" && chmod a-w "$doors" || exit 1
+if [ ! -w "$doors" ]; then
+  out=$(cd "$repo" && bash scripts/setup --one-way-doors "Change the list" --yes 2>&1 </dev/null) &&
+    fail "setup replaced a read-only door document"
+  [ ! -w "$doors" ] && cmp -s "$work/generated" "$doors" || fail "read-only doors lost their mode or contents"
+fi
+chmod u+w "$doors" || exit 1
+
 (cd "$repo" && bash scripts/setup --auto-merge no --one-way-doors none --yes >/dev/null 2>&1) || fail "rerunning setup to turn auto-merge off failed"
 [ -f "$repo/.github/optional/auto-merge.yml" ] && [ ! -f "$repo/.github/workflows/auto-merge.yml" ] \
   || fail "auto-merge off did not move the workflow back"
@@ -359,7 +368,6 @@ grep -q "two-way-door" "$repo/docs/agents/issue-tracker.md" && fail "auto-merge 
 git -C "$repo" checkout -q -- . && git -C "$repo" clean -qfd
 
 # Hand-written one-way doors
-doors="$repo/docs/agents/one-way-doors.md"
 printf '%s\n' '# Release decisions' '' 'A rollback cannot recall a message.' '- Send mail' '  - Includes receipts' > "$work/notes" || exit 1
 cp "$work/notes" "$doors" || exit 1
 out=$(cd "$repo" && bash scripts/setup --yes 2>&1 </dev/null) || fail "accepting saved doors failed: $out"
