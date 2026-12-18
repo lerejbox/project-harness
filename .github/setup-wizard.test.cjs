@@ -83,3 +83,18 @@ test('reruns keep installed skills and an active hook when GitHub protections ar
   assert.match(r.stderr, /core\.hooksPath/)
   assert.match(r.stderr, /Review skill changes separately/)
 })
+
+test('choosing a language after Decide later offers the same defaults as first selection', () => {
+  const start = ['', 'Keep notes.', '1', '']
+  const direct = choose([...start, '1', '', '', 'yes'])
+  const edited = choose([...start, '', '', '4', '1', '', 'yes'])
+  assert.equal(direct.status, 0, direct.stderr)
+  assert.equal(edited.status, 0, edited.stderr)
+  assert.equal(edited.stdout, direct.stdout)
+  assert.deepEqual(JSON.parse(edited.stdout.match(/^requested_policy=(.*)$/m)[1]), {
+    languages: ['python'], features: {format: true, lint: true, types: true, tests: true},
+    commit: false, boundaries: []
+  })
+  assert.match(edited.stdout, /^skills=none$/m)
+  assert.match(edited.stdout, /^reviewer_claude=session$/m)
+})
