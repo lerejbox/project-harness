@@ -59,7 +59,13 @@ const skills = [
   ['retro', 'Review a session and learn from mistakes.'],
   ['maintain', 'Check the whole project for drift when you ask.']
 ]
-const languages = [['Python', 'uv'], ['TypeScript', 'npm'], ['Python and TypeScript', 'uv and npm'], ['Decide later', 'Skip language tools for now.']]
+const languages = [
+  ['Python', 'uv'], ['TypeScript', 'npm'], ['Python and TypeScript', 'uv and npm'],
+  ['Decide later', 'Install nothing now. CI will flag Python or TypeScript.'],
+  ['Off', 'Disable all language tools and language detection.']
+]
+const later = 3
+const off = 4
 const features = [
   ['Format', 'Ruff', 'Prettier'], ['Lint', 'Ruff', 'ESLint'],
   ['Types', 'basedpyright', 'TypeScript'], ['Tests', 'pytest', 'Vitest']
@@ -70,7 +76,7 @@ const protections = [
   ['Dependabot', 'Enable dependency alerts and security updates.']
 ]
 const list = (items, selected) => selected.map(i => items[i][0]).join(', ') || 'None'
-const langNames = [['python'], ['typescript'], ['python','typescript'], []]
+const langNames = [['python'], ['typescript'], ['python','typescript'], [], []]
 const labels = {python: 'Python', typescript: 'TypeScript', claude: 'Claude Code', codex: 'Codex'}
 const selectedAgents = () => [['claude'],['codex'],['claude','codex']][cfg.agents[0]]
 const selectedLanguages = () => langNames[cfg.languages[0]]
@@ -98,17 +104,17 @@ async function edit(n) {
   }
   if (n === 4) {
     section('4', 'Language and checks')
-    const defaults = cfg.features ?? [0, 1, 2, 3]
-    cfg.languages = await choose('Choose one', languages, cfg.languages ?? [3])
+    cfg.languages = await choose('Choose one', languages, cfg.languages ?? [later])
     const lang = cfg.languages[0]
     cfg.boundaries = cfg.boundaries.filter(l => selectedLanguages().includes(l))
-    if (lang === 3) {
-      cfg.features = defaults
+    if (lang === off || lang === later) {
+      if (lang === off) cfg.features = []
+      else if (!cfg.features?.length) cfg.features = [0, 1, 2, 3]
       cfg.commit = false
     } else {
       const options = features.map(([name, python, ts]) => [name, lang === 2 ? python + ' and ' + ts : (lang === 0 ? python : ts)])
       line('\n  Choose the checks to run in CI. Only selected tools are installed.')
-      cfg.features = await choose('Pick numbers, all or none', options, defaults, true)
+      cfg.features = await choose('Pick numbers, all or none', options, cfg.features ?? [0, 1, 2, 3], true)
     }
     if (!cfg.features.length && !cfg.boundaries.length) cfg.commit = false
   }
@@ -191,8 +197,8 @@ function restore() {
   cfg.agents = [a]
   cfg.skills = prior.map(name => skills.findIndex(([label]) => label === name))
   cfg.protections = [hook,rules,alerts].flatMap((value,i) => value === 'yes' ? [i] : [])
-  cfg.languages = [language]
   cfg.features = ['format','lint','types','tests'].flatMap((key,i) => policy.features[key] ? [i] : [])
+  cfg.languages = [language === later && !cfg.features.length ? off : language]
   cfg.boundaries = policy.boundaries || []
   cfg.commit = policy.commit
   cfg.doors = doors
@@ -241,7 +247,7 @@ async function main() {
       else {
         line('  No language tools will be installed now.')
         line('  CI will fail when it detects Python or TypeScript application files.')
-        line('  Rerun setup to configure the selected checks.')
+        line('  Rerun setup to configure checks or choose Off in step 4 to disable all language tools.')
       }
     }
     line()
