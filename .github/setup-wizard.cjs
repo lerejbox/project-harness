@@ -62,7 +62,14 @@ const protections = [
   ['Dependabot', 'Enable dependency alerts and security updates.']
 ]
 const list = (items, selected) => selected.map(i => items[i][0]).join(', ') || 'None'
-const cfg = { name, purpose: description, skills: [], protections: [0, 1] }
+const langNames = [['python'], ['typescript'], ['python','typescript'], []]
+const labels = {python: 'Python', typescript: 'TypeScript', claude: 'Claude Code', codex: 'Codex'}
+const selectedAgents = () => [['claude'],['codex'],['claude','codex']][cfg.agents[0]]
+const selectedLanguages = () => langNames[cfg.languages[0]]
+const cfg = {
+  name, purpose: description, skills: [], protections: [0, 1], boundaries: [], commit: false,
+  doors: 'none', reviewers: {claude: 'session', codex: 'session'}
+}
 const display = (label, value) => line('  ' + label.padEnd(18) + value)
 
 async function edit(n) {
@@ -85,6 +92,7 @@ async function edit(n) {
     section('4', 'Language and checks')
     cfg.languages = await choose('Choose one', languages, cfg.languages ?? [3])
     const lang = cfg.languages[0]
+    cfg.boundaries = cfg.boundaries.filter(l => selectedLanguages().includes(l))
     if (lang === 3) {
       cfg.features = []
     } else {
@@ -98,22 +106,60 @@ async function edit(n) {
     line('  Agents can edit the project. Trusted hooks reserve merges for you.')
     line('  Deselecting a GitHub option leaves its existing settings alone.')
     cfg.protections = await choose('Pick numbers, all or none', protections, cfg.protections, true)
+    if (!cfg.protections.includes(0)) cfg.commit = false
   }
 }
 
 
+async function advanced() {
+  section('A', 'Advanced')
+  const languages = selectedLanguages()
+  if (languages.length) {
+    line('  Boundary checks keep imports within the rules you set.')
+    const choices = languages.map(k => [labels[k], k === 'python' ? 'import-linter' : 'dependency-cruiser'])
+    const defaults = cfg.boundaries.map(l => languages.indexOf(l))
+    const indexes = await choose('Check boundaries for', choices, defaults, true)
+    cfg.boundaries = indexes.map(i => languages[i])
+    if (cfg.protections.includes(0) && (cfg.features.length || cfg.boundaries.length)) {
+      for (;;) {
+        const value = (await ask('Also run selected checks before each commit?', cfg.commit ? 'yes' : 'no')).toLowerCase()
+        if (['y','yes','n','no'].includes(value)) {
+          cfg.commit = value.startsWith('y')
+          break
+        }
+        line('  Enter yes or no.')
+      }
+    }
+  } else line('  Choose a language in step 4 to enable boundary checks.')
+  line('  Standards and issue reviewers inherit your session settings.')
+  line('  Enter session or a supported model:effort pair for each agent.')
+  for (const agent of selectedAgents()) {
+    for (;;) {
+      const value = await ask(labels[agent], cfg.reviewers[agent])
+      if (/^(session|(?!session:)[a-zA-Z0-9][a-zA-Z0-9._-]*:[a-z][a-z0-9_-]*)$/.test(value)) {
+        cfg.reviewers[agent] = value
+        break
+      }
+      line('  Use session or give both the model and effort.')
+    }
+  }
+  line('  A one-way door is something a revert cannot undo, like sending an email.')
+  cfg.doors = await ask('One-way doors, separated by semicolons', cfg.doors)
+}
+
 function plan() {
-  const lang = [['python'], ['typescript'], ['python','typescript'], []][cfg.languages[0]]
+  const lang = selectedLanguages()
   const checks = ['format','lint','types','tests'].map((key,i) => [key, cfg.features.includes(i)])
   const flag = i => cfg.protections.includes(i) ? 'yes' : 'no'
   const agents = ['claude','codex','both'][cfg.agents[0]]
   return {
     name: cfg.name, description: cfg.purpose, agents,
     skills: cfg.skills.map(i => skills[i][0]).join(',') || 'none',
-    requested_policy: JSON.stringify({languages: lang, features: Object.fromEntries(checks), commit: false}),
+    requested_policy: JSON.stringify({languages: lang, features: Object.fromEntries(checks),
+      commit: cfg.commit && Boolean(cfg.features.length || cfg.boundaries.length), boundaries: cfg.boundaries}),
     pre_commit: flag(0), required_checks: flag(1), dependabot: flag(2),
-    one_way_doors: 'none', auto_merge: 'no',
-    reviewer_claude: 'session', reviewer_codex: 'session'
+    one_way_doors: cfg.doors, auto_merge: 'no',
+    ...Object.fromEntries(selectedAgents().map(agent => ['reviewer_' + agent, cfg.reviewers[agent]]))
   }
 }
 
@@ -131,12 +177,20 @@ async function main() {
     display('4  Language', list(languages, cfg.languages))
     display('   Checks', list(features, cfg.features))
     display('5  Protections', list(protections, cfg.protections))
+    display('A  Advanced', 'Boundaries ' + (cfg.boundaries.map(l => labels[l]).join(', ') || 'off'))
+    display('   Reviewers', selectedAgents().map(agent => labels[agent] + ' ' + cfg.reviewers[agent]).join(', '))
+    display('   One-way doors', cfg.doors)
+    if (cfg.features.length || cfg.boundaries.length) {
+      display('   Run checks', cfg.commit ? 'Before commits and in CI' : 'In CI')
+      line('  Setup will download the selected tools and their dependencies.')
+    }
     line('\n  Setup will push one commit to origin/' + branch + ' and wait for Check.')
-    const answer = (await ask('Enter 1–5 to edit or yes to install', 'no')).toLowerCase()
+    const answer = (await ask('Enter 1–5 or A to edit or yes to install', 'no')).toLowerCase()
     if (answer === 'yes' || answer === 'y') break
     if (/^[1-5]$/.test(answer)) await edit(Number(answer))
+    else if (answer === 'a') await advanced()
     else if (['no', 'n'].includes(answer)) throw cancel
-    else line('  Choose 1–5, yes or no.')
+    else line('  Choose 1–5, A, yes or no.')
   }
   for (const [key,value] of Object.entries(plan())) process.stdout.write(key + '=' + value + '\n')
 }
