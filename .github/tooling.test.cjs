@@ -1,0 +1,146 @@
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const {plan, check} = require('./tooling.cjs')
+function choices(languages, ...on) {
+  return {languages, commit: true, features: Object.fromEntries(
+    ['format','lint','types','tests'].map(k => [k,on.includes(k)]))}
+}
+test('only selected dependencies and settings, even for shared Ruff', () => {
+  for (const f of ['format','lint']) {
+    const p = plan(choices(['python'], f))
+    assert.deepEqual(p.python, {packages:['ruff'], configs:['ruff.toml'], checks:[f]})
+  }
+  const both = plan(choices(['python','typescript'],'format','lint'))
+  assert.deepEqual(both.python.packages, ['ruff'])
+  assert.deepEqual(both.typescript.packages, ['prettier','eslint','@eslint/js','typescript-eslint','typescript'])
+  assert.deepEqual(plan(choices(['typescript'])), {})
+  assert.deepEqual(plan(choices([], 'tests')), {})
+  assert.throws(() => plan({...choices([]),features:{lint:'no'}}), /choices/)
+})
+
+const {execFileSync} = require('node:child_process')
+const fs = require('node:fs')
+const path = require('node:path')
+function project(t, config, files) {
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'catalogue-'))
+  t.after(() => fs.rmSync(dir,{recursive:true,force:true}))
+  const git = (...args) => execFileSync('git',args,{cwd:dir,stdio:'pipe'})
+  const put = (name,data='x') => {
+    fs.mkdirSync(path.dirname(path.join(dir,name)),{recursive:true})
+    fs.writeFileSync(path.join(dir,name),data)
+  }
+  git('init','-q')
+  put('.github/tooling.json',JSON.stringify(config))
+  put('.github/harness-paths','.github/\n.agents/skills/\nscripts/infra.py\n')
+  for (const file of files) put(file)
+  git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','fixture')
+  return {dir,git,put}
+}
+test('commit reads index, CI independently reads HEAD, undecided cannot silently pass', t => {
+  const {dir,put,git} = project(t,choices([], 'lint'),[
+    '.github/check.ts','scripts/infra.py','client/vendor/a.ts','dist/out.js','x.generated.ts','src/main.py'])
+  git('rm','-q','src/main.py')
+  put('src/new.tsx')
+  git('add','.')
+  put('.github/tooling.json',JSON.stringify(choices([])))
+  assert.throws(() => check(dir,'commit'), /typescript.*lint/)
+  assert.throws(() => check(dir,'ci'), /python.*lint/)
+})
+
+test('the runner sees only enabled checks and must account for every input', t => {
+  const {dir,git,put} = project(t,choices(['python'],'lint'),[
+    'src/a.py','src/a b.pyi','src/vendor/x.py','node_modules/x.ts','generated/a.py',
+    'dist/build.ts','src/a.generated.ts','.github/x.ts','scripts/infra.py','src/main.go',
+    'ruff.toml','pyproject.toml','uv.lock'])
+  const calls = []
+  const ok = job => {
+    calls.push(job)
+    return {exit:0,packages:['ruff'],files:job.files}
+  }
+  assert.deepEqual(check(dir,'ci',ok),['go'])
+  assert.deepEqual(calls,[{lang:'python',feature:'lint',packages:['ruff'],config:'ruff.toml',files:['src/a b.pyi','src/a.py']}])
+  for (const stage of ['commit','ci']) {
+    for (const [override,error] of [[{exit:2},/execution/],[{files:['src/a.py']},/coverage/],[{packages:[]},/dependency/]]) {
+      assert.throws(() => check(dir,stage,j => ({...ok(j),...override})),error)
+    }
+  }
+  put('src/a.py','unstaged')
+  assert.throws(() => check(dir,'commit',ok), /unstaged/)
+  git('add','.')
+  git('rm','-q','ruff.toml')
+  assert.throws(() => check(dir,'commit',ok), /ruff.toml/)
+})
+test('commit off leaves CI active, all off needs no settings or runner', t => {
+  const c = choices(['typescript'],'types')
+  c.commit = false
+  const {dir,put,git} = project(t,c,['src/main.mts','src/foo.cts','src/t.tsx','src/test.ts'])
+  assert.deepEqual(check(dir,'commit'),[])
+  assert.throws(() => check(dir,'ci'),/tsconfig.json/)
+  put('.github/tooling.json',JSON.stringify(choices([])))
+  git('add','.')
+  assert.deepEqual(check(dir,'commit'),[])
+  assert.throws(() => check(dir,'ci'),/tsconfig.json/)
+})
+
+test('CLI uses only local packages and verifies compiler file output', t => {
+  const {dir,put,git} = project(t,choices(['typescript'],'types'),['app.ts'])
+  put('package.json',JSON.stringify({devDependencies:{typescript:'1'}}))
+  put('package-lock.json','{}')
+  put('tsconfig.json','{}')
+  git('add','.')
+  const cli = () => require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+  assert.match(cli().stderr,/dependency/)
+  put('node_modules/typescript/package.json','{"name":"typescript","bin":{"tsc":"fake.cjs"}}')
+  put('node_modules/typescript/fake.cjs','console.log("wrong.ts")')
+  assert.match(cli().stderr,/coverage/)
+  put('node_modules/typescript/fake.cjs','console.error("private diagnostics");process.exit(1)')
+  const failed = cli()
+  assert.equal(failed.status,1)
+  assert.match(failed.stderr,/execution/)
+  assert.doesNotMatch(failed.stderr,/private/)
+  put('node_modules/typescript/fake.cjs',`
+    if (!process.argv.includes("--listFiles") || !process.argv.includes("--noEmit")) process.exit(1)
+    console.log(require('node:path').resolve('app.ts'))
+  `)
+  assert.equal(cli().status,0)
+})
+
+test('format-only Ruff never calls check, lint-only never calls format', t => {
+  for (const feature of ['format','lint']) {
+    const {dir} = project(t,choices(['python'],feature),['a.py','ruff.toml','pyproject.toml','uv.lock'])
+    const child = `
+      const cp = require("node:child_process")
+      const calls = []
+      cp.spawnSync = (_,args) => {
+        calls.push(args)
+        return {status:0,stdout:args.includes("--show-files") ? "a.py" : "1 file already formatted"}
+      }
+      process.on('exit', () => console.log(JSON.stringify(calls)))
+    `
+    const stub = path.join(dir,'inert.cjs')
+    fs.writeFileSync(stub,child)
+    const calls = JSON.parse(execFileSync(process.execPath,['--require',stub,path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir}))
+    const commands = calls.filter(a => a.includes('-m')).map(a => a[a.indexOf('ruff')+1])
+    assert.ok(commands.length > 0)
+    assert.deepEqual([...new Set(commands)],[feature === 'format' ? 'format' : 'check'])
+  }
+})
+
+test('Python types require evidence that every requested file was analyzed', t => {
+  const {dir,put,git} = project(t,choices(['python'],'types'),['a.py','b.py','pyproject.toml','uv.lock'])
+  put('pyrightconfig.json','{}')
+  git('add','.')
+  put('inert.cjs',`
+    require('node:child_process').spawnSync = (_,args) => ({
+      status:0, stdout: JSON.stringify({summary:{filesAnalyzed:args.includes('--outputjson') ? Number(process.env.COUNT) : 0}})
+    })
+  `)
+  function probe(count) {
+    return require('node:child_process').spawnSync(process.execPath,['--require',path.join(dir,'inert.cjs'),
+      path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8',env:{...process.env,COUNT:String(count)}})
+  }
+  assert.match(probe(1).stderr,/coverage/)
+  assert.equal(probe(2).status,0)
+})
