@@ -271,14 +271,18 @@ template_files() { git -C "$template_dir" ls-files | grep -vx "README.md"; }
 
 # --- Editing files -------------------------------------------------------------------
 
-# Replaces a file with stdin, so a failed edit never leaves it half-written.
-# Replaces a file's content with stdin. Writing through the file keeps its mode: a hook that
-# loses its executable bit is skipped without a word on macOS and Linux.
-replace_file() {
-  local tmp
-  tmp=$(mktemp) && cat > "$tmp" && cat "$tmp" > "$1"
-  rm -f "$tmp"
-}
+# Publish only a complete edit and keep the original mode, including executable hooks.
+replace_file() ( # file, command producing its new contents
+  set -o pipefail
+  local file=$1 before tmp
+  shift
+  before=$(selection_version "$file") && tmp=$(mktemp "$file.XXXXXX") || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  cp -p "$file" "$tmp" &&
+    "$@" | cat > "$tmp" &&
+    [ "$(selection_version "$file")" = "$before" ] &&
+    mv "$tmp" "$file"
+)
 
 # True until a new project's repo exists: before then there are no current answers to read.
 before_repo=false
@@ -287,16 +291,16 @@ description_placeholder="{One sentence: what this project is.}"
 current_description() { ! $before_repo && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vxF "$description_placeholder"; }
 
 write_agents_md() {
-  NAME=$name DESCRIPTION=$description awk '
+  NAME=$name DESCRIPTION=$description replace_file AGENTS.md awk '
     NR == 1 { print "# " ENVIRON["NAME"]; next }
     NR == 3 && ENVIRON["DESCRIPTION"] != "" { print ENVIRON["DESCRIPTION"]; next }
-    { print }' AGENTS.md | replace_file AGENTS.md
+    { print }' AGENTS.md || die "Cannot update AGENTS.md."
 }
 
 # Adds a line to the end of the section that starts with the given heading.
 add_line_to_section() { # file, heading, line
   grep -qxF -- "$3" "$1" && return 0
-  HEADING=$2 LINE=$3 awk '
+  HEADING=$2 LINE=$3 replace_file "$1" awk '
     { lines[NR] = $0 }
     END {
       for (i = 1; i <= NR; i++) if (lines[i] == ENVIRON["HEADING"]) start = i
@@ -304,10 +308,10 @@ add_line_to_section() { # file, heading, line
       if (start) for (i = start + 1; i <= NR; i++) if (lines[i] ~ /^## /) { last = i - 1; break }
       while (last > start && lines[last] == "") last--
       for (i = 1; i <= NR; i++) { print lines[i]; if (i == last) print ENVIRON["LINE"] }
-    }' "$1" | replace_file "$1"
+    }' "$1" || die "Cannot update $1."
 }
 
-remove_line() { grep -vxF -- "$2" "$1" | replace_file "$1"; }
+remove_line() { replace_file "$1" grep -vxF -- "$2" "$1" || die "Cannot update $1."; }
 
 create_label() {
   recheck_destination
@@ -616,9 +620,12 @@ slug() {
 # Adds stdin's lines after the marker line, which must be in the file.
 insert_after() { # file, marker
   local lines
-  lines=$(cat)
+  lines=$(cat) || die "Cannot read the check for $1."
   grep -qxF -- "$2" "$1" || die "$1 no longer has the line setup adds the tools after: $2"
-  LINES=$lines MARKER=$2 awk '{ print } !done && $0 == ENVIRON["MARKER"] { print ENVIRON["LINES"]; done = 1 }' "$1" | replace_file "$1"
+  LINES=$lines MARKER=$2 replace_file "$1" awk '
+    { print }
+    !done && $0 == ENVIRON["MARKER"] { print ENVIRON["LINES"]; done = 1 }
+  ' "$1" || die "Cannot update $1."
 }
 
 append_missing_lines() { # file, line...
@@ -710,8 +717,9 @@ EOF
 { $py_types; } || problem "type errors above."
 { $py_tests; } || problem "tests failed above."
 EOF
-  printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
-  formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" | insert_after .githooks/pre-commit "$hook_marker"
+  printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
+  formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" |
+    insert_after .githooks/pre-commit "$hook_marker" || die "Cannot wire the formatter."
   append_missing_lines .gitignore "${python_ignores[@]}"
   register_check_settings ruff.toml pyrightconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
@@ -773,9 +781,9 @@ EOF
 { $ts_types; } || problem "type errors above."
 { $ts_tests; } || problem "tests failed above."
 EOF
-  printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
+  printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
   formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' ':(exclude,glob).github/*.cjs'" |
-    insert_after .githooks/pre-commit "$hook_marker"
+    insert_after .githooks/pre-commit "$hook_marker" || die "Cannot wire the formatter."
   append_missing_lines .gitignore "${typescript_ignores[@]}"
   register_check_settings .prettierrc.json eslint.config.js tsconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
@@ -871,7 +879,7 @@ else
   if [ "$1" = catalogue ]; then
     grep -Fxq "# setup: catalogue $digest" scripts/check && return 0
     for file in scripts/check .githooks/pre-commit .github/harness-paths .github/workflows/check.yml; do
-      cat "$template_dir/$file" > "$file" || die "Cannot restore $file from the release."
+      replace_file "$file" cat "$template_dir/$file" || die "Cannot restore $file from the release."
     done
   fi
   settings=$(printf '%s' "$plan" | node -e '
@@ -942,8 +950,7 @@ merge_settings() { # project file, template file
       elif $a == null then $b
       else $a end;
     merge(.[0]; .[1])' "$1" "$2") || die "could not merge the harness's settings into $1 (jq's error is above)."
-  printf '%s
-' "$merged" | replace_file "$1"
+  replace_file "$1" printf '%s\n' "$merged" || die "Cannot update $1."
 }
 
 copy_template() {
@@ -1036,8 +1043,10 @@ $uv_ci_step"
     say "Tools: none recognised, so scripts/check has no project checks yet. Add your formatter, linter, type checker and tests under \"Project checks\" in scripts/check."
     return 0
   fi
-  printf '\n# setup: existing (found:%s)%s\n' "$found" "$checks" | insert_after scripts/check "$check_marker"
-  [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker"
+  printf '\n# setup: existing (found:%s)%s\n' "$found" "$checks" |
+    insert_after scripts/check "$check_marker" || die "Cannot wire project checks."
+  [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker" ||
+    die "Cannot wire CI dependencies."
   for config in ruff.toml .ruff.toml pyrightconfig.json mypy.ini eslint.config.js eslint.config.mjs eslint.config.cjs \
     .eslintrc.json .eslintrc.js .eslintrc.cjs tsconfig.json .prettierrc .prettierrc.json prettier.config.js; do
     [ -f "$config" ] && register_check_settings "$config"
