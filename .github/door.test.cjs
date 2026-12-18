@@ -43,9 +43,14 @@ test('off and no issue still require a fresh independent verdict every time', as
   assert.equal(ids.size, 2)
 })
 
-test('only verified two-way candidates qualify, without merge authority', async () => {
-  const result = await run({auto:true})
-  assert.equal(result.eligible, true)
+test('manual handoff never recommends automatic merging, even with passing checks', () => {
+  const { runReview } = require('./door-review.cjs')
+  const read = () => ({...snapshot(), auto:true})
+  const ticket = runReview(['start','7','worker'], read)
+  const result = runReview(['finish','ticket','reader'], read,
+    file => file === 'ticket' ? ticket : response(ticket.request))
+  assert.equal(result.status, 'current')
+  assert.equal(result.eligible, false)
   assert.equal(result.action, 'owner')
   assert.equal(result.scope.head, H)
 })
