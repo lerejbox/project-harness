@@ -26,8 +26,7 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 ## Finish
 
 1. Record the intended PR base branch as `<base>`. Use the default branch unless the PR targets a parent branch. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
-2. Prepare both reviews before launching any reviewer. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the issue as its issue. Include the bug review in [step 4](../standards-review/SKILL.md#4-run-the-independent-reviews).
-   - Start a fresh Bug review in the background. Use the full commit IDs from standards-review step 1 in `BUG_REVIEW_HEAD=<head> bash scripts/bug-review --agent <agent> <fixed-point>`. Use `codex` in Codex and `claude` in Claude Code. For an explicit Codex selection, pass both settings as shown in the usage line in `scripts/bug-review`. Stop and report an unknown agent.
+2. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the originating issue. As implementer, [choose the review level](../standards-review/SKILL.md#choose-the-review-level) before any reviewer starts. Both levels require the same approvals and CI.
 
    Require a complete report or skip record for every assignment under standards-review step 4 on the current range before pushing. If that process stops, report the reason to the user.
 
@@ -38,9 +37,9 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
    - For a required review fix at the limit, publish only a draft and only with complete reports or skips on the current range. Convert an existing PR to draft before updating it. Continue through the range check and steps 3–4 once.
    - For a failed or uncertain check in step 4 at the limit, including a timeout after a body edit, keep or convert the PR to draft, report the result and stop. Do not push or start another check cycle.
 
-   With rounds left, if the same problem returns after a fix, reassess the cause before editing again. State what a test would show under the new diagnosis that the previous one cannot explain. Another example of the same failure alone is insufficient. Without that distinction, stop before pushing and report what still fails, what you tried and the evidence.
+   With rounds left, if the same problem returns after a fix, reassess the cause before editing again. If the underlying reason is the same, reconsider the design. State what a test would show under the new diagnosis that the previous one cannot explain. Another example of the same failure alone is insufficient. Without that distinction, stop before pushing and report what still fails, what you tried and the evidence.
 
-   For each required fix follow [TDD.md](TDD.md). Do it yourself for an issue with no sub-issues. Otherwise use one fresh implementer sub-agent.
+   By default, group the required fixes into one pass before the next review. Follow [TDD.md](TDD.md) for each fix. Do it yourself for an issue with no sub-issues. Otherwise use one fresh implementer sub-agent. Reassess the impact after each change. If scope grows, use Comprehensive for the resulting revision. After the pass return to step 2 on the new range.
 
    Before each push and at readiness, repeat the [range check in standards-review step 6](../standards-review/SKILL.md#6-aggregate) for all reports and skips, including Bug. At readiness, after the same fresh fetch and before comparing ranges, require the live PR base to be `<base>`, its tip to match the fetched tip and the PR head to equal local HEAD. Stop and report a PR mismatch or uncertainty.
 3. Push the issue's branch and open or update the pull request using [PR.md](PR.md). If the merge-base changed on an already pushed head, update the review evidence and repeat step 4 without pushing. Require a successful Check covering the new range. Stop and report unverified coverage if only the previous range was checked.
