@@ -59,10 +59,12 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
-**Review selection.** Keep the provider defaults. Apply these overrides only when the caller requests a Codex review model or effort.
+**Review selection.** Stop if the current provider is unknown. Before launching, read `.github/harness-choices` and `.github/reviewer-settings` as data at the pinned fixed point. Use trusted tooling outside the change under review.
 
-- Require both together in a Codex session. Set both in every fresh launch, including each step 5 refuter (`fork_turns="none"`, `model` and `reasoning_effort` with `spawn_agent`).
-- Verify the selection from the launch or session metadata. Stop and report an incomplete, unsupported, unverified or mismatched selection.
+- With `reviewers=1`, require one settings row per provider selected by `agents` (codex then claude for `both`), including the current provider. For templates and older releases with neither marker nor settings file, inherit the session. Stop on unreadable, malformed, conflicting or uncertain choices.
+- For Standards and Issue, omit both overrides when inheriting (including `provider=session`). For a fixed `provider=model:effort` row, pass the current provider's pair to each applicable launch. Use `model` and `reasoning_effort` with Codex `spawn_agent` (`fork_turns="none"`), or `model` and `effort` with Claude Code. Keep provider defaults elsewhere.
+- If the caller requests a Codex model or effort, require both together in a Codex session. Stop on conflict with a fixed pair. Apply the request to every fresh launch, including each step 5 refuter and Bug as in Finish step 2.
+- Verify each override against that launch's own metadata or session record. Stop and report unsupported, incomplete, unverified or mismatched overrides. For inheritance compare with the parent session. Stop on a known mismatch. If model or effort evidence is unavailable, record inherited settings as unverified and continue with the assignment checks below.
 
 **Scheduling.** Start all applicable primary reviews together when capacity allows (Bug when requested, Standards, Issue when there is one, and Security). With fewer slots, start as many as fit, Bug first, and fill each slot as it opens. With one slot, run them in sequence.
 
