@@ -38,6 +38,8 @@ function verify(dir) {
     const {packages}=JSON.parse(fs.readFileSync('package-lock.json'))
     const spec=pkg.dependencies.app
     if (packages[''].dependencies.app!==spec || packages['node_modules/app'].version!=='1.0.0') process.exit(2)
+    if (spec==='1.0.0' && packages['node_modules/app'].dependencies?.helper==='2.0.0')
+      process.exit(packages['node_modules/helper']?.version==='2.0.0'?0:1)
     process.exit(spec==='^1.0.0'?0:1)
   `)
   fs.writeFileSync(stub,`
@@ -112,6 +114,26 @@ test('verification rejects matching npm root ranges that exclude the locked appl
   assert.equal(fs.existsSync(path.join(dir,'node_modules')),false)
 })
 
+test('verification checks transitive dependencies even for exact npm pins',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  apply(policy(['typescript'],'format'))
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'1.0.0'}
+  fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+  run(dir,'npm',['install'])
+  const lock=JSON.parse(read('package-lock.json'))
+  lock.packages['node_modules/app'].dependencies={helper:'2.0.0'}
+  const write=()=>fs.writeFileSync(path.join(dir,'package-lock.json'),JSON.stringify(lock))
+  write()
+  assert.equal(verify(dir).status,1)
+  assert.equal(read('npm-check'),'1')
+  assert.equal(read('package-lock.json'),JSON.stringify(lock))
+  lock.packages['node_modules/helper']={version:'2.0.0'}
+  write()
+  assert.equal(verify(dir).status,0)
+  assert.equal(read('npm-check'),'0')
+})
+
 test('npm rejects an application addition missing its locked package',t=>{
   const {dir,apply,read,run}=fixture(t)
   apply(policy(['typescript'],'types'))
@@ -164,7 +186,10 @@ test('disabling the last checks retains locked application dependencies without 
     assert.match(read(file),file.startsWith('package')?/"app"/:/"httpx"/)
     assert.doesNotMatch(read(file),/prettier|ruff/)
   }
-  assert.ok(calls.every(args=>args.includes('--package-lock-only')))
+  assert.deepEqual(calls,[
+    ['npm','ci','--dry-run','--offline','--ignore-scripts','--no-audit','--no-fund'],
+    ['npm','install','--package-lock-only','--offline','--ignore-scripts','--no-audit','--no-fund']
+  ])
   assert.equal(verify(dir).status,0)
 })
 
