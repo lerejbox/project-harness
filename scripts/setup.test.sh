@@ -278,7 +278,7 @@ echo "$out" | grep -q "gh auth login" || fail "setup did not say to run gh auth 
 grep -q "^repo create" "$GH_LOG" && fail "setup created a repo with a prerequisite missing"
 out=$(GH_STUB_VERSION=2.80.0 new_project oldgh) && fail "setup went ahead with gh 2.80.0"
 echo "$out" | grep -q "2.94" || fail "setup did not name the gh version it needs: $out"
-# The built-in review reads REVIEW.md from Claude Code 2.1.333; the patch number counts.
+# The Claude Code minimum includes the patch version.
 out=$(CLAUDE_STUB_VERSION=2.2.0 new_project newclaude) || fail "setup refused Claude Code 2.2.0: $out"
 # Either supported agent is sufficient. With neither, setup names both.
 # Each case runs on this PATH with the real claude and codex hidden, and the stubs it is given.
@@ -421,6 +421,28 @@ has_tool_set "$work/pyproj" python "pyproject.toml ruff.toml pyrightconfig.json"
 [ -z "$(git -C "$work/pyproj" status --porcelain)" ] || fail "python: rerunning setup with --yes changed files: $(git -C "$work/pyproj" status --porcelain)"
 
 out=$(new_project tsproj --language typescript) || fail "setup --language typescript exited non-zero: $out"
+(
+  set -e
+  # Stage the formatter example separately so the installation stays clean.
+  git -C "$work/tsproj" worktree add -q --detach "$work/format-project" HEAD
+  cd "$work/format-project"
+  test -s .github/review-declaration && test -s .github/review-declaration.json || exit 1
+  for file in .github/review-declaration*; do
+    sed '1s/^/ /' "$file" > "$work/edit"
+    mv "$work/edit" "$file"
+  done
+  echo 'export const count = 1;' > app.cjs
+  git add .github/review-declaration* app.cjs
+  mkdir "$work/formatter"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$calls"' > "$work/formatter/npx"
+  chmod +x "$work/formatter/npx"
+  calls="$work/formatted" PATH="$work/formatter:$PATH" bash .githooks/pre-commit
+  [ "$(cat "$work/formatted")" = '--no -- prettier --write --log-level warn -- app.cjs' ] || {
+    cat "$work/formatted" >&2
+    exit 1
+  }
+)
+[ "$?" = 0 ] || fail "TypeScript formatting must leave the review helper alone"
 has_tool_set "$work/tsproj" typescript "package.json eslint.config.js tsconfig.json .prettierrc.json" \
   "npx --no -- eslint ." "npm ci" "prettier --write" "node_modules/"
 
