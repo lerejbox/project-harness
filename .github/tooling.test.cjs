@@ -86,13 +86,13 @@ test('commit off leaves CI active, all off needs no settings or runner', t => {
 test('CLI uses only local packages and verifies compiler file output', t => {
   const {dir,put,git} = project(t,choices(['typescript'],'types'),['app.ts'])
   put('package.json',JSON.stringify({devDependencies:{typescript:'1'}}))
-  put('package-lock.json','{}')
+  put('package-lock.json','{"packages":{"node_modules/typescript":{"version":"1.0.0"}}}')
   put('tsconfig.json','{}')
   git('add','.')
   const cli = () => require('node:child_process').spawnSync(process.execPath,
     [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
   assert.match(cli().stderr,/dependency/)
-  put('node_modules/typescript/package.json','{"name":"typescript","bin":{"tsc":"fake.cjs"}}')
+  put('node_modules/typescript/package.json','{"name":"typescript","version":"1.0.0","bin":{"tsc":"fake.cjs"}}')
   put('node_modules/typescript/fake.cjs','console.log("wrong.ts")')
   assert.match(cli().stderr,/coverage/)
   put('node_modules/typescript/fake.cjs','console.error("private diagnostics");process.exit(1)')
@@ -182,5 +182,22 @@ test('empty selected projects validate settings and dependencies without requiri
     if (stage==='ci') git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
     assert.throws(()=>check(dir,stage,()=>({packages:[]})),/dependency/)
     assert.deepEqual(check(dir,stage,job=>({packages:job.packages,files:[],exit:0})),[])
+  }
+})
+
+test('wrong and absent TypeScript lock entries stop before the compiler runs',t=>{
+  const {dir,put,git}=project(t,choices(['typescript'],'types'),['app.ts'])
+  put('tsconfig.json','{}')
+  put('package.json','{"devDependencies":{"typescript":"*"}}')
+  put('node_modules/typescript/package.json','{"name":"typescript","version":"6.0.3","bin":{"tsc":"fake.cjs"}}')
+  put('node_modules/typescript/fake.cjs',"require('node:fs').writeFileSync('ran','yes'); console.log('app.ts')")
+  for (const lock of ['{"packages":{"node_modules/typescript":{"version":"5.9.2"}}}','{}']) {
+    put('package-lock.json',lock)
+    git('add','.')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+    assert.equal(result.status,1)
+    assert.match(result.stderr,/dependency/)
+    assert.equal(fs.existsSync(path.join(dir,'ran')),false)
   }
 })
