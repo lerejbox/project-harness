@@ -50,11 +50,18 @@ format_review() {
     }
     /^[[:space:]]*$/ { next }
     { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^- /, ""); line = tolower($0) }
-    # A refusal marker is a whole word with optional trailing punctuation.
-    # Let the location check handle punctuation inside a filename or line number.
-    line ~ /^incomplete[[:punct:]]*([[:space:]]|$)/ ||
-    line ~ /^(review[.]md was not followed:|not reviewed:|review aborted)/ ||
-    line ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|unverified|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) / { incomplete = 1; next }
+    function refused(text, description) {
+      if (text ~ /^(review[.]md was not followed:|not reviewed:|review aborted)/) return 1
+      if (text ~ /^incomplete($|[[:space:]]*[[:punct:]–—]+([[:space:]]|$))/) return 1
+      if (description) {
+        # A finding may describe a failing program or name an INCOMPLETE_STATE.
+        if (text ~ /^incomplete:/) return 1
+        if (text ~ /^[^.!?]+ is (printed|shown|displayed|logged) /) return 0
+        if (text !~ /^(i |we )/ && text !~ / (inspect|review|verify|examine|cover|diff|scope|(remaining|changed|other) files?)([[:space:][:punct:]]|$)/) return 0
+      } else if (text ~ /^incomplete[[:space:]]/) return 1
+      return text ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|unverified|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) /
+    }
+    refused(line, 0) { incomplete = 1; next }
     line ~ /^review complete[.]?$/ { next }
     line ~ /^(review complete[.] +)?(\(none\)|no (issues|findings|bugs)( found)?)([.] +review complete)?[.]?$/ {
       if (line ~ /\(none\)/) clean++
@@ -74,10 +81,9 @@ format_review() {
       return path !~ /[[:space:]]/ || (path in changed)
     }
     match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) [[:space:]]*/) {
-      # A marker stands alone or ends with punctuation. An adjective can describe code.
-      if (substr(line, RSTART + RLENGTH) ~ /^incomplete($|[[:space:]]*[[:punct:]–—])/) incomplete = 1
-      else if (location(substr($0, 1, RSTART - 1))) findings++
-      else unknown = 1
+      if (!location(substr($0, 1, RSTART - 1))) unknown = 1
+      else if (refused(substr(line, RSTART + RLENGTH), 1)) incomplete = 1
+      else findings++
       next
     }
 
