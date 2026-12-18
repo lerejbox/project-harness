@@ -149,7 +149,21 @@ test('review is still required for harness edits and a failed final read invalid
   assert.equal(stale.status,'blocked')
 })
 
-// This test is appended to door.test.cjs in the synthetic release.
+test('a local reviewer can answer without seeing labels, but only for the same PR snapshot', () => {
+  const { begin, complete } = require('./door-event.cjs')
+  const ticket = begin(snapshot())
+  assert.ok(ticket.request.id)
+  assert.equal(ticket.request.scope.labels, undefined)
+  const reply = response(ticket.request)
+  const result = complete(ticket, reply, snapshot())
+  assert.equal(result.status, 'current')
+  assert.equal(result.door, 'two-way-door')
+  assert.equal(result.eligible, false)
+  assert.equal(complete(ticket, reply, {...snapshot(), generation:'event-16'}).status, 'blocked')
+  assert.equal(complete(ticket, reply, {...snapshot(), labels:['one-way-door']}).status, 'blocked')
+  assert.equal(complete(begin(snapshot()), reply, snapshot()).status, 'blocked')
+})
+
 test('auto off binds a published advisory to the labels, head and generation it saw', async () => {
   const old = await run({}, req => {
     assert.equal(req.scope.labels, undefined)
