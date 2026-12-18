@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "reason", "reviewed_files", "findings"],
+  "properties": {
+    "status": { "type": "string", "enum": ["complete", "incomplete"] },
+    "reason": { "type": "string" },
+    "reviewed_files": { "type": "array", "items": { "type": "string" } },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "line", "severity", "description"],
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer" },
+          "severity": { "type": "string", "enum": ["important", "pre_existing", "nit"] },
+          "description": { "type": "string" }
+        }
+      }
+    }
+  }
+}

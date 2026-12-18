@@ -3,7 +3,7 @@
 # Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
 # Example: bash scripts/bug-review --agent codex --model gpt-6.3-astra --effort medium origin/main
 # Each run is one attempt, stopped after 15 minutes.
-# Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
+# Prints the review. A successful receipt requires a completed review on an unchanged tree.
 # The last line names the reviewer, its version and the finding count, for the pull request body.
 set -u
 usage() {
@@ -167,8 +167,7 @@ claude_review() {
 }
 
 codex_review() {
-  # Codex has no built-in review that takes both a range and a brief, so it gets the built-in's objective in full:
-  # the range, REVIEW.md, and the built-in's answer format, which the checks below read for both reviewers.
+  checks=$(cd "$(dirname "$0")/../.github" && pwd) || stop "could not locate the declaration schema."
   # Noninteractive Windows sandboxes can deny even git diff. Send the diff on stdin to avoid command-line limits.
   input=$work/diff
   git diff "${diff_flags[@]}" "$range" -- > "$input" || stop "could not read the diff from $base."
@@ -177,10 +176,11 @@ codex_review() {
 
 $scope
 
-Answer with one line per finding, in this form, and nothing else:
-<file>:<line> — <severity> — <what is wrong, and the input or state that shows it>
-<severity> is important (a bug the change adds or makes worse), pre_existing (a bug that was there before the change) or nit (a minor issue).
-If you cannot complete the review, report why on a line beginning INCOMPLETE. Only when you finish and find nothing, answer exactly: (none)"
+Declare status incomplete if any part of the review was skipped or refused. Explain your status in reason.
+In reviewed_files list every changed file you actually reviewed, using its exact Git path.
+Include every finding with its file, positive line number, severity and description of the trigger and impact.
+Use important for a bug the change adds or worsens, pre_existing for an existing bug or nit for a minor issue.
+Return an empty findings array when there are no findings."
   # --ephemeral and --ignore-user-config: a fresh session that the user's config, MCP servers and model choice stay out of.
   # --sandbox read-only: its commands can read the repo but change nothing and reach no network; exec asks nothing.
   # --disable: no connectors or plugins, no sub-agents, no memories of earlier sessions, no browser or computer use.
@@ -188,7 +188,7 @@ If you cannot complete the review, report why on a line beginning INCOMPLETE. On
   run_limited codex exec --ephemeral --ignore-user-config --sandbox read-only --color never \
     --disable apps --disable plugins --disable multi_agent --disable memories \
     --disable browser_use --disable in_app_browser --disable computer_use \
-    "$@" -o "$last_message" "$brief"
+    "$@" -o "$last_message" --output-schema "$checks/review-declaration.json" "$brief"
   # Check the startup banner before the version lookup overwrites stderr. Exclude the echoed prompt and diff.
   local selection=
   if [ -n "$model" ]; then
@@ -217,7 +217,6 @@ If you cannot complete the review, report why on a line beginning INCOMPLETE. On
   version=$(sed -n '1s/^[^0-9]*\([0-9][0-9.]*\).*/\1/p' "$raw")
   [ -n "$version" ] || stop "could not determine the Codex version."
   reviewer="Codex $version$selection"
-  answer=$(tr -d '\r' < "$last_message")
 }
 
 # REVIEW.md sets what the review reports: Claude Code reads it from the default branch, Codex from its brief.
@@ -234,6 +233,11 @@ SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."
 [ "$after" = "$before" ] || stop "the review changed files or HEAD. See git status."
+if [ "$agent" = codex ]; then
+  [ -s "$last_message" ] || stop "the review returned nothing."
+  node "$checks/review-declaration.cjs" "$last_message" "$reviewer" || stop "Codex declaration rejected."
+  exit 0
+fi
 [ -n "$answer" ] || stop "the review returned nothing."
 # Each finding is "<file>:<line> — <severity> — <text>", at times as a list item with the location in backticks.
 finding='^(- )?`?[^`]+:[0-9]+`? — (important|pre_existing|nit) — .*[^[:space:]]'
