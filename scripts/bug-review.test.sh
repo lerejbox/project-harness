@@ -58,6 +58,11 @@ switch (STUB) {
   case 'findings': finding('x is never "read".'); finding('name x better.', 'nit'); break
   case 'spaced': finding('missing guard.', 'important', 'src/My File.ts'); break
   case 'blank': finding(' '); break
+  case 'severity': finding('Invalid severity.', 'minor'); break
+  case 'line': finding('Invalid line.', 'nit', 'app.py', 0); break
+  case 'missing-key': delete review.findings; break
+  case 'wrong-type': review.reviewed_files = 'app.py'; break
+  case 'existing': finding('I cannot access my profile.', 'pre_existing'); break
   case 'partial':
     finding('bug.')
     review.status = 'incomplete'
@@ -79,20 +84,25 @@ if (process.argv[2] === 'claude') {
   }
   if (STUB === 'failed') output.is_error = true
   if (STUB === 'absent') delete output.structured_output
+  const notices = {
+    disguised:'app.py:1 — important — example',
+    clear:'it is not on the default branch.\n\n(none)',
+    notice:'it is not on the default branch.\n\napp.py:1 — important — x is never read.'
+  }
+  if (Object.hasOwn(notices, STUB)) {
+    output.local_command = 'code_review'
+    output.result = 'REVIEW.md was not followed: ' + notices[STUB]
+  }
 }
 process.stdout.write(JSON.stringify(output) + '\r\n')
 JS
-cat > "$work/claude/claude" <<'STUB'
+cat > "$work/claude/claude" <<'STUB' || exit 1
 #!/usr/bin/env bash
 : > "$STUB_LOG.started" || exit 1
 [ "$1" = --version ] && { echo "${TEST_VERSION:-2.1.345} (Claude Code)"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.claude" || exit 1
 cat > "$STUB_LOG.claude-stdin" || exit 1
 case "$STUB" in
-  # Legacy notices and free-form replies never supply a declaration.
-  disguised|clear|notice)
-    echo '{"type":"result","local_command":"code_review","is_error":false,"result":"REVIEW.md was not followed: missing scope.\n(none)"}'
-    exit ;;
   prose) echo '{"type":"result","subtype":"success","is_error":false,"result":"(none)"}'; exit ;;
   empty) exit 0 ;;
   edit) echo 'y = 2' >> app.py ;;
@@ -102,11 +112,11 @@ case "$STUB" in
 esac
 node - claude < "$REPLY"
 STUB
-cat > "$work/codex/codex" <<'STUB'
+cat > "$work/codex/codex" <<'STUB' || exit 1
 #!/usr/bin/env bash
 : > "$STUB_LOG.started" || exit 1
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
-printf '%s\n' "$@" > "$STUB_LOG.codex"
+printf '%s\n' "$@" > "$STUB_LOG.codex" || exit 1
 {
   if [ "$STUB" = notices ] || [ "$STUB" = unexpected ]; then
     printf '%s\r\n' \
@@ -127,7 +137,7 @@ printf '%s\n' "$@" > "$STUB_LOG.codex"
   [ "$STUB" = response ] || [ "$STUB" = unclosed ] || printf '%s\r\n' '--------'
   [ "$STUB" = truncated ] || printf 'user\r\n'
 } >&2
-cat > "$STUB_LOG.stdin"
+cat > "$STUB_LOG.stdin" || exit 1
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
@@ -155,8 +165,8 @@ expect() {
   status=$?
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
-  if [ "$want" = nonzero ] && [[ $out == *'bug-review: Codex '* || $out == *'bug-review: Claude Code '* ]]; then
-    case "$out" in *' finding.'|*' findings.') problem "unexpected receipt for $stub: $out" ;; esac
+  if [ "$want" = nonzero ] && grep -Eq '^bug-review: (Codex|Claude Code) .+, (no|[0-9]+) findings?\.$' <<< "$out"; then
+    problem "unexpected receipt for $stub: $out"
   fi
   if [ -n "${receipt:-}" ] && [ "${out##*$'\n'}" != "$receipt" ]; then
     problem "expected final receipt '$receipt', got '$out'"
@@ -320,6 +330,13 @@ expect none nonzero none 'codex is not installed' --agent codex
 expect claude nonzero none 'usage:' --agent gpt
 
 # --- Declarations and the original report text ------------------------------------------
+
+for agent in claude codex; do
+  for malformed in severity line missing-key wrong-type; do
+    expect "$agent" nonzero "$malformed" 'format error'
+  done
+  expect "$agent" 0 existing 'app.py:1 — pre_existing — I cannot access my profile.'
+done
 
 revision() {
   git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
