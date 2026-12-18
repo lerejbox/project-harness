@@ -33,7 +33,10 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
    **Before and after pushing**, use the ratings from step 6 and [what warrants work](../../../docs/agents/issue-tracker.md#what-warrants-work). File qualifying `pre_existing` findings as related issues. Fix only the remaining qualifying findings in this change. Account for every unfixed finding in [PR.md](PR.md).
 
-   **Before any fix**, including a CI fix, check the round count. When no round remains, stop editing and report the limit and open findings. If a required fix remains and all current reports or skips are complete, go directly to the range check and steps 3–4 for a draft only. Convert an existing PR to draft before updating it. Report-only findings alone do not block readiness.
+   **Before any fix**, including a CI fix, check the round count. When no round remains, stop editing and report the limit and open findings. Report-only findings alone do not block readiness.
+
+   - If a required fix remains at the limit and all current reports or skips are complete, go directly to the range check and steps 3–4 for a draft only. Convert an existing PR to draft before updating it.
+   - At the limit, keep or convert the PR to draft before any stop in step 4 for a failed check or uncertain result, including a timeout after a body edit.
 
    With rounds left, if the same problem returns after a fix, reassess the cause before editing again. State what a test would show under the new diagnosis that the previous one cannot explain. Another example of the same failure alone is insufficient. Without that distinction, stop before pushing and report what still fails, what you tried and the evidence.
 
@@ -41,10 +44,7 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
    Before each push and at readiness, repeat the [range check in standards-review step 6](../standards-review/SKILL.md#6-aggregate) for all reports and skips, including Bug. At readiness, after the same fresh fetch and before comparing ranges, require the live PR base to be `<base>`, its tip to match the fetched tip and the PR head to equal local HEAD. Stop and report a PR mismatch or uncertainty.
 3. Push the issue's branch and open or update the pull request using [PR.md](PR.md). If the merge-base changed on an already pushed head, update the review evidence and repeat step 4 without pushing. Require a successful Check covering the new range. Stop and report unverified coverage if only the previous range was checked.
-4. If no review round remains, keep or convert the PR to draft before any stop in this step for a required fix, failed check or uncertain result, including a timeout after a body edit.
-
-   Run `bash scripts/wait-for-checks <pull request number>` after each push. After exit 0, make step 2's readiness comparison and verify Check and Harness both passed on that PR head. Record the results once in the PR. Editing the body starts Harness again. Allow up to 20 minutes for the run triggered by the final edit, then repeat the checks and readiness comparison without editing the body again. Stop and report an expired deadline or any unconfirmed result. Leave merging to the user.
-
+4. Run `bash scripts/wait-for-checks <pull request number>` after each push. After exit 0, make step 2's readiness comparison and verify Check and Harness both passed on that PR head. Record the results once in the PR. Editing the body starts Harness again. Allow up to 20 minutes for the run triggered by the final edit, then repeat the checks and readiness comparison without editing the body again. Stop and report an expired deadline or any unconfirmed result. Leave merging to the user.
    - On `FAILED TO START`, stop and report the run link. On cancelled, pending, unavailable or unknown results, stop and report the output.
    - Only fix a confirmed failure whose log identifies a problem in this change. Count each failed commit SHA on this pull request once, including the current commit, regardless of reruns. Stop on the third distinct failed revision, on exit 3 from the watcher or when the count or cause is uncertain. Report the failures, attempted fixes and what remains unknown.
    - Below the CI limit, follow step 2’s round and diagnosis checks before fixing. Return to step 2 after the fix, retaining the CI failure count.
