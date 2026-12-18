@@ -414,6 +414,18 @@ out=$(cd "$opt" && bash scripts/setup --verify --capabilities 3>"$work/current" 
   fail "verification of saved choices failed"
 cmp -s "$work/changed" "$work/current" || fail "read-only verification changed the capability record"
 
+# Reviewer choices belong to the installed release and each selected agent.
+(
+  set -e -o pipefail
+  trap 'echo "Reviewer setup regression at line $LINENO" >&2' ERR
+  new_project reviewers --agents both --required-checks no --dependabot no >"$work/reviewer-output"
+  cd "$work/reviewers"
+  git show HEAD:.github/harness-choices | grep -x reviewers=1 >/dev/null
+  printf 'codex=session\nclaude=session\n' > "$work/expected-reviewers"
+  git show HEAD:.github/reviewer-settings | cmp - "$work/expected-reviewers"
+)
+[ "$?" = 0 ] || fail "reviewer choices across release installation and reruns"
+
 for record in .github/harness-version .github/workflows/check.yml scripts/setup \
     .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh; do
   clone="missing-${record##*/}"
