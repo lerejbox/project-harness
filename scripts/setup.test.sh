@@ -324,7 +324,10 @@ require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
   const [tool,op,...flags] = args.slice(5)
   if (cmd === 'bash' && tool === 'uv' && flags.includes('--offline')) {
     if (op === 'lock') fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "demo"\n')
-    else if (op === 'sync') fs.mkdirSync(path.join(cwd,'.venv'),{recursive:true})
+    else if (op === 'sync') {
+      fs.mkdirSync(path.join(cwd,'.venv'),{recursive:true})
+      fs.writeFileSync(path.join(cwd,'.venv','pyvenv.cfg'),'version = 3.12\n')
+    }
     else throw Error('Unexpected uv command')
     return {status:0}
   }
