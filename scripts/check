@@ -93,7 +93,10 @@ fi
 # --- Repo checks: commit hooks are on ---------------------------------------
 
 if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; then
-  problem "the commit hooks are off in this clone. Turn them on: git config core.hooksPath .githooks"
+  if [ ! -f .github/harness-version ] || [ ! -f .github/harness-choices ] ||
+     [ "$(sed -n 's/^pre_commit=//p' .github/harness-choices)" != no ]; then
+    problem "the commit hooks are off in this clone. Turn them on: git config core.hooksPath .githooks"
+  fi
 fi
 
 # --- Repo checks: the harness's own tests -------------------------------------
