@@ -102,6 +102,7 @@ function snapshot(dir, stage) {
   return {jobs,unsupported:working ? [] : [...unsupported],read,git,revision}
 }
 class CheckFailed extends Error {}
+const tooLong = error => ['E2BIG','ENAMETOOLONG'].includes(error?.code)
 // Leave room for quoting, executable paths and fixed arguments on Windows.
 function* batches(paths) {
   let batch = [], size = 0
@@ -151,6 +152,7 @@ function check(dir,stage,run) {
     let result
     try { result = run({lang,feature,packages,config,files}) }
     catch (error) {
+      if (tooLong(error)) throw Error(label+': command line too long. Run the complete check on a system with a larger argument limit.')
       if (!(error instanceof CheckFailed)) throw Error(label+': execution unavailable. Check local dependencies and settings.')
       result = {packages,exit:1}
     }
@@ -264,6 +266,7 @@ function local({lang,feature,packages,config,files}) {
     } else {
       result=spawnSync(cmd[0],[...cmd.slice(1),...args,...files.map(f=>'./'+f)],options)
     }
+    if (tooLong(result.error)) throw result.error
     if (result.status !== 0) throw new CheckFailed()
     if (py) {
       if (!/^No sibling cycles KEPT\b/m.test(result.stdout)) throw new CheckFailed()
@@ -276,7 +279,8 @@ function local({lang,feature,packages,config,files}) {
   const invoke = (...args) => execute(cmd[0],[...cmd.slice(1),...args])
   function execute(exe,args) {
     const p = spawnSync(exe,args,{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
-    if (p.error || p.status === null) throw Error()
+    if (p.error) throw p.error
+    if (p.status === null) throw Error()
     if (p.status !== 0) throw new CheckFailed()
     return p.stdout
   }
