@@ -8,7 +8,7 @@ stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report i
 
 # Both providers pass their verified answer here. Sourcing this file only defines the formatter.
 format_review() {
-  local reviewer=$1 answer=$2 count found
+  local reviewer=$1 answer=$2 count found changed
   [ -n "$answer" ] || stop "the review returned nothing."
   count=$(printf '%s\n' "$answer" | awk '
     # Dots separate name components, never sentences. Allow an optional version.
@@ -94,10 +94,20 @@ format_review() {
       if (incomplete) print "incomplete"
       else if (conflict || clean > 1 || ((clean || summary) && findings)) print "contradictory"
       else if (unknown || (findings && document) || !(clean || findings)) print "format"
+      else if (document) print "document " substr(document, 2, length(document) - 2)
       else print findings + 0
     }
   ') || stop "could not parse the review."
   case $count in
+    "document "*)
+      # Check both sides of renames and include paths outside the current directory.
+      if [[ $# -gt 2 ]]; then
+        changed=$(git diff --no-ext-diff --no-textconv --no-renames --no-relative --ignore-submodules=none --name-only "$3...HEAD" --) ||
+          stop "could not verify the documentation review scope."
+        [[ $changed == "${count#document }" ]] ||
+          stop "incomplete review: the documentation-only claim conflicts with the changed paths:"$'\n'"$answer"
+      fi
+      count=0 ;;
     incomplete) stop "incomplete review: the review returned neither findings nor \"(none)\" for the full scope:"$'\n'"$answer" ;;
     contradictory) stop "contradictory review:"$'\n'"$answer" ;;
     format) stop "unrecognized report format: the review returned neither findings nor \"(none)\" in a complete report:"$'\n'"$answer" ;;
@@ -271,4 +281,4 @@ SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."
 [ "$after" = "$before" ] || stop "the review changed files or HEAD. See git status."
-format_review "$reviewer" "$answer"
+format_review "$reviewer" "$answer" "$base"
