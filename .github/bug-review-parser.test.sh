@@ -80,6 +80,13 @@ check_reports() {
   check 'missing description' 'app.py:1 (important):   ' format
   check 'missing canonical description' 'app.py:1 — important — ' format
   check 'mentions incomplete' 'app.py:1 — important — INCOMPLETE entries lose data.' '1 finding'
+  check 'identifier in a finding' 'app.py:1 — important — INCOMPLETE_STATE is returned for complete records.' '1 finding'
+  for prefix in 'app.py:1 — important —' 'app.py:1 (important):'; do
+    check 'missing review instructions in a finding' "$prefix REVIEW.md was not followed: missing from main." incomplete
+    check 'missing coverage in a finding' "$prefix Could not inspect remaining files." incomplete
+    check 'explicit refusal in a finding' "$prefix I skipped the rest of the review." incomplete
+    check 'description of program failure' "$prefix Cannot save a new draft when offline." '1 finding'
+  done
   check 'incomplete finding description' 'app.py:1 (important): INCOMPLETE: I could not inspect the remaining files.' incomplete
   check 'incomplete canonical description' "$one"$'\napp.py:1 — nit — INCOMPLETE' incomplete
   check 'punctuated incomplete description' 'app.py:1 (important): INCOMPLETE. I could not inspect the remaining files.' incomplete
