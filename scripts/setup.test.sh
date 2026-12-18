@@ -238,6 +238,11 @@ grep -qx 'pre_commit=unsupported' "$work/conflict" &&
   grep -qx 'pre_commit=yes' "$work/active/.github/harness-choices" &&
   [ "$(git -C "$work/active" config --get core.hooksPath)" = .githooks ] || fail "active hook lost or misreported"
 
+out=$(new_project audit --pre-commit no --dependabot no --required-checks no) || fail "audit fixture failed"
+out=$(cd "$work/audit" && bash scripts/setup --verify --capabilities --required-checks yes --dependabot yes 3>"$work/audit-result" 2>&1) &&
+  fail "verification accepted overrides to saved protection choices"
+grep -qx 'result=failed' "$work/audit-result" || fail "verification reported success for conflicting options"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
