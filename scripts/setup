@@ -1437,8 +1437,8 @@ review_saved_choices() {
     *) return 0 ;; # Keep the original prompts for projects with a fixed language preset.
   esac
   run_wizard "$(current_name || basename "$PWD")" "$(current_description || true)" "${branch#origin/}" \
-    "$agents" "$skills" "$active" "$required_checks" "$dependabot" "$(current_one_way_doors)" \
-    "$policy" "${reviewer_claude:-session}" "${reviewer_codex:-session}"
+    "$agents" "$skills" "$pre_commit" "$required_checks" "$dependabot" "$(current_one_way_doors)" \
+    "$policy" "${reviewer_claude:-session}" "${reviewer_codex:-session}" "$active"
   check_hook_path
 }
 

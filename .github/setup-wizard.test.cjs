@@ -158,6 +158,17 @@ test('edit saved choices without starting a second install', () => {
   assert.equal(JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1]).features.lint,true)
 })
 
+test('a second clone can decline saved pre-commit checks before activating them', () => {
+  const args = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex',
+    'none', 'yes', 'no', 'no', 'none',
+    JSON.stringify({languages: ['python'], features: {format: true, lint: false, types: false, tests: false}, commit: true}),
+    '', 'session', 'no']
+  const r = choose(['5', 'none', 'yes'], args)
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^pre_commit=no$/m)
+  assert.equal(JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1]).commit, false)
+})
+
 test('reruns keep installed skills and an active hook when GitHub protections are cleared', () => {
   const args = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex',
     'maintain,retro', 'yes', 'yes', 'yes', 'none',

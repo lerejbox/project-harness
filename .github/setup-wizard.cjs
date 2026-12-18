@@ -3,9 +3,9 @@
 const readline = require('node:readline')
 const {stdin, stderr: screen} = process
 const [mode, release, name, description, branch, selected, savedSkills, hook, rules, alerts,
-  doors, savedPolicy, claude, codex] = process.argv.slice(2)
+  doors, savedPolicy, claude, codex, activeHook = hook] = process.argv.slice(2)
 const rerun = mode === 'reconfigure'
-const keepHook = rerun && hook === 'yes'
+const keepHook = rerun && activeHook === 'yes'
 const editable = rerun ? '1, 2, 4, 5' : '1–5'
 // A basic terminal handles Backspace itself. Raw input can leave DEL in the answer.
 const terminal = Boolean(stdin.isTTY && screen.isTTY && process.env.TERM !== 'dumb')
