@@ -407,6 +407,12 @@ out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "setup --verify pa
 echo "$out" | grep -q "scripts/check" || fail "setup --verify did not name scripts/check: $out"
 git -C "$repo" checkout -q -- scripts/check
 
+# An extra line can change behavior while retaining every original line.
+echo 'echo changed' >> "$repo/scripts/bug-review"
+out=$(cd "$repo" && bash scripts/setup --verify 2>&1) && fail "accepted content that differs from the tag"
+grep -q 'scripts/bug-review' <<< "$out" || fail "did not identify the release mismatch"
+git -C "$repo" checkout -- scripts/bug-review
+
 # A CLAUDE.md hides AGENTS.md from Claude Code, so scripts/check and --verify fail on one, at the root or in a
 # subfolder, and name the fix. A CLAUDE.md that only imports AGENTS.md passes.
 says_fold_claude_md() { echo "$1" | grep "CLAUDE.md" | grep "AGENTS.md" | grep -q "delete"; }
