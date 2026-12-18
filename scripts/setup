@@ -1088,11 +1088,14 @@ validate_selection() {
 
 load_reviewers() {
   local provider value
-  [ -n "$(saved_choice reviewers)" ] || return 0
+  if ! grep -Eq '^reviewers=|^reviewer_hash=' "$choices_file" &&
+     [ ! -e "$reviewer_file" ] && [ ! -L "$reviewer_file" ] &&
+     ! git cat-file -e "HEAD:$reviewer_file" 2>/dev/null; then
+    return 0 # Older installations inherit session settings on their first rerun.
+  fi
   reviewer_previous=$(saved_choice agents)
   reviewer_saved=$reviewer_file
-  node "$template_dir/.github/reviewer.cjs" verify "$reviewer_previous" "$reviewer_saved" ||
-    die "Restore $reviewer_file from the reviewed installation."
+  verify_reviewers "$reviewer_previous"
   while IFS='=' read -r provider value; do
     case "$provider" in
       claude) reviewer_claude=$value ;;
@@ -1109,8 +1112,8 @@ verify_reviewers() {
   node "$template_dir/.github/reviewer.cjs" verify "$selected" "$reviewer_file" "$@" &&
     hash=$(git hash-object --no-filters "$reviewer_file") &&
     [ "$(saved_choice agents)" = "$selected" ] &&
-    [ "$(saved_choice reviewers)" = 1 ] &&
-    [ "$(saved_choice reviewer_hash)" = "$hash" ] ||
+    [ "$(grep '^reviewers=' "$choices_file")" = reviewers=1 ] &&
+    [ "$(grep '^reviewer_hash=' "$choices_file")" = "reviewer_hash=$hash" ] ||
     die "Review $reviewer_file and $choices_file before retrying."
 }
 
