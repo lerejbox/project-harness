@@ -786,6 +786,9 @@ for setting in agents=both skills=none pre_commit=no required_checks=no dependab
   grep -qx "$setting" "$work/typed/.github/harness-choices" || fail "wizard lost $setting"
 done
 grep -q "^repo create" "$GH_LOG" && fail "typed setup tried to create a repository"
+for label in one-way-door two-way-door; do
+  grep -qx "label create $label --force" "$GH_LOG" || fail "manual merging lost the $label label"
+done
 [ "$(sed -n 1p "$work/typed/AGENTS.md")" = "# Typed Project" ] || fail "typed project name did not reach AGENTS.md"
 for line in 'Verified — installation, first Check' 'Disabled setup management — pre-commit' \
     'Pending — risk assessment' 'Unsupported — auto-merge' 'Keep Codex supervised' '/hooks' 'bash scripts/setup --verify'; do
