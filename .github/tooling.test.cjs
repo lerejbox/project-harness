@@ -131,6 +131,30 @@ test('format-only Ruff never calls check, lint-only never calls format', t => {
   }
 })
 
+test('pytest collection with the generated quiet setting must cover each test file', t => {
+  const {dir,put,git} = project(t,choices(['python'],'tests'),['app/test_a.py','uv.lock'])
+  put('pyproject.toml','[tool.pytest.ini_options]\naddopts = "-q"\n')
+  git('add','pyproject.toml')
+  put('inert.cjs',`
+    require('node:child_process').spawnSync = (_,args) => {
+      if (args.includes('-c')) return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
+      if (!args.includes('--collect-only')) return {status:0,stdout:'.'}
+      // With two quiet flags pytest reports counts instead of test IDs.
+      const quiet = require('node:fs').readFileSync('pyproject.toml','utf8').includes('addopts = "-q"')
+      return {status:0,stdout:quiet && args.includes('-q') ? 'app/test_a.py: 1' : 'app/test_a.py::test_add'}
+    }
+  `)
+  const probe = () => require('node:child_process').spawnSync(process.execPath,
+    ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+  const clean = probe()
+  assert.equal(clean.status,0,clean.stderr)
+  put('app/test_b.py','')
+  git('add','app/test_b.py')
+  const missing = probe()
+  assert.equal(missing.status,1)
+  assert.match(missing.stderr,/python tests: incomplete file coverage/)
+})
+
 test('Python types require evidence that every requested file was analyzed', t => {
   const {dir,put,git} = project(t,choices(['python'],'types'),['a.py','b.py','pyproject.toml','uv.lock'])
   put('pyrightconfig.json','{}')

@@ -101,6 +101,15 @@ test('format-only prepares one Ruff without lint or pytest configuration', t=>{
   assert.deepEqual(calls,[['uv','sync','--offline','--locked','--no-install-project']])
 })
 
+test('isolated pytest can import project modules from a separate tests directory',t=>{
+  const {apply,read}=fixture(t)
+  apply(policy(['python'],'tests'))
+  const settings=read('pyproject.toml').split('[tool.pytest.ini_options]')[1]
+  assert.match(settings,/^pythonpath = \["\."\]$/m)
+  apply(policy(['python'],'lint'))
+  assert.doesNotMatch(read('pyproject.toml'),/pythonpath|pytest/)
+})
+
 test('both languages share tools but enable only the approved features',t=>{
   const {apply,dir,read,calls}=fixture(t)
   apply(policy(['python','typescript'],'lint'))
