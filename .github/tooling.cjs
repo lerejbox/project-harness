@@ -298,10 +298,25 @@ function local({lang,feature,packages,config,files}) {
   const reported = lines => lines.filter(Boolean).map(f => path.relative('.',f).split(path.sep).join('/'))
   let covered = files
   if (py && feature === 'tests') {
+    function pytest(flag) {
+      try { return invoke(flag,...inputs) }
+      catch (error) {
+        // pytest reads one argument per line. Never let a filename add arguments.
+        if (!tooLong(error) || inputs.some(f=>/[\r\n\v\f\x1c-\x1e\x85\u2028\u2029]/.test(f))) throw error
+        const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'check-pytest-'))
+        try {
+          const list = path.join(tmp,'files.txt')
+          fs.writeFileSync(list,inputs.join('\n'))
+          return invoke(flag,'@'+list)
+        } finally {
+          fs.rmSync(tmp,{recursive:true,force:true})
+        }
+      }
+    }
     // pyproject.toml already requests -q. A second -q hides the collected test IDs.
-    const collected = invoke('--collect-only',...inputs)
+    const collected = pytest('--collect-only')
     covered = reported(collected.split(/\r?\n/).filter(l => l.includes('::')).map(l => l.split('::')[0]))
-    invoke('-q',...inputs)
+    pytest('-q')
   } else if (py && feature === 'types') {
     const report = JSON.parse(invoke('--project',config,'--outputjson',...inputs))
     if (report.summary?.filesAnalyzed !== files.length) covered = []
