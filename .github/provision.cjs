@@ -1,7 +1,7 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const {plan,knownCycles,projectRules,validRules,pythonRoot} = require('./tooling.cjs')
+const {plan,knownCycles,projectRules,validRules,pythonRoot,initialPythonPackage} = require('./tooling.cjs')
 const {managedFiles} = require('./managed-files.cjs')
 const policy = '.github/tooling.json'
 const json = obj => JSON.stringify(obj,null,2)+'\n'
@@ -318,7 +318,7 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) 
   for (const file of editableBoundaries) {
     const prior=saved.paused?.[file]
     if (!next.has(file)) {
-      if (previous.has(file) && previous.get(file)!==templates[file])
+      if (previous.has(file) && hash(previous.get(file))!==saved[file])
         paused[file]={owner:name,digest:hash(previous.get(file))}
       else if (!previous.has(file) && prior) paused[file]=prior
     } else if (!previous.has(file) && prior?.owner===name) {
@@ -396,13 +396,18 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) 
         if (config in files) continue
         if (!templates[config]) throw Error('Missing check settings for '+config)
         files[config]=config==='ruff.toml' && !checks.includes('lint') ? 'line-length = 88\n' : templates[config]
+        if (config==='.importlinter' && !previous.has(config))
+          files[config]=templates[config].replace(/\bapp\b/g,initialPythonPackage(dir))
       }
     }
     const hashes=Object.fromEntries([...Object.entries(files).map(([f,text])=>[f,hash(text)]),...retained])
     hashes.project=name
     // Keep receipts anchored to the starting rules so clearing exceptions also verifies.
-    for (const file of editableBoundaries)
-      if (file in files && previous.has(file)) files[file]=previous.get(file)
+    for (const file of editableBoundaries) {
+      if (!(file in files) || !previous.has(file)) continue
+      files[file]=previous.get(file)
+      if (saved[file]) hashes[file]=saved[file]
+    }
     if (Object.keys(paused).length) hashes.paused=paused
     if (Object.keys(inactive).length) hashes.inactive=inactive
     if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)

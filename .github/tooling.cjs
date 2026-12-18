@@ -63,7 +63,16 @@ function validRules(text) {
 function pythonRoot(text) {
   return /^root_package[ \t]*=[ \t]*([A-Za-z_]\w*)[ \t]*\r?$/m.exec(text)?.[1]
 }
-module.exports = {plan,knownCycles,projectRules,validRules,pythonRoot}
+const excluded = /(^|\/)(vendor|vendored|third_party|node_modules|dist|coverage|generated|__generated__|\.venv)\/|\.generated\./i
+function initialPythonPackage(dir) {
+  const roots=fs.readdirSync(dir,{withFileTypes:true}).filter(entry=>
+    entry.isDirectory() && /^[A-Za-z_]\w*$/.test(entry.name) && entry.name!=='tests' &&
+    !excluded.test(entry.name+'/') &&
+    fs.lstatSync(path.join(dir,entry.name,'__init__.py'),{throwIfNoEntry:false})?.isFile())
+  // Coverage still checks every application file against this starting choice.
+  return roots.length===1 ? roots[0].name : 'app'
+}
+module.exports = {plan,knownCycles,projectRules,validRules,pythonRoot,initialPythonPackage}
 
 const {execFileSync} = require('node:child_process')
 function snapshot(dir, stage, proposed) {
@@ -113,7 +122,7 @@ function snapshot(dir, stage, proposed) {
         path.posix.basename(file).length > suffix.length && file.endsWith(suffix)
     })) continue
     if (working && !fs.existsSync(path.join(dir,file))) continue
-    if (/(^|\/)(vendor|vendored|third_party|node_modules|dist|coverage|generated|__generated__|\.venv)\/|\.generated\./i.test(file)) continue
+    if (excluded.test(file)) continue
     const lang = Object.keys(catalogue).find(l => catalogue[l].source.test(file))
     if (lang) files[lang].push(file)
     else if (/\.(?:[mc]?js|jsx|go|rs|rb|php|java|swift|kt|cs|cpp|c|h|scala|vue|svelte)$/i.test(file))
@@ -187,8 +196,12 @@ function check(dir,stage,run,proposed) {
     if (!Array.isArray(result?.packages) || packages.some(p => !result.packages.includes(p)))
       throw Error(label+': missing or mismatched dependency. Restore the locked environment.')
     if (result.exit !== 0) throw Error(label+': execution failed. Run the selected check locally.')
-    if (!Array.isArray(result.files) || files.some(f => !result.files.includes(f)))
-      throw Error(label+': incomplete file coverage. Check include and ignore rules.')
+    if (!Array.isArray(result.files) || files.some(f => !result.files.includes(f))) {
+      const hint=lang==='python' && feature==='boundaries'
+        ? 'Use .py files under one top-level package with __init__.py in every package directory. Match root_package and ancestors in .importlinter. Flat scripts, namespace packages, .pyi files and multiple roots are unsupported.'
+        : 'Check include and ignore rules.'
+      throw Error(label+': incomplete file coverage. '+hint)
+    }
   }
   return unsupported
 }
