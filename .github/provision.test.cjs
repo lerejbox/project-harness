@@ -30,8 +30,23 @@ function fixture(t) {
   return {dir,read,calls,run,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
 }
 function verify(dir) {
+  const stub=path.join(dir,'verify-tools.cjs')
+  fs.writeFileSync(stub,`
+    const fs=require('node:fs'),path=require('node:path')
+    const runner=(${withUvLock})(()=>1)
+    require('node:child_process').spawnSync=(cmd,args,{cwd,env})=>{
+      const [tool,...flags]=args.slice(5)
+      if (cmd!=='bash' || env?.UV_PYTHON_DOWNLOADS!=='never' || cwd===process.cwd() ||
+          tool!=='uv' || flags.join(' ')!=='lock --check --offline') return {status:1}
+      const status=runner(cwd,tool,flags)
+      fs.writeFileSync('uv-check',String(status))
+      return {status}
+    }
+  `)
+  fs.rmSync(path.join(dir,'uv-check'),{force:true})
   return require('node:child_process').spawnSync(process.execPath,
-    [path.join(__dirname,'provision.cjs'),'--verify'],{cwd:dir,encoding:'utf8'})
+    ['--require',stub,path.join(__dirname,'provision.cjs'),'--verify'],
+    {cwd:dir,encoding:'utf8',env:{...process.env,PATH:''}})
 }
 
 test('npm application dependencies survive verification and tool changes',t=>{
@@ -75,16 +90,22 @@ test('npm rejects an application addition missing its locked package',t=>{
 
 function withUvLock(run) {
   return function runner(cwd,cmd,args) {
-    if (args[0]!=='lock') return run(cwd,cmd,args)
+    if (cmd!=='uv' || args[0]!=='lock') return run(cwd,cmd,args)
     const manifest=fs.readFileSync(path.join(cwd,'pyproject.toml'),'utf8')
     const tools=JSON.parse(manifest.match(/^dev = (.*)$/m)[1])
-    const app=manifest.includes('httpx') ? ['httpx'] : []
+    const app=JSON.parse(manifest.match(/^dependencies = (\[[^\]]*\])/m)[1].replace(/,\s*\]$/,']'))
+    const names=app.map(dep=>dep.split('>=')[0])
     const refs=names=>names.map(n=>'{ name = "'+n+'" }').join(', ')
-    fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "demo"\n'+
-      'version = "0.1.0"\nsource = { virtual = "." }\ndependencies = ['+refs(app)+']\n'+
+    const metadata=app.map((dep,i)=>'{ name = "'+names[i]+'"'+
+      (dep===names[i]?'':', specifier = "'+dep.slice(names[i].length)+'"')+' }')
+    const lock='version = 1\n[[package]]\nname = "demo"\n'+
+      'version = "0.1.0"\nsource = { virtual = "." }\ndependencies = ['+refs(names)+']\n'+
       '[package.dev-dependencies]\ndev = ['+refs(tools)+']\n'+
-      '[package.metadata]\nrequires-dist = ['+refs(app)+']\n'+
-      [...app,...tools].map(n=>'[[package]]\nname = "'+n+'"\nversion = "1.0.0"\n').join(''))
+      '[package.metadata]\nrequires-dist = ['+metadata.join(', ')+']\n'+
+      [...names,...tools].map(n=>'[[package]]\nname = "'+n+'"\nversion = "1.0.0"\n').join('')
+    const file=path.join(cwd,'uv.lock')
+    if (args.includes('--check')) return fs.readFileSync(file,'utf8')===lock ? 0 : 1
+    fs.writeFileSync(file,lock)
     return 0
   }
 }
@@ -114,9 +135,14 @@ test('uv rejects a changed requirement with stale lock metadata',t=>{
   const {dir,apply,read,run}=fixture(t)
   const runner=withUvLock(run)
   apply(policy(['python'],'tests'),runner)
-  fs.writeFileSync(path.join(dir,'pyproject.toml'),read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx>=2"]'))
+  const app=read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx"]')
+  fs.writeFileSync(path.join(dir,'pyproject.toml'),app)
   runner(dir,'uv',['lock'])
+  const lock=read('uv.lock')
+  fs.writeFileSync(path.join(dir,'pyproject.toml'),app.replace('httpx','httpx>=2'))
   assert.equal(verify(dir).status,1)
+  assert.equal(read('uv-check'),'1')
+  assert.equal(read('uv.lock'),lock)
 })
 
 test('uv application dependencies survive verification and tool changes',t=>{
@@ -131,9 +157,11 @@ test('uv application dependencies survive verification and tool changes',t=>{
   runner(dir,'uv',['lock'])
   const result=verify(dir)
   assert.equal(result.status,0,result.stderr)
+  assert.equal(read('uv-check'),'0')
   const lock=read('uv.lock')
   write('uv.lock',lock.replace(/pytest"\nversion = "1/,'pytest"\nversion = "2'))
   assert.equal(verify(dir).status,1)
+  assert.equal(fs.existsSync(path.join(dir,'uv-check')),false)
   write('uv.lock',lock)
   write('pyproject.toml',app.replace('"-q"','"-x"'))
   assert.equal(verify(dir).status,1)
