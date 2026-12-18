@@ -30,15 +30,21 @@ done)
 
 # Each stub logs its arguments, one per line; STUB says what it returns.
 mkdir -p "$work/claude" "$work/codex" "$work/timer"
-cat > "$work/claude/claude" <<'STUB'
+for stub in "$work/claude/claude" "$work/codex/codex"; do
+  cat > "$stub" <<'STUB'
 #!/usr/bin/env bash
+if [[ $1 != --version && $STUB == moving ]]; then
+  git update-ref refs/remotes/origin/main HEAD^ || exit 1
+fi
+STUB
+done
+cat >> "$work/claude/claude" <<'STUB'
 [ "$1" = --version ] && { echo "${TEST_VERSION:-2.1.345} (Claude Code)"; exit 0; }
 { printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG.claude"
 echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
 # Its output is the shape of claude -p --output-format json: one line, with the answer as an escaped string.
 result() { printf '{"type":"result","is_error":false,%s"result":"%s","total_cost_usd":0.13}\n' "$1" "$2"; }
 ran='"local_command":"code_review",'
-if [ "$STUB" = moving ]; then git update-ref refs/remotes/origin/main HEAD^ || exit 1; fi
 case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
   # A built-in that ignored the scope cannot certify either a clean report or findings.
@@ -65,8 +71,7 @@ case "$STUB" in
   slow) "$REAL_SLEEP" 3; result "$ran" '(none)' ;;
 esac
 STUB
-cat > "$work/codex/codex" <<'STUB'
-#!/usr/bin/env bash
+cat >> "$work/codex/codex" <<'STUB'
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
 {
@@ -90,7 +95,6 @@ printf '%s\n' "$@" > "$STUB_LOG.codex"
   [ "$STUB" = truncated ] || printf 'user\r\n'
 } >&2
 cat > "$STUB_LOG.stdin"
-if [ "$STUB" = moving ]; then git update-ref refs/remotes/origin/main HEAD^ || exit 1; fi
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in

@@ -20,7 +20,6 @@ check() {
   fail=1
 }
 
-# Sourcing defines the cases so they can also exercise the original inline parser.
 check_reports() {
   local fail=0 docs three one
   # PR #62 and the three findings from PR #63 with inert descriptions.
@@ -229,9 +228,6 @@ check_reports() {
   return "$fail"
 }
 
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-  set --
-  cd "$(dirname "$0")/.." || exit 1
-  source scripts/bug-review || exit 1
-  check_reports
-fi
+cd "$(dirname "$0")/.." || exit 1
+source .github/review-report.sh || exit 1
+check_reports
