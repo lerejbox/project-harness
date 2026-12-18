@@ -1189,8 +1189,10 @@ verify() {
             grep -Fxq "$(git hash-object "$file") $file" .github/harness-configured ||
               die "$file differs from the configured $release installation."
           elif ! cmp -s "$template_dir/$file" "$target"; then
-            [ "$file" != CLAUDE.md ] || die "Move CLAUDE.md rules into AGENTS.md and delete extra text. Keep only @AGENTS.md."
-            die "$target differs from $release."
+            [ "$file" = CLAUDE.md ] || die "$target differs from $release."
+            # Keep the exact release comparison. scripts/check explains the repair.
+            problems="$problems
+  - $target differs from $release."
           fi
           continue ;;
       esac
