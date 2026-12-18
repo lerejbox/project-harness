@@ -195,6 +195,18 @@ function restore() {
   cfg.reviewers = {claude: claude || 'session', codex: codex || 'session'}
 }
 
+async function reviewAction() {
+  const action = rerun ? 'apply' : 'install'
+  for (;;) {
+    const answer = (await ask('Enter ' + editable + ' or A to edit or yes to ' + action, 'no')).toLowerCase()
+    if (['no', 'n'].includes(answer)) throw cancel
+    if (['yes', 'y'].includes(answer)) return 'confirm'
+    if (answer === 'a') return 'advanced'
+    if (/^[1-5]$/.test(answer) && !(rerun && answer === '3')) return Number(answer)
+    line('  Choose ' + editable + ', A, yes or no.')
+  }
+}
+
 async function main() {
   line(title('Project Harness') + '    ' + release)
   line('  ' + name + '   ' + branch + (rerun ? '   saved choices' : '   empty clone'))
@@ -220,12 +232,10 @@ async function main() {
     }
     if (rerun) line('\n  Setup will apply your settings and leave file changes for review.')
     else line('\n  Setup will push one commit to origin/' + branch + ' and wait for Check.')
-    const answer = (await ask('Enter ' + editable + ' or A to edit or yes to ' + (rerun ? 'apply' : 'install'), 'no')).toLowerCase()
-    if (answer === 'yes' || answer === 'y') break
-    if (/^[1-5]$/.test(answer) && !(rerun && answer === '3')) await edit(Number(answer))
-    else if (answer === 'a') await advanced()
-    else if (['no', 'n'].includes(answer)) throw cancel
-    else line('  Choose ' + editable + ', A, yes or no.')
+    const action = await reviewAction()
+    if (action === 'confirm') break
+    if (action === 'advanced') await advanced()
+    else await edit(action)
   }
   for (const [key,value] of Object.entries(plan())) process.stdout.write(key + '=' + value + '\n')
 }
