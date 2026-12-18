@@ -239,6 +239,16 @@ JS
       --tooling-policy "$policy" --capabilities 3>"$work/ts-status"
   }
   : > "$GH_LOG"
+  empty_clone tsinvalid
+  cd "$work/tsinvalid"
+  for bad in '{}' "${policy/\"commit\":false/\"commit\":true}"; do
+    if policy="$bad" install_ts v9.8.7 >"$work/ts-output" 2>&1; then exit 1; fi
+    grep -qx result=failed "$work/ts-status"
+    [ ! -e AGENTS.md ]
+    [ ! -e "$work/npm.log" ]
+  done
+  if grep -Eq 'dispatches|label create' "$GH_LOG"; then exit 1; fi
+
   empty_clone tsplan
   cd "$work/tsplan"
   install_ts v9.8.7 > "$work/ts-output"
@@ -278,6 +288,17 @@ JS
   grep -Fq tsconfig.json "$work/ts-output"
   grep -qx result=failed "$work/ts-status"
   mv "$work/ts-backup" tsconfig.json
+  if bash scripts/setup --verify --tooling-policy "$policy" >"$work/ts-output" 2>&1; then exit 1; fi
+  off='{"languages":["typescript"],"commit":false,"features":{"format":false,"lint":false,"types":false,"tests":false}}'
+  bash scripts/setup --yes --tooling-policy "$off" > "$work/ts-output"
+  bash scripts/setup --yes > "$work/ts-output"
+  node -e 'require("node:assert/strict").deepEqual(require("./.github/tooling.json"),JSON.parse(process.argv[1]))' "$off"
+  for f in tsconfig.json package.json package-lock.json; do [ ! -e "$f" ]; done
+  [ "$(cat "$work/npm.log")" = $'install\nci\nci' ]
+  [ "$(git rev-parse HEAD)" = "$sha" ]
+  [ "$(git --git-dir="$remote" rev-parse main)" = "$sha" ]
+  [ "$(grep -c dispatches "$GH_LOG")" = 1 ]
+
   for project in tsmissing tsignored tsrefused; do
     empty_clone "$project"
     cd "$work/$project"
