@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Maintain
 
-`code-review` checks each change. This pass looks at the whole codebase for what builds up between changes: shallow modules, docs that no longer match the code, untidy issues, leftovers nobody removed, and gaps a new reader would fall into. It runs by hand or on a schedule.
+`standards-review` and `scripts/bug-review` check each change. This pass looks at the whole codebase for what builds up between changes: shallow modules, docs that no longer match the code, untidy issues, leftovers nobody removed, and gaps a new reader would fall into. It runs by hand or on a schedule.
 
 **Report-only by default.** File each finding as an issue and stop. Close, reopen, split or remove anything only when the user has said to settle (for example, the scheduled prompt says "settle").
 
@@ -39,7 +39,7 @@ Two places that should agree and don't. Read the docs in the order they are acte
 
 ### Harness text
 
-Use the `writing-for-agents` skill, then apply its Precision and Pruning rules across every harness file (`.github/harness-paths`), not only the hot spots. Each finding is a harness issue, as `docs/agents/issue-tracker.md` describes.
+Follow `.agents/skills/writing-for-agents/SKILL.md`, then apply its Precision and Pruning rules across every harness file (`.github/harness-paths`), not only the hot spots. Each finding is a harness issue, as `docs/agents/issue-tracker.md` describes.
 
 ### Issue hygiene
 
@@ -77,7 +77,7 @@ A wrong answer, a path through more files than the answer needed, or a guess is 
 Take findings in order of cost: what **misleads** (confident, wrong information that will be acted on), then what is **missing**, then what is **heavy**. File every finding except Speculative architecture candidates; settle at most 5 per run, worst first.
 
 - **It needs the user** when it is a one-way door, it changes what users see, removed code might have users outside the repo, or a doc and the code disagree with no clear right side. File the issue with the question, as `docs/agents/issue-tracker.md` describes for a decision.
-- **Otherwise it is yours.** File the issue. When settling is on, build it: one finding at a time, each in a fresh sub-agent that uses the `implement` skill on its own branch and pull request. For an architecture candidate, follow [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) first. A candidate whose files overlap an open pull request from this pass waits for the next run.
+- **Otherwise it is yours.** File the issue. When settling is on, build it: one finding at a time, each in a fresh sub-agent that follows `.agents/skills/implement/SKILL.md` on its own branch and pull request. For an architecture candidate, follow [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) first. A candidate whose files overlap an open pull request from this pass waits for the next run.
 
 End every issue body with "Found by the maintenance pass."
 

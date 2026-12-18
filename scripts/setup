@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Sets up project-harness in a new or existing project, asking each choice in the terminal.
 # Start a project (from anywhere):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.1.0/scripts/setup)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.2.0/scripts/setup)
 # Change a choice later, from inside the project: bash scripts/setup
 # Every question has a flag (bash scripts/setup --help), so it also runs without prompts.
 # Written for bash 3.2 (macOS) and Git Bash (Windows): no mapfile, no sed -i.
@@ -10,6 +10,9 @@ set -u
 template_repo=${HARNESS_TEMPLATE_REPO:-lerejbox/project-harness}
 template_ref=${HARNESS_TEMPLATE_REF:-main}
 gh_minimum=2.94
+# The first Claude Code that reads REVIEW.md, which scopes the built-in /code-review that scripts/bug-review runs.
+# The implementation skill selects the reviewer that matches the current agent.
+claude_minimum=2.1.333
 labels="feature maintenance research harness"
 door_line='- **Door labels:** label each pull request `two-way-door` or `one-way-door`, from its door call.'
 ruleset_name="project-harness checks"
@@ -25,16 +28,11 @@ Asks each choice in the terminal. A flag answers its question; --yes takes the d
   --visibility private|public   the new repo's visibility (default: private)
   --name TEXT             project name, the title of AGENTS.md
   --description TEXT      one sentence: what the project is
-  --agents claude|codex|both   the coding agents that work on the project (default: claude)
   --language python|typescript|other   installs and wires a formatter, linter, type checker and tests
-  --skills LIST           optional skills to install, separated by "," (grill, retro, maintain), or "none";
-                          implement, code-review and writing-for-agents are always installed
   --auto-merge yes|no     merge two-way-door pull requests once checks pass (default: no)
-  --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
-  --advanced yes|no       ask the advanced settings below (default: no, which keeps them as they are)
   --one-way-doors TEXT    what a revert can't undo here, separated by ";" (or "none")
-  --protect TEXT          more files, or folders ending in /, that agents may change only in their own
-                          pull request, separated by ";" (or "none")
+  --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
+  --dependabot yes|no     enable alerts and security updates (default yes on first setup if both are off, no keeps current settings)
   --push yes|no           existing project: push the branch and open the pull request (default: yes)
   --yes                   take the default for every question not answered by a flag
   --verify                only check that the harness is installed intact and working
@@ -89,19 +87,23 @@ choose() {
 
 # --- Prerequisites -------------------------------------------------------------------
 
-version_at_least() { # have, need: true if have >= need (major.minor)
-  local have_major have_minor need_major need_minor
-  IFS=. read -r have_major have_minor _ <<EOF
+version_at_least() { # have, need: true if have >= need (major.minor[.patch])
+  local have_major have_minor have_patch need_major need_minor need_patch
+  IFS=. read -r have_major have_minor have_patch _ <<EOF
 $1
 EOF
-  IFS=. read -r need_major need_minor _ <<EOF
+  IFS=. read -r need_major need_minor need_patch _ <<EOF
 $2
 EOF
-  [ "$have_major" -gt "$need_major" ] || { [ "$have_major" -eq "$need_major" ] && [ "$have_minor" -ge "$need_minor" ]; }
+  [ "$have_major" -ne "$need_major" ] && { [ "$have_major" -gt "$need_major" ]; return; }
+  [ "$have_minor" -ne "$need_minor" ] && { [ "$have_minor" -gt "$need_minor" ]; return; }
+  [ "${have_patch:-0}" -ge "${need_patch:-0}" ]
 }
 
 check_prerequisites() { # extra required commands, each as "command|install hint"
   local missing="" version entry
+  node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 18 ? 0 : 1)' 2>/dev/null || missing="$missing
+  - Node.js 18 or later for both project hooks: https://nodejs.org/"
   command -v git >/dev/null 2>&1 || missing="$missing
   - Git: https://git-scm.com/downloads"
   if command -v gh >/dev/null 2>&1; then
@@ -113,6 +115,20 @@ check_prerequisites() { # extra required commands, each as "command|install hint
   else
     missing="$missing
   - GitHub CLI $gh_minimum or later: https://cli.github.com/"
+  fi
+  if command -v claude >/dev/null 2>&1; then
+    version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
+    if ! version_at_least "${version:-0.0.0}" "$claude_minimum"; then
+      if command -v codex >/dev/null 2>&1; then
+        say "Use Codex until you update Claude Code to $claude_minimum or later with claude update."
+      else
+        missing="$missing
+  - Claude Code $claude_minimum or later (you have ${version:-unknown}): run claude update"
+      fi
+    fi
+  elif ! command -v codex >/dev/null 2>&1; then
+    missing="$missing
+  - Claude Code $claude_minimum or later, or Codex: https://claude.com/claude-code or https://github.com/openai/codex"
   fi
   command -v gitleaks >/dev/null 2>&1 || missing="$missing
   - gitleaks (the commit hook scans for secrets with it): https://github.com/gitleaks/gitleaks#installing"
@@ -199,61 +215,8 @@ create_label() { gh label create "$1" --force >/dev/null || die "could not creat
 
 # --- Choices ---------------------------------------------------------------------------
 
-# Whether GitHub runs the Harness workflow here. Sets harness_status (verified, blocked or unverified) and
-# harness_text. GitHub blocks pull_request_target on public repos unless an Actions policy allows it, and
-# only a run that started proves it runs. Setup reads the policies and never adds one.
-policy_help="allow pull_request_target for .github/workflows/harness.yml in an Actions policy (https://github.com/lerejbox/project-harness/issues/49)"
-harness_trigger() {
-  local last visibility policies
-  last=$(gh run list --workflow harness.yml --limit 1 --json conclusion --jq '.[0].conclusion // ""' 2>/dev/null) || last=""
-  case "$last" in
-    startup_failure)
-      harness_status=blocked
-      harness_text="Harness check: its last run failed to start, so pull requests get no Harness check and no harness label. To fix it, $policy_help."
-      return 0 ;;
-    ?*)
-      harness_status=verified
-      harness_text="Harness check: its last run started ($last), so GitHub runs it here."
-      return 0 ;;
-  esac
-  harness_status=unverified
-  visibility=$(gh repo view --json visibility --jq .visibility 2>/dev/null | tr '[:upper:]' '[:lower:]')
-  case "$visibility" in
-    private | internal)
-      harness_text="Harness check: no run yet. GitHub blocks its pull_request_target trigger only on public repos, so it should run on the first pull request." ;;
-    public)
-      policies=$(gh api "repos/{owner}/{repo}/actions/policies" --jq '[.policies[]
-        | select(.enforcement == "active")
-        | select((.conditions.workflow_path.include // []) | index(".github/workflows/harness.yml"))
-        | select([.rules[]? | select(.type == "restrict_action_events") | .parameters.allowed_events[]?] | index("pull_request_target"))
-        ] | length' 2>/dev/null) || policies=""
-      case "$policies" in
-        0)
-          harness_status=blocked
-          harness_text="Harness check: GitHub blocks its pull_request_target trigger on public repos, and no Actions policy allows it, so pull requests get no Harness check and no harness label. To fix it, $policy_help." ;;
-        [1-9]*)
-          harness_text="Harness check: an Actions policy allows its pull_request_target trigger; no run has confirmed it yet." ;;
-        *)
-          harness_text="Harness check: setup could not read this public repo's Actions policies. GitHub blocks the trigger unless one allows it; to be sure, $policy_help." ;;
-      esac ;;
-    *)
-      harness_text="Harness check: setup could not read the repo's visibility, so it cannot tell whether GitHub blocks the Harness workflow. On a public repo, $policy_help." ;;
-  esac
-}
-
-# Set when setup does not turn auto-merge on: the summary says why.
-auto_merge_held=""
 set_auto_merge() {
   local on_path=.github/workflows/auto-merge.yml off_path=.github/optional/auto-merge.yml
-  # Auto-merge leaves harness changes to the user; until a Harness run has started here, that is unproven.
-  if [ "$auto_merge" = yes ] && [ ! -f "$on_path" ]; then
-    harness_trigger
-    if [ "$harness_status" != verified ]; then
-      auto_merge_held="Auto-merge: not turned on, because no Harness run has started here yet. Once a pull request's Harness check runs, run: bash scripts/setup --auto-merge yes"
-      say "$auto_merge_held"
-      auto_merge=no
-    fi
-  fi
   if [ "$auto_merge" = yes ]; then
     [ -f "$off_path" ] && mv "$off_path" "$on_path"
     create_label two-way-door
@@ -288,180 +251,117 @@ current_one_way_doors() {
   sed -n 's/^- //p' docs/agents/one-way-doors.md | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }'
 }
 
-# --- Agents and skills -------------------------------------------------------------
-
-# Skills live in .agents/skills, where Codex reads them; Claude Code reads only .claude/skills, so setup
-# keeps a copy there, and scripts/check fails when the two differ.
-skills_dir=.agents/skills
-claude_skills_dir=.claude/skills
-required_skills="implement code-review writing-for-agents"
-optional_skills="grill retro maintain"
-choices_file=.github/harness-choices
-
-skill_summary() {
-  case "$1" in
-    grill) say "questions you about a plan, with a recommended answer each, until every decision is settled" ;;
-    retro) say "finds why an agent went wrong in a session and files fixes to the harness" ;;
-    maintain) say "a periodic pass for decay that per-change review misses; files issues" ;;
-  esac
+# List responses omit conditions and rules. Read each active policy before
+# adding anything. Leave overlapping or broader event policies to the owner.
+actions_api() {
+  gh api "$@" -H 'X-GitHub-Api-Version: 2026-03-10'
 }
 
-# A saved choice from .github/harness-choices, such as agents or protect.
-saved_choice() { ! $before_repo && [ -f "$choices_file" ] && sed -n "s/^$1=//p" "$choices_file" | head -1; }
-
-# The agents the project is set up for. A project set up before agents were a choice has Claude Code's copy only.
-current_agents() {
-  local saved claude codex
-  $before_repo && return 1
-  saved=$(saved_choice agents) || saved=""
-  case " $saved " in *" claude "*) claude=yes ;; *) claude=no ;; esac
-  case " $saved " in *" codex "*) codex=yes ;; *) codex=no ;; esac
-  case "$claude $codex" in
-    "yes yes") say both ;;
-    "no yes") say codex ;;
-    "yes no") say claude ;;
-    *) [ -d "$claude_skills_dir" ] && say claude ;;
-  esac
-}
-
-uses_claude() { [ "${agents:-$(current_agents || say claude)}" != codex ]; }
-uses_codex() { [ "${agents:-$(current_agents || say claude)}" != claude ]; }
-
-skill_installed() { ! $before_repo && [ -f "$skills_dir/$1/SKILL.md" ]; }
-
-# Each optional skill is offered on its own, unchecked unless the project has it already.
-ask_skills() {
-  local skill pick
-  if [ -n "$skills" ]; then
-    skills=$(printf '%s' "$skills" | tr ',' ' ')
-    [ "$skills" = none ] && skills=""
-    for skill in $skills; do
-      case " $optional_skills $required_skills " in
-        *" $skill "*) ;;
-        *) die "\"$skill\" is not an optional skill. Choose from: $optional_skills (or none)." ;;
-      esac
-    done
-    skills=" $skills "
-    return 0
-  fi
-  $assume_yes || say "Skills: $required_skills are always installed; the workflow runs on them."
-  skills=" "
-  for skill in $optional_skills; do
-    pick=""
-    choose pick "Add the optional $skill skill? It $(skill_summary "$skill")." \
-      "$(skill_installed "$skill" && say yes || say no)" no yes
-    [ "$pick" = yes ] && skills="$skills$skill "
-  done
-}
-
-# Copies a skill from the template at the version this project was set up from.
-add_skill() {
-  fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
-  [ -d "$template_dir/$skills_dir/$1" ] || die "the template has no $1 skill in $skills_dir to copy."
-  mkdir -p "$skills_dir"
-  cp -R "$template_dir/$skills_dir/$1" "$skills_dir/"
-}
-
-# Before any change: an edit made only in Claude Code's copy would be lost when setup copies the skills again.
-check_skill_copy() {
-  [ -d "$claude_skills_dir" ] || return 0
-  diff -r "$skills_dir" "$claude_skills_dir" >/dev/null 2>&1 && return 0
-  die "$claude_skills_dir differs from $skills_dir, so setup would lose what differs when it copies the skills again.
-Move any change made in $claude_skills_dir into $skills_dir, then copy it over and run setup again:
-  rm -rf $claude_skills_dir && cp -R $skills_dir $claude_skills_dir"
-}
-
-set_skills() {
-  local skill
-  for skill in $required_skills; do skill_installed "$skill" || add_skill "$skill"; done
-  for skill in $optional_skills; do
-    case "$skills" in
-      *" $skill "*) skill_installed "$skill" || add_skill "$skill" ;;
-      *) rm -rf "${skills_dir:?}/$skill" ;;
+event_policy() {
+  local ids id state found=no
+  ids=$(actions_api 'repos/{owner}/{repo}/actions/policies' --paginate \
+    --jq '.policies[] | select(.enforcement == "active") | .id') || return 1
+  for id in $ids; do
+    state=$(actions_api "repos/{owner}/{repo}/actions/policies/$id" --jq '
+      . as $policy | .rules[] | select(.type == "restrict_action_events") |
+      $policy.conditions.workflow_path.include as $paths |
+      if ($paths | type == "array" and length > 0 and
+          all(.[]; test("^[.]github/workflows/[A-Za-z0-9_. -]+[.]ya?ml$") and
+                   (ascii_downcase != ".github/workflows/harness.yml"))) then empty
+      elif $policy.enforcement == "active" and
+         $paths == [".github/workflows/harness.yml"] and
+         $policy.conditions.workflow_path.exclude == [] and
+         .parameters.allowed_events == ["pull_request_target"] then "exact"
+      else "review" end') || return 1
+    case "$state" in
+      exact) found=yes ;;
+      "") ;;
+      *) say "Review existing event policy $id for overlapping restrictions." >&2; return 1 ;;
     esac
   done
-  rm -rf "${claude_skills_dir:?}"
-  if uses_claude; then cp -R "$skills_dir" "$claude_skills_dir"; fi
+  [ "$found" = yes ] && return 0
+  return 2
 }
 
-# More harness paths, beyond the template's and the language tools': saved, so a rerun can drop them again.
-set_protected() {
-  local entry kept=" " old
-  old=$(saved_choice protect) || old=""
-  [ "$protected" = none ] && protected=""
-  while IFS= read -r entry; do
-    [ -n "$entry" ] || continue
-    case "$entry" in
-      /* | *..* | *[!A-Za-z0-9._/@+-]*) die "cannot protect \"$entry\": give a path inside the project, using letters, digits and . _ / @ + - only." ;;
-    esac
-    case " $old " in
-      *" $entry "*) ;;
-      *) if grep -qxF -- "$entry" .github/harness-paths; then say "Protect: $entry is a harness path already."; continue; fi ;;
-    esac
-    protect "$entry"
-    kept="$kept$entry "
-  done <<EOF
-$(printf '%s' "$protected" | tr ';' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s#^\./##')
+enable_harness_event() {
+  local visibility
+  visibility=$(gh api 'repos/{owner}/{repo}' --jq .visibility) || return 1
+  case "$visibility" in private|internal) return 0 ;; public) ;; *) return 1 ;; esac
+  event_policy && return 0
+  [ "$?" = 2 ] || return 1
+  actions_api -X POST "repos/{owner}/{repo}/actions/policies" --input - >/dev/null <<'EOF' || return 1
+{"name":"Harness events","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/harness.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}
 EOF
-  for entry in $old; do
-    case "$kept" in *" $entry "*) ;; *) unprotect "$entry" ;; esac
+  event_policy
+}
+
+# Only count rules GitHub actually applies to this branch. A bypass on one
+# ruleset must not satisfy a missing protection in another.
+effective_rules() {
+  local rules id active_without_bypass
+  rules=$(gh api "repos/{owner}/{repo}/rules/branches/$1" --paginate --jq '
+    .[] | select(.ruleset_source_type == "Repository") |
+    .ruleset_id as $id |
+    (if .type == "required_status_checks" then .parameters.required_status_checks[].context | "check:" + .
+     else .type end) as $rule | [$id,$rule] | @tsv') || return 1
+  for id in $(printf '%s\n' "$rules" | cut -f1 | sort -u); do
+    active_without_bypass=$(gh api "repos/{owner}/{repo}/rulesets/$id" --jq '.bypass_actors == [] and .enforcement == "active"') || return 1
+    if [ "$active_without_bypass" = true ]; then
+      printf '%s\n' "$rules" | awk -F '\t' -v id="$id" '$1 == id { print $2 }'
+    fi
   done
-  protected=$(printf '%s' "$kept" | sed 's/^ //; s/ $//')
+  return 0
 }
 
-current_protected() {
-  local saved
-  saved=$(saved_choice protect) || saved=""
-  if [ -n "$saved" ]; then printf '%s\n' "$saved" | sed 's/ /; /g'; else say none; fi
+has_protections() {
+  local rule
+  for rule in deletion non_fast_forward pull_request check:Check check:Harness; do
+    printf '%s\n' "$1" | grep -qxF "$rule" || return 1
+  done
 }
 
-write_choices() {
-  {
-    say "# Choices bash scripts/setup keeps on a rerun. To change one, run bash scripts/setup again."
-    say "agents=$(uses_claude && printf 'claude '; uses_codex && printf 'codex')" | sed 's/ $//'
-    [ -z "$protected" ] || say "protect=$protected"
-  } | replace_file "$choices_file"
-}
-
-# The ruleset blocks merging until Check and Harness pass. It also blocks pushes to the default
-# branch, so it is added after setup's own push.
-# checks_result is the result line for the summary: a status, then what it means.
-checks_result="disabled|Required checks: not asked for, so setup added no ruleset and left any earlier one as it is."
 set_required_checks() {
   [ "$required_checks" = yes ] || return 0
-  local default_branch error rulesets required
-  # GitHub refuses to list rulesets where its plan refuses to add one, so asking would only be refused again.
-  if ! rulesets=$(gh api "repos/{owner}/{repo}/rulesets" --jq '.[].name' 2>&1); then
-    case "$rulesets" in *"Upgrade to GitHub Pro"*)
-      say "Required checks: not added, because GitHub's plan for this repo has no rulesets."
-      say_checks_still_run
-      checks_result="unsupported|Required checks: GitHub's plan for this repo has no rulesets, so Check and Harness do not block merging."
-      return 0 ;;
-    esac
-    rulesets=""
-  fi
-  checks_result="verified|Required checks: a ruleset requires Check and Harness to pass before merging."
-  printf '%s\n' "$rulesets" | grep -qxF "$ruleset_name" && return 0
-  default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) ||
-    { git remote set-head origin --auto >/dev/null 2>&1 && default_branch=$(git symbolic-ref --short refs/remotes/origin/HEAD); } ||
-    die "could not find origin's default branch. Run: git remote set-head origin --auto"
-  # A ruleset under another name that already requires both checks is enough.
-  required=$(gh api "repos/{owner}/{repo}/rules/branches/${default_branch#origin/}" \
-    --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' 2>/dev/null)
-  printf '%s\n' "$required" | grep -qx Check && printf '%s\n' "$required" | grep -qx Harness && return 0
-  # Git Bash rewrites "ref:path" arguments as Windows paths, so the path is a separate argument.
-  if [ -z "$(git ls-tree --name-only "$default_branch" -- .github/workflows/harness.yml 2>/dev/null)" ]; then
-    say "Required checks: not added yet, because the Harness workflow is not on the default branch. Run setup again after the pull request merges."
-    checks_result="pending|Required checks: run bash scripts/setup again after the pull request merges."
+  local default_branch rulesets required
+  default_branch=$(gh api 'repos/{owner}/{repo}' --jq .default_branch) || die "Cannot determine the default branch."
+  [ -n "$default_branch" ] || die "No default branch."
+  # Adoption deliberately defers remote settings until the workflow is on the default branch.
+  if [ -z "$(git ls-tree --name-only "origin/$default_branch" -- .github/workflows/harness.yml)" ]; then
+    [ "$mode" = existing ] || die "Fetch origin and confirm harness.yml is on the default branch before retrying."
+    say "Required checks deferred. Run bash scripts/setup --required-checks yes after the pull request merges."
     return 0
   fi
-  if error=$(gh api -X POST "repos/{owner}/{repo}/rulesets" --input - 2>&1 >/dev/null <<EOF
+  rulesets=$(gh api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || protection_error
+  required=$(effective_rules "$default_branch") || protection_error
+  if ! enable_harness_event; then
+    say "Settings > Actions > Policies: review existing policies. Allow only pull_request_target for .github/workflows/harness.yml in an active event policy. Check a fresh pull request."
+    protection_error
+  fi
+  if has_protections "$required"; then
+    say "Verified default branch rules. Confirm Harness passes on a fresh pull request."
+    return 0
+  fi
+  if printf '%s\n' "$rulesets" | grep -qxF "$ruleset_name"; then
+    say "Existing $ruleset_name is incomplete or inactive on $default_branch. Review it before retrying."
+    protection_error
+  fi
+  gh api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
 {
   "name": "$ruleset_name",
   "target": "branch",
   "enforcement": "active",
   "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "bypass_actors": [],
   "rules": [
+    { "type": "deletion" },
+    { "type": "non_fast_forward" },
+    { "type": "pull_request", "parameters": {
+      "required_approving_review_count": 0,
+      "dismiss_stale_reviews_on_push": false,
+      "require_code_owner_review": false,
+      "require_last_push_approval": false,
+      "required_review_thread_resolution": false
+    } },
     {
       "type": "required_status_checks",
       "parameters": {
@@ -472,17 +372,44 @@ set_required_checks() {
   ]
 }
 EOF
-  ); then
-    say "Required checks: Check and Harness must pass before merging."
+  required=$(effective_rules "$default_branch") || protection_error
+  has_protections "$required" || protection_error
+  say "Verified default branch protection. Check that Check and Harness pass on the first pull request."
+}
+
+# Security updates need alerts, so enable alerts first.
+set_dependabot() {
+  local endpoint error
+  if [ "$dependabot" = no ]; then
+    say "Dependabot settings unchanged. To disable an existing protection, get approval first, then turn it off in the repository's Settings under Code security."
+    return 0
+  fi
+  for endpoint in vulnerability-alerts automated-security-fixes; do
+    error=$(gh api -X PUT "repos/{owner}/{repo}/$endpoint" 2>&1 >/dev/null) ||
+      { say "Dependabot: GitHub refused to change $endpoint: $error"; return 0; }
+  done
+}
+
+# Security updates require alerts, but alerts can stay on by themselves.
+dependabot_state() {
+  local enabled error
+  enabled=$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>&1) ||
+    case $enabled in *"(HTTP 404)"*) enabled=false ;; *) say "$enabled"; return 1 ;; esac
+  case $enabled in
+    true) say on; return ;;
+    false) ;;
+    *) say "unexpected security updates response: $enabled"; return 1 ;;
+  esac
+  if error=$(gh api "repos/{owner}/{repo}/vulnerability-alerts" 2>&1); then
+    say alerts
   else
-    say "Required checks: GitHub refused the ruleset: $error"
-    say_checks_still_run
-    checks_result="pending|Required checks: GitHub refused the ruleset (its error is above). Run bash scripts/setup again once that is fixed."
+    case $error in *"(HTTP 404)"*) say off ;; *) say "$error"; return 1 ;; esac
   fi
 }
 
-say_checks_still_run() {
-  say "  Rulesets need a public repo or a paid plan. Check and Harness still run on every pull request, but do not block merging."
+protection_error() {
+  say "  Rulesets need a public repo or a paid plan. Settings > Rules > Rulesets > New branch ruleset: target the default branch, activate, leave bypass empty, restrict deletions, block force pushes, require a PR with zero approvals and require Check. Add Harness once it passes."
+  die "Branch protection incomplete. After the first passing Harness run, edit Required status checks, add Harness, save and rerun setup to verify."
 }
 
 # --- Language tool sets ----------------------------------------------------------------
@@ -541,17 +468,13 @@ append_missing_lines() { # file, line...
   for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
 }
 
-# The ask rule scripts/check requires for a harness path: a folder's covers everything under it.
-ask_rule() { case "$1" in */) say "Edit(**/$1**)" ;; *) say "Edit(**/$1)" ;; esac; }
-
-# Lists a file, or a folder ending in /, as a harness file, with its ask rule.
+# Lists a file as a harness file, with the ask rule scripts/check requires.
 protect() {
-  local file=$1 rule
-  rule=$(ask_rule "$file")
+  local file=$1
   append_missing_lines .github/harness-paths "$file"
-  grep -qF "\"$rule\"" .claude/settings.json && return 0
-  grep -q '"ask"[[:space:]]*:[[:space:]]*\[' .claude/settings.json || die ".claude/settings.json has no permissions.ask list to add $rule to."
-  RULE=$rule awk '
+  grep -qF "\"Edit(**/$file)\"" .claude/settings.json && return 0
+  grep -q '"ask"[[:space:]]*:[[:space:]]*\[' .claude/settings.json || die ".claude/settings.json has no permissions.ask list to add Edit(**/$file) to."
+  RULE="Edit(**/$file)" awk '
     { lines[NR] = $0 }
     END {
       for (i = 1; i <= NR; i++) if (lines[i] ~ /"ask"[ \t]*:[ \t]*\[/) { start = i; break }
@@ -564,23 +487,6 @@ protect() {
         print line
         if (i == close_at - 1) print "      \"" ENVIRON["RULE"] "\""
       }
-    }' .claude/settings.json | replace_file .claude/settings.json
-}
-
-# Undoes protect: drops the path from .github/harness-paths and its ask rule.
-unprotect() {
-  remove_line .github/harness-paths "$1"
-  RULE=$(ask_rule "$1") awk '
-    { lines[NR] = $0 }
-    END {
-      for (i = 1; i <= NR; i++) {
-        line = lines[i]
-        rule = line; sub(/^[ \t]*"/, "", rule); sub(/",?[ \t]*$/, "", rule)
-        if (rule == ENVIRON["RULE"]) { drop = i; break }
-      }
-      # The rule before a dropped last rule loses its comma.
-      if (drop && lines[drop + 1] ~ /^[ \t]*\]/ && lines[drop - 1] ~ /^[ \t]*"/) sub(/,[ \t]*$/, "", lines[drop - 1])
-      for (i = 1; i <= NR; i++) if (i != drop) print lines[i]
     }' .claude/settings.json | replace_file .claude/settings.json
 }
 
@@ -770,31 +676,17 @@ EOF
   done
 }
 
-# The project's own skills join the harness's: each lives in .agents/skills, with Claude Code's copy beside.
-share_own_skills() {
-  local dir
-  for dir in "$skills_dir"/*/ "$claude_skills_dir"/*/; do
-    [ -d "$dir" ] || continue
-    [ -d "$skills_dir/$(basename "$dir")" ] || cp -R "$dir" "$skills_dir/$(basename "$dir")"
-    [ -d "$claude_skills_dir/$(basename "$dir")" ] || cp -R "$dir" "$claude_skills_dir/$(basename "$dir")"
-  done
-}
-
 # Stops before any change if a project file at a harness path differs and cannot be merged.
 check_clashes() {
-  local file dir clashes=""
+  local file clashes=""
   for file in $(template_files); do
     [ -e "$file" ] || continue
+    # Keep the project's instructions for the owner to reconcile during verification.
+    [ "$file" = CLAUDE.md ] && continue
     cmp -s "$file" "$template_dir/$file" && continue
     case " $mergeable " in *" $file "*) continue ;; esac
     clashes="$clashes
   - $file"
-  done
-  # A skill of the project's own in both agents' folders must be the same in each, as scripts/check requires.
-  for dir in "$claude_skills_dir"/*/; do
-    [ -d "$dir" ] && [ -d "$skills_dir/$(basename "$dir")" ] || continue
-    diff -r "$dir" "$skills_dir/$(basename "$dir")" >/dev/null 2>&1 || clashes="$clashes
-  - $dir and $skills_dir/$(basename "$dir") differ; keep one, since the skills' one source is $skills_dir"
   done
   if [ -f .claude/settings.json ] && ! jq empty .claude/settings.json 2>/dev/null; then
     clashes="$clashes
@@ -875,7 +767,6 @@ adopt_existing() {
   git switch -q -c adopt-harness || die "could not create the adopt-harness branch. Does it exist already?"
   recovery="To start over: git switch $base_branch && git branch -D adopt-harness"
   copy_template
-  share_own_skills
   git add -A && git commit -qm "Add project-harness" || die "could not commit the harness files."
   git add --renormalize . && { git diff --cached --quiet || git commit -qm "Normalize line endings to LF"; } ||
     die "could not commit the line-ending change."
@@ -893,11 +784,10 @@ adopt_existing() {
   set_required_checks
   # Verified last, after any pull request opens: a failure such as the project's own CLAUDE.md is fixed on the adopt-harness branch.
   verify
-  report
   say ""
   say "Next: merge the pull request. Agents start their work from the default branch, so they see the harness once it is there."
   say "Then run bash scripts/setup again to require the checks before merging."
-  say "Optional: the README's agent prompt wires tools setup did not recognise."
+  say "Have the owner or Claude Code with reviewed edit prompts reconcile protected files."
   say "It is agent work, so review its pull request line by line."
 }
 
@@ -905,12 +795,9 @@ adopt_existing() {
 
 # Asks every choice, defaulting to what the project has now.
 ask_choices() {
-  local wired
+  local wired enable_dependabot=no
   ask name "Project name" "$(current_name || { $before_repo && say "${repo##*/}"; } || basename "$(pwd)")"
   ask description "One sentence: what is this project?" "$(current_description || true)"
-  # Existing projects keep every skill, in both agents' folders.
-  [ "$mode" = existing ] || choose agents "Coding agents that work on this project (Claude Code, Codex, or both):" \
-    "$(current_agents || say claude)" claude codex both
   wired=$(current_language)
   if [ -n "$wired" ]; then
     [ -z "$language" ] || [ "$language" = "$wired" ] || say "Language: already set up for $wired; change its tools by hand."
@@ -920,56 +807,37 @@ ask_choices() {
   else
     choose language "Language (installs a formatter, linter, type checker and test runner):" other python typescript other
   fi
-  [ "$mode" = existing ] || ask_skills
   choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
     "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
-  choose required_checks "Require Check and Harness to pass before merging? (Blocks direct pushes to the default branch too.)" yes yes no
-  # Advanced settings keep their current values unless asked for, or given as flags.
-  choose advanced "Change advanced settings (one-way doors, more protected files)?" no no yes
-  if [ "$advanced" = no ]; then
-    [ -n "$one_way_doors" ] || one_way_doors=$(current_one_way_doors)
-    [ -n "$protected" ] || protected=$(current_protected)
-  fi
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$(current_one_way_doors)"
-  ask protected "More files, or folders ending in /, that agents may change only in their own pull request? Separate with \";\", or none" "$(current_protected)"
+  choose required_checks "Protect the default branch with a PR, Check and Harness, block force pushes and deletion, and allow pull_request_target for harness.yml in public repos?" yes yes no
+  if $before_repo; then
+    enable_dependabot=yes
+  elif [ "$mode" = existing ] && [ -z "$dependabot" ] && [ "$(dependabot_state)" = off ]; then
+    enable_dependabot=yes
+  fi
+  choose dependabot "Enable Dependabot alerts and security updates? Choose no to keep the current settings." \
+    "$enable_dependabot" yes no
 }
 
 apply_choices() {
   write_agents_md
   git config core.hooksPath .githooks
+  agent_trust
   set_language
   for label in $labels; do create_label "$label"; done
   set_auto_merge
   set_one_way_doors
-  set_protected
-  # Existing projects are not asked for agents or skills, and keep the template's.
-  [ -z "$agents" ] || set_skills
-  [ -z "$agents" ] && [ -z "$protected" ] && [ ! -f "$choices_file" ] && return 0
-  write_choices
+  set_dependabot
 }
 
 # --- Verify ---------------------------------------------------------------------------
 
-# True for a template file the project's choices leave out: Claude Code's copy of the skills
-# without Claude Code, and an optional skill that is not installed.
-left_out() {
-  local skill
-  case "$1" in "$claude_skills_dir"/*) uses_claude || return 0 ;; esac
-  case "$1" in
-    "$skills_dir"/*/* | "$claude_skills_dir"/*/*)
-      skill=${1#*/skills/}
-      skill=${skill%%/*}
-      case " $optional_skills " in *" $skill "*) skill_installed "$skill" || return 0 ;; esac ;;
-  esac
-  return 1
-}
-
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
-  local problems="" file target lost label placeholder check_output
+  local problems="" file target lost label placeholder check_output state
   fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   for file in $(template_files); do
-    left_out "$file" && continue
     target=$file
     [ "$file" = .github/optional/auto-merge.yml ] && [ -f .github/workflows/auto-merge.yml ] && target=.github/workflows/auto-merge.yml
     if [ ! -f "$target" ]; then
@@ -1001,6 +869,10 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
+  if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings: $state"
+  elif [ "$state" = on ]; then say "Dependabot alerts and security updates: on."
+  elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
+  else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   [ -z "$problems" ] || die "the harness check found problems:$problems"
   say "Verified: the harness is installed intact, and bash scripts/check passes."
 }
@@ -1032,7 +904,6 @@ start_new_project() {
   git push -q origin HEAD || die "could not push the setup to $repo."
   set_required_checks
   verify
-  report
   finish
 }
 
@@ -1040,14 +911,12 @@ reconfigure() {
   local before after
   ask_choices
   check_language_prerequisites
-  check_skill_copy
   before=$(worktree_tree)
   apply_choices
   set_required_checks
   # Taken before verify, whose scripts/check run can leave files of its own.
   after=$(worktree_tree)
   verify
-  report
   # Without both snapshots, say it anyway: a needless reminder beats a missed review.
   if [ -z "$before" ] || [ "$after" != "$before" ]; then
     say ""
@@ -1066,103 +935,46 @@ worktree_tree() {
   rm -f "$index"
 }
 
-# --- Results ---------------------------------------------------------------------------
-
-# One line per capability, each from a check of the project as it is now:
-# verified (setup checked it here), pending (needs the step named), disabled (turned off or not chosen),
-# unsupported (the agent or GitHub plan cannot do it), blocked (GitHub stops it), unverified (setup cannot tell).
-result() { printf '  %-12s %s\n' "$1" "$2"; }
-result_line() { result "${1%%|*}" "${1#*|}"; }
-
-# True when every path in .github/harness-paths has its ask rule, as scripts/check requires.
-harness_paths_asked() {
-  local path
-  while IFS= read -r path; do
-    case "$path" in '' | '#'*) continue ;; esac
-    grep -qF "\"$(ask_rule "$path")\"" .claude/settings.json 2>/dev/null || return 1
-  done < .github/harness-paths
-}
-
-report() {
-  local skill installed="" missing="" omitted=""
-  say ""
-  say "Results:"
-  if [ "$(sed -n 1p AGENTS.md)" != "# {Project name}" ] && [ "$(sed -n 3p AGENTS.md)" != "$description_placeholder" ]; then
-    result verified "Instructions: AGENTS.md names the project; Claude Code and Codex both load it."
-  else
-    result pending "Instructions: AGENTS.md still has a placeholder. Run: bash scripts/setup --description \"<one sentence>\""
-  fi
-  for skill in $required_skills $optional_skills; do
-    if skill_installed "$skill"; then installed="$installed $skill"
-    else case " $required_skills " in *" $skill "*) missing="$missing $skill" ;; *) omitted="$omitted $skill" ;; esac
-    fi
-  done
-  if [ -n "$missing" ]; then
-    result pending "Skills: required$missing missing from $skills_dir. Run bash scripts/setup again to put them back."
-  else
-    result verified "Skills:$installed, in $skills_dir."
-  fi
-  [ -z "$omitted" ] || result disabled "Optional skills not installed:$omitted. Add one: bash scripts/setup --skills <names>"
-  if [ "$(git config --get core.hooksPath)" = .githooks ]; then
-    result verified "Commit hooks: on in this clone (secret scan, whitespace, formatter). Each new clone runs: git config core.hooksPath .githooks"
-  else
-    result pending "Commit hooks: off in this clone. Turn them on: git config core.hooksPath .githooks"
-  fi
-  result_line "$checks_result"
-  harness_trigger
-  result "$harness_status" "$harness_text"
-  if [ -n "$auto_merge_held" ]; then
-    result pending "$auto_merge_held"
-  elif [ -f .github/workflows/auto-merge.yml ]; then
-    result verified "Auto-merge: .github/workflows/auto-merge.yml merges two-way-door pull requests once checks pass."
-  else
-    result disabled "Auto-merge: off; you merge every pull request."
-  fi
-  if uses_claude; then
-    say "  Claude Code:"
-    if [ -d "$claude_skills_dir" ] && diff -r "$skills_dir" "$claude_skills_dir" >/dev/null 2>&1; then
-      result verified "Skills: $claude_skills_dir is an exact copy of $skills_dir."
-    else
-      result pending "Skills: $claude_skills_dir is missing or differs from $skills_dir. Run bash scripts/setup again."
-    fi
-    if grep -q "git-guardrail.sh" .claude/settings.json 2>/dev/null; then
-      result verified "Git guardrail: .claude/settings.json runs it before each command; it blocks merges, force pushes and skipped hooks."
-    else
-      result pending "Git guardrail: .claude/settings.json no longer runs .claude/hooks/git-guardrail.sh."
-    fi
-    if harness_paths_asked; then
-      result verified "Harness files: Claude Code asks you before it edits a path in .github/harness-paths."
-    else
-      result pending "Harness files: some paths in .github/harness-paths have no ask rule. bash scripts/check names them."
-    fi
-  fi
-  if uses_codex; then
-    say "  Codex:"
-    result verified "Skills: in $skills_dir, where Codex reads them."
-    result pending "Git guardrail: not set up for Codex yet (https://github.com/lerejbox/project-harness/issues/59). Supervise Codex: approve each command it runs, since nothing stops it merging, force pushing or skipping hooks."
-    result unsupported "Harness files: Codex cannot ask before it edits a path. The Harness check flags those pull requests, and you merge them."
-  fi
+agent_trust() {
+  say "Manual configuration for every worktree and account:"
+  say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
+  say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
+  cat <<'EOF'
+Codex skips untrusted hooks. Orca dispatch and project trust alone do not enable them.
+On each machine, approval applies to the project, account home and hook definition hash.
+1. In the worker's PowerShell, record its directory, Codex home and first worktree (main checkout).
+   Get-Location
+   if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+   git worktree list --porcelain
+2. After merge, update the main checkout through your normal workflow. Linked worktrees
+   can load its .codex/hooks.json. Compare it and the worker's own .github/run-hook,
+   .github/guardrail, .github/package.json and .github/harness-paths with the reviewed versions.
+3. Open interactive PowerShell as the same user and substitute the recorded paths.
+   Set-Location -LiteralPath '<worker directory>'
+   $env:CODEX_HOME = '<recorded home>'
+   codex
+4. Review and trust the project. Enter /hooks and select the project PreToolUse entry
+   from .codex/hooks.json. If missing, check the main checkout and account home first.
+   Inspect the command and scripts, approve the current hash, then exit Codex.
+5. Restart the Orca worker under that account. Repeat approval for a new home, missing
+   trust or changed hook definition. Review script changes even when the hash stays the same.
+6. In each agent and new worktree, request git status and gh pr merge --help separately.
+   Require success first, then 'Blocked by the project guardrail: merging a pull request'.
+   Help output means verification failed. Supervise every worker until both results match.
+EOF
 }
 
 finish() {
-  local agent_names="Claude Code"
-  uses_codex && agent_names="Codex"
-  uses_claude && uses_codex && agent_names="Claude Code or Codex"
   say ""
   say "Done. Next:"
-  say "  - Open the project in $agent_names and describe what to build."
-  if skill_installed maintain; then
-    say "  - Optional: ask the agent to use the maintain skill now and then (in Claude Code, /maintain, which /schedule"
-    say "    can run on a schedule). It files issues; add \"settle\" to the prompt to also let it fix up to 5 findings"
-    say "    per run, each in its own pull request."
-  fi
+  say "  - Optional: schedule /maintain with Claude Code's /schedule. It files issues; add \"settle\" to the"
+  say "    scheduled prompt to also let it fix up to 5 findings per run, each in its own pull request."
   say "  - To change a choice, run: bash scripts/setup"
 }
 
 # --- Main ------------------------------------------------------------------------------
 
-mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" push=""
-agents="" skills="" advanced="" protected=""
+mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new; repo=${2:-}; shift ;;
@@ -1170,14 +982,11 @@ while [ $# -gt 0 ]; do
     --visibility) visibility=${2:-}; shift ;;
     --name) name=${2:-}; shift ;;
     --description) description=${2:-}; shift ;;
-    --agents) agents=${2:-}; shift ;;
-    --skills) skills=${2:-}; shift ;;
-    --advanced) advanced=${2:-}; shift ;;
-    --protect) protected=${2:-}; shift ;;
     --language) language=${2:-}; shift ;;
     --auto-merge) auto_merge=${2:-}; shift ;;
     --one-way-doors) one_way_doors=${2:-}; shift ;;
     --required-checks) required_checks=${2:-}; shift ;;
+    --dependabot) dependabot=${2:-}; shift ;;
     --push) push=${2:-}; shift ;;
     --yes) assume_yes=true ;;
     --verify) mode=verify ;;
@@ -1199,7 +1008,7 @@ if [ -z "$mode" ]; then
 fi
 case "$mode" in
   new) start_new_project ;;
-  verify) cd "${top:?run setup --verify inside the project}" && verify ;;
+  verify) cd "${top:?run setup --verify inside the project}" && verify && agent_trust ;;
   reconfigure) cd "$top" && reconfigure ;;
   existing) adopt_existing ;;
 esac

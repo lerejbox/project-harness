@@ -1,0 +1,10 @@
+// Keep the policy deadline inside the agent deadline. Only an explicit pass
+// can authorize a tool, even if the policy file is empty or fails to load.
+const { spawnSync } = require('node:child_process')
+const result = spawnSync(process.execPath, [__dirname + '/guardrail'], {
+  stdio: ['inherit', 'pipe', 'inherit'], encoding: 'utf8', timeout: 4000
+})
+if (result.status !== 0 || result.stdout !== 'pass') {
+  if (result.status !== 2) console.error('Guardrail unavailable. Check .github/guardrail.', result.error || '')
+  process.exit(2)
+}
