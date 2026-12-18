@@ -216,6 +216,12 @@ grep -qx 'pre_commit=no' "$opt/.github/harness-choices" &&
   [ "$(git -C "$opt" config --get core.hooksPath)" != .githooks ] ||
   fail "rerun activated a declined hook"
 
+out=$(new_project caps --required-checks no --dependabot no --pre-commit yes --capabilities 3>"$work/result") ||
+  fail "capability run failed"
+for row in 'schema=1' 'installation=verified' 'first_check=verified' 'pre_commit=verified' 'command_guardrails=pending' 'protected_files=pending' 'required_checks=disabled' 'dependabot=disabled' 'auto_merge=unsupported' 'result=success'; do
+  [ "$(grep -cFx "$row" "$work/result")" = 1 ] || fail "missing or repeated $row"
+done
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
