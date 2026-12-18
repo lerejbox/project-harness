@@ -182,6 +182,8 @@ first_status=pending
 hook_status=pending
 rules_status=pending
 dependabot_status=pending
+dependabot_observed=unknown
+rules_observed=unknown
 command_status=pending
 files_status=pending
 
@@ -189,9 +191,11 @@ report_setup() {
   local status=$1 result=failed
   if [ "$capabilities" = yes ]; then
     [ "$status" != 0 ] || result=success
+    [ "$rules_status" != verified ] || rules_observed=on
     printf '%s\n' schema=1 "installation=$installation_status" "first_check=$first_status" \
       "pre_commit=$hook_status" "command_guardrails=$command_status" "protected_files=$files_status" \
-      "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported "result=$result" >&3 ||
+      "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported \
+      "required_checks_observed=$rules_observed" "dependabot_observed=$dependabot_observed" "result=$result" >&3 ||
       status=1
   fi
   [ -z "$fetched_dir" ] || rm -rf "$fetched_dir"
@@ -952,6 +956,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   elif [ "$state" = on ]; then dependabot_status=verified; say "Dependabot alerts and security updates: on."
   elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
   else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
+  case "$state" in on|alerts|off) dependabot_observed=$state ;; esac
   [ -z "$problems" ] || die "the harness check found problems:$problems"
   installation_status=verified
   if [ "$pre_commit" = no ]; then
