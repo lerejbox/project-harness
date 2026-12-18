@@ -302,28 +302,50 @@ grep -q 'Git identity' <<< "$out" && [ ! -e "$work/noidentity/AGENTS.md" ] ||
   cat > "$work/packages.cjs" <<'JS'
 const fs = require('node:fs')
 const path = require('node:path')
-if (path.basename(process.argv[1] || '') !== 'provision.cjs') return
+const entry = path.basename(process.argv[1] || '')
+// The mixed project also runs the empty-project probes for its Python tools.
+if (entry === 'tooling.cjs') {
+  const cp = require('node:child_process')
+  const {spawnSync} = cp
+  cp.spawnSync = (cmd,args,options) => {
+    if (!cmd.startsWith('.venv/')) return spawnSync(cmd,args,options)
+    if (!fs.existsSync('.venv') || args[0] !== '-I') throw Error('Expected the restored Python environment')
+    if (args[1] === '-c' && ['ruff','basedpyright','pytest'].includes(args[3]))
+      return {status:0,stdout:'["1.0",["1.0"]]'}
+    if (args[2] === 'basedpyright' && args.includes('--outputjson'))
+      return {status:0,stdout:'{"summary":{"filesAnalyzed":1}}',stderr:''}
+    if ((args[2] === 'ruff' && args.includes('--stdin-filename')) || (args[2] === 'pytest' && args.includes('--version')))
+      return {status:0,stdout:''}
+    throw Error('Unexpected Python command')
+  }
+}
+if (entry !== 'provision.cjs') return
 require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
   const [tool,op,...flags] = args.slice(5)
   if (cmd === 'bash' && tool === 'uv' && flags.includes('--offline')) {
     if (op === 'lock') fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "demo"\n')
-    else if (op !== 'sync') throw Error('Unexpected uv command')
+    else if (op === 'sync') fs.mkdirSync(path.join(cwd,'.venv'),{recursive:true})
+    else throw Error('Unexpected uv command')
     return {status:0}
   }
   if (cmd !== 'bash' || tool !== 'npm' || !['install','ci'].includes(op) ||
       flags.includes('--offline') !== (process.env.EXPECT_RETRIEVAL !== 'yes') ||
       !['--ignore-scripts','--no-audit','--no-fund'].every(f=>flags.includes(f))) throw Error('Unexpected command')
+  const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
+  const names = Object.keys(root.devDependencies)
   if (op === 'install') {
     if (!flags.includes('--package-lock-only')) throw Error('Expected lock only')
-    const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
     const packages={'':root}
-    if (root.devDependencies?.typescript) packages['node_modules/typescript']={version:'1.0.0'}
+    for (const name of names) packages['node_modules/'+name]={version:'1.0.0'}
     fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({packages}))
-  } else if (JSON.parse(fs.readFileSync(path.join(cwd,'package.json'))).devDependencies?.typescript) {
-    const folder=path.join(cwd,'node_modules/typescript')
+  } else for (const name of names) {
+    const folder=path.join(cwd,'node_modules',name)
     fs.mkdirSync(folder,{recursive:true})
-    fs.writeFileSync(path.join(folder,'package.json'),JSON.stringify({name:'typescript',version:'1.0.0',bin:{tsc:'tsc.cjs'}}))
-    fs.writeFileSync(path.join(folder,'tsc.cjs'),`
+    const bin=name==='typescript' ? {tsc:'tsc.cjs'} : 'check.cjs'
+    fs.writeFileSync(path.join(folder,'package.json'),JSON.stringify({name,version:'1.0.0',bin}))
+    const flag={prettier:'--stdin-filepath',eslint:'--stdin',vitest:'--version'}[name]
+    if (flag) fs.writeFileSync(path.join(folder,'check.cjs'),`if (!process.argv.includes('${flag}')) process.exit(1)`)
+    if (name==='typescript') fs.writeFileSync(path.join(folder,'tsc.cjs'),`
       const project = require(process.argv[process.argv.indexOf('--project')+1])
       if (!process.argv.includes('--noEmit') || !require(project.extends).compilerOptions.strict) process.exit(1)
       if (process.env.FAIL_TSC === 'yes') process.exit(2)

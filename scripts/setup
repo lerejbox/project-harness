@@ -1410,7 +1410,12 @@ install_release() {
   activate_hooks
   check_installation_files
   case "$language" in
-    catalogue) provision_catalogue; prove_boundaries ;;
+    catalogue)
+      provision_catalogue
+      check_installation_files
+      prove_boundaries
+      node "$template_dir/.github/tooling.cjs" verify ||
+        die "Restore the enabled checks before retrying. Nothing was pushed." ;;
     python) [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || uv sync --quiet --locked || die "Cannot restore the locked Python environment." ;;
     typescript) [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || npm ci --silent || die "Cannot restore the locked TypeScript environment." ;;
   esac
