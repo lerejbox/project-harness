@@ -1111,8 +1111,17 @@ require_empty_clone() {
 }
 
 validate_policy() {
-  printf '%s' "$requested_policy" | node "$template_dir/.github/tooling.cjs" plan >/dev/null ||
+  printf '%s' "$requested_policy" | node -e '
+    const {plan} = require(process.argv[1])
+    try {
+      const policy = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+      plan(policy)
+      if (policy.commit && process.argv[2] !== "yes") process.exit(2)
+    } catch { process.exit(1) }
+  ' "$template_dir/.github/tooling.cjs" "$pre_commit" || {
+    [ "$?" != 2 ] || die "Resolve the conflicting commit choices before configuring tooling."
     die "Supply complete tooling choices."
+  }
 }
 
 install_release() {
