@@ -130,12 +130,13 @@ format_review() {
     }
     # A location does not turn a review status into a finding.
     function finding(text, parts, n, i, content, fragment) {
-      if (text ~ (":[0-9]+`?" separator)) { unknown = 1; return }
+      if (tolower(text) ~ (":[0-9]+`?" separator)) { unknown = 1; return }
       n = split(text, parts, /[.!?;][[:space:]]+/)
       for (i = 1; i <= n; i++) {
-        # A second entry can end at its location, before any separator.
+        # Keep the exact Git spelling for a truncated second location.
         fragment = parts[i]
         sub(/[.]$/, "", fragment)
+        parts[i] = tolower(parts[i])
         if (location(fragment)) unknown = 1
         else if (refused(parts[i], 1)) incomplete = 1
         else if (clean_claim(parts[i], 1)) conflict = 1
@@ -146,7 +147,7 @@ format_review() {
     }
     match($0, separator " [[:space:]]*") {
       if (!location(substr($0, 1, RSTART - 1))) unknown = 1
-      else finding(substr(line, RSTART + RLENGTH))
+      else finding(substr($0, RSTART + RLENGTH))
       next
     }
 
