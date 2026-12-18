@@ -134,7 +134,8 @@ function loadManaged(dir) {
   return {previous,target,read}
 }
 
-function provision(dir,name,choices,run) {
+function provision(dir,name,choices,run,allowDownloads=false) {
+  const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
   if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
   const files = {[policy]:json(choices)}
@@ -150,7 +151,9 @@ function provision(dir,name,choices,run) {
   const restore = []
   function command(cwd,tool,...args) {
     try { if (run(cwd,tool,args)===0) return } catch {}
-    throw Error('Cannot run '+tool+' '+args[0]+'. Check the local cache and tool installation.')
+    const hint=allowDownloads ? 'Check the package source and tool installation.' :
+      'Check the cache or authorize retrieval for this run with HARNESS_ALLOW_TOOL_DOWNLOADS=yes.'
+    throw Error('Cannot run '+tool+' '+args[0]+'. '+hint)
   }
   const work = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'prepare-'))
   function lock(manifest,file,tool,...args) {
@@ -176,13 +179,13 @@ function provision(dir,name,choices,run) {
       const {packages,checks}=selected.python
       files['pyproject.toml']='[project]\nname = "'+name+'"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n\n[dependency-groups]\ndev = '+JSON.stringify(packages)+'\n'
       if (checks.includes('tests')) files['pyproject.toml']+='\n[tool.pytest.ini_options]\naddopts = "-q"\n'
-      lock('pyproject.toml','uv.lock','uv','lock','--offline')
-      restore.push(['uv','sync','--offline','--locked','--no-install-project'])
+      lock('pyproject.toml','uv.lock','uv','lock',...offline)
+      restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
     }
     if (selected.typescript) {
       const devDependencies=Object.fromEntries(selected.typescript.packages.map(p=>[p,'*']))
       files['package.json']=json({name,private:true,type:'module',devDependencies})
-      const flags=['--offline','--ignore-scripts','--no-audit','--no-fund']
+      const flags=[...offline,'--ignore-scripts','--no-audit','--no-fund']
       lock('package.json','package-lock.json','npm','install','--package-lock-only',...flags)
       restore.push(['npm','ci',...flags])
     }
@@ -234,7 +237,8 @@ if (require.main===module) {
     const input=JSON.parse(fs.readFileSync(0,'utf8'))
     provision(process.cwd(),process.argv[2],input,(cwd,tool,args)=>
       require('node:child_process').spawnSync('bash',['--noprofile','--norc','-c','exec "$@"','tools',tool,...args],
-        {cwd,stdio:'ignore',timeout:120000,env:{...process.env,UV_PYTHON_DOWNLOADS:'never'}}).status)
+        {cwd,stdio:'ignore',timeout:120000,env:{...process.env,UV_PYTHON_DOWNLOADS:'never'}}).status,
+      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes')
   } catch (e) {
     console.error(e instanceof SyntaxError || e.code ? 'Check tooling choices, file access and the saved records.' : e.message)
     process.exitCode=1
