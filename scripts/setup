@@ -386,6 +386,7 @@ set_required_checks() {
     protection_error
   fi
   if has_protections "$required"; then
+    rules_status=verified
     say "Verified default branch rules. Confirm Harness passes on a fresh pull request."
     return 0
   fi
@@ -422,6 +423,7 @@ set_required_checks() {
 EOF
   required=$(effective_rules "$default_branch") || protection_error
   has_protections "$required" || protection_error
+  rules_status=verified
   say "Verified default branch protection. Check that Check and Harness pass on the first pull request."
 }
 
@@ -946,7 +948,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
   if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings. Check admin access and retry --verify."
-  elif [ "$state" = on ]; then say "Dependabot alerts and security updates: on."
+  elif [ "$state" = on ]; then dependabot_status=verified; say "Dependabot alerts and security updates: on."
   elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
   else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   [ -z "$problems" ] || die "the harness check found problems:$problems"
