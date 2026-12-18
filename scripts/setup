@@ -1249,6 +1249,14 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
   fi
 fi
 pre_commit=${pre_commit:-yes}
+if [ "$mode" = new ] || [ -n "$release" ]; then
+  hook_path=$(git config --get core.hooksPath) || [ "$?" = 1 ] || die "Cannot inspect core.hooksPath."
+  case "$pre_commit:$hook_path" in
+    yes:|yes:.githooks|no:) ;;
+    *) hook_status=unsupported
+       die "Review the existing core.hooksPath before changing pre-commit activation." ;;
+  esac
+fi
 case "$mode" in
   new) start_new_project ;;
   verify) cd "${top:?run setup --verify inside the project}" && verify && agent_trust ;;
