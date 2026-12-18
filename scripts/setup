@@ -1073,6 +1073,10 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 # --- Modes -----------------------------------------------------------------------------
 
 choices_file=.github/harness-choices
+reviewer_file=.github/reviewer-settings
+reviewer_previous=- reviewer_saved=-
+reviewer_claude=session reviewer_codex=session
+reviewer_changes=()
 saved_choice() { sed -n "s/^$1=//p" "$choices_file"; }
 
 selected_skill() {
@@ -1088,9 +1092,50 @@ validate_selection() {
     die "Choose grill, retro, maintain or none. The implementation and review skills are required."
 }
 
+load_reviewers() {
+  local provider value
+  if ! grep -Eq '^reviewers=|^reviewer_hash=' "$choices_file" &&
+     [ ! -e "$reviewer_file" ] && [ ! -L "$reviewer_file" ] &&
+     ! git cat-file -e "HEAD:$reviewer_file" 2>/dev/null; then
+    return 0 # Older installations inherit session settings on their first rerun.
+  fi
+  reviewer_previous=$(saved_choice agents)
+  reviewer_saved=$reviewer_file
+  verify_reviewers "$reviewer_previous"
+  while IFS='=' read -r provider value; do
+    case "$provider" in
+      claude) reviewer_claude=$value ;;
+      codex) reviewer_codex=$value ;;
+    esac
+  done < "$reviewer_saved"
+}
+
+verify_reviewers() {
+  local selected=$1 hash
+  shift
+  cmp -s "$template_dir/.github/reviewer.cjs" .github/reviewer.cjs ||
+    die ".github/reviewer.cjs differs from $release."
+  node "$template_dir/.github/reviewer.cjs" verify "$selected" "$reviewer_file" "$@" &&
+    hash=$(git hash-object --no-filters "$reviewer_file") &&
+    [ "$(saved_choice agents)" = "$selected" ] &&
+    [ "$(grep '^reviewers=' "$choices_file")" = reviewers=1 ] &&
+    [ "$(grep '^reviewer_hash=' "$choices_file")" = "reviewer_hash=$hash" ] ||
+    die "Review $reviewer_file and $choices_file before retrying."
+}
+
+plan_reviewers() {
+  reviewer_plan="$template_dir/.git/reviewer-plan"
+  node "$template_dir/.github/reviewer.cjs" plan "$agents" "$reviewer_previous" "$reviewer_saved" \
+    ${reviewer_changes[@]+"${reviewer_changes[@]}"} > "$reviewer_plan" ||
+    die "Review the reviewer choices before retrying."
+}
+
 save_selection() {
-  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\n' \
-    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" > "$choices_file" ||
+  local hash
+  hash=$(git hash-object --no-filters "$reviewer_plan") && cp "$reviewer_plan" "$reviewer_file" ||
+    die "Cannot save $reviewer_file."
+  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\nreviewers=1\nreviewer_hash=%s\n' \
+    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" "$hash" > "$choices_file" ||
     die "Cannot save the setup choices."
 }
 
@@ -1175,6 +1220,7 @@ install_release() {
   for skill in grill retro maintain; do
     selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
   done
+  plan_reviewers
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   (set -o pipefail
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
@@ -1249,8 +1295,9 @@ start_new_project() {
     die "Commit failed. Check Git identity and run bash .githooks/pre-commit locally for diagnostics. Nothing was pushed."
   local sha
   sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
+  verify_reviewers "$agents" "$reviewer_plan"
   local record
-  local records=()
+  local records=(.github/reviewer.cjs "$reviewer_file")
   if [ "$(current_language)" = catalogue ]; then
     local managed
     managed=$(catalogue_files) || die "Review the saved tooling choices and settings. Nothing was pushed."
@@ -1297,11 +1344,15 @@ reconfigure() {
   if ! $assume_yes && [ "$scripted" = no ] && [ -n "$release" ]; then review_saved_choices; fi
   ask_choices
   check_language_prerequisites
+  [ -z "$release" ] || plan_reviewers
   before=$(worktree_tree)
   apply_choices
   set_required_checks
   # Taken before verify, whose scripts/check run can leave files of its own.
-  [ -z "$release" ] || save_selection
+  if [ -n "$release" ]; then
+    save_selection
+    verify_reviewers "$agents" "$reviewer_plan"
+  fi
   after=$(worktree_tree)
   verify
   # Without both snapshots, say it anyway: a needless reminder beats a missed review.
@@ -1419,6 +1470,7 @@ while [ $# -gt 0 ]; do
       [ -z "$requested_policy" ] && [ -n "${2:-}" ] || die "Supply one complete tooling policy."
       requested_policy=$2; shift ;;
     --agents) agents=${2:?select agents}; shift ;;
+    --reviewer) reviewer_changes+=("${2:?supply provider=session or provider=model:effort}"); shift ;;
     --skills) skills=${2:?select skills}; shift ;;
     --existing) mode=existing ;;
     --release)
@@ -1490,7 +1542,12 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     load_release
     [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
       die "The recorded commit disagrees with $release."
+    load_reviewers
   fi
+fi
+if [ "${#reviewer_changes[@]}" -gt 0 ] && [ "$mode" != new ] &&
+   { [ "$mode" != reconfigure ] || [ -z "$template_dir" ]; }; then
+  die "Change reviewers only during release installation or reconfiguration."
 fi
 if [ "$mode" != new ] && { [ -z "$release" ] || [ "$mode" = existing ]; } &&
    { [ -n "$pre_commit" ] || [ "$protection_option" = yes ] || [ "$capabilities" = yes ]; }; then

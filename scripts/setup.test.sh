@@ -414,8 +414,93 @@ out=$(cd "$opt" && bash scripts/setup --verify --capabilities 3>"$work/current" 
   fail "verification of saved choices failed"
 cmp -s "$work/changed" "$work/current" || fail "read-only verification changed the capability record"
 
+# Reviewer choices belong to the installed release and each selected agent.
+(
+  set -e -o pipefail
+  trap 'echo "Reviewer setup regression at line $LINENO" >&2' ERR
+  new_project reviewers --agents both --required-checks no --dependabot no >"$work/reviewer-output"
+  cd "$work/reviewers"
+  git show HEAD:.github/harness-choices | grep -x reviewers=1 >/dev/null
+  printf 'codex=session\nclaude=session\n' > "$work/expected-reviewers"
+  git show HEAD:.github/reviewer-settings | cmp - "$work/expected-reviewers"
+  setup_reviewers() { bash scripts/setup "$@" >"$work/reviewer-output" 2>&1; }
+  setup_reviewers --yes --reviewer claude=sample:high --reviewer codex=example:xhigh
+  printf 'codex=example:xhigh\nclaude=sample:high\n' > "$work/expected-reviewers"
+  cmp .github/reviewer-settings "$work/expected-reviewers"
+  setup_reviewers --yes
+  cmp .github/reviewer-settings "$work/expected-reviewers"
+  if setup_reviewers --verify --reviewer claude=session; then exit 1; fi
+  if setup_reviewers --yes --agents codex --name Changed; then exit 1; fi
+  grep -q 'Reset to session' "$work/reviewer-output"
+  grep -qx '# Demo' AGENTS.md
+  cmp .github/reviewer-settings "$work/expected-reviewers"
+  setup_reviewers --yes --reviewer claude=session
+  setup_reviewers --yes --agents codex
+  printf 'codex=example:xhigh\n' | cmp - .github/reviewer-settings
+  setup_reviewers --yes --agents both
+  printf 'codex=example:xhigh\nclaude=session\n' | cmp - .github/reviewer-settings
+  setup_reviewers --verify
+)
+[ "$?" = 0 ] || fail "reviewer choices across release installation and reruns"
+
+# Reject invalid reviewer choices before writing files or publishing a changed plan.
+out=$(new_project badreviewer --agents claude --reviewer codex=session) &&
+  fail "accepted a reviewer for an unselected agent"
+grep -qi 'reviewer' <<< "$out" && [ ! -e "$work/badreviewer/AGENTS.md" ] ||
+  fail "invalid reviewer reached project files or lacked a diagnosis"
+empty_clone changedreviewer
+(
+  set -e
+  cd "$work/changedreviewer"
+  mkdir -p .git/hooks
+  cat > .git/hooks/pre-commit <<'HOOK'
+#!/usr/bin/env bash
+echo codex=session > .github/reviewer-settings && git add .github/reviewer-settings
+HOOK
+  chmod +x .git/hooks/pre-commit
+  : > "$GH_LOG"
+  if bash "$setup" --new --release v9.8.7 --yes --agents codex --reviewer codex=sample:high \
+      --description Demo --pre-commit no --required-checks no >"$work/reviewer-output" 2>&1; then exit 1; fi
+  grep -q 'reviewer-settings' "$work/reviewer-output"
+  git show HEAD:.github/reviewer-settings | grep -qx codex=session
+  if grep -q dispatches "$GH_LOG"; then exit 1; fi
+  refs=$(git ls-remote origin)
+  [ -z "$refs" ]
+)
+[ "$?" = 0 ] || fail "changed reviewer choice reached push or lacked a diagnosis"
+
+# Verify saved choices before applying any edits, including a valid-looking replacement.
+(
+  set -e -o pipefail
+  trap 'echo "Saved reviewer regression at line $LINENO" >&2' ERR
+  new_project fixed --agents claude --reviewer claude=sample:high --required-checks no >"$work/reviewer-output"
+  cd "$work/fixed"
+  git show HEAD:.github/reviewer-settings | grep -x claude=sample:high >/dev/null
+  echo claude=session > .github/reviewer-settings
+  for issue in changed missing unmarked; do
+    case "$issue" in
+      missing) rm .github/reviewer-settings ;;
+      unmarked)
+        git show HEAD:.github/harness-choices | sed '/^reviewer/d' > .github/harness-choices ;;
+    esac
+    for action in --verify --yes; do
+      if bash scripts/setup "$action" >"$work/reviewer-output" 2>&1; then exit 1; fi
+      grep -q 'reviewer-settings' "$work/reviewer-output"
+    done
+    if [ "$issue" = changed ]; then grep -qx claude=session .github/reviewer-settings
+    else [ ! -e .github/reviewer-settings ]; fi
+  done
+  # A release that never recorded reviewers inherits the session on its next setup.
+  git commit -qam "Fixture without reviewer settings"
+  bash scripts/setup --yes >"$work/reviewer-output" 2>&1
+  grep -qx reviewers=1 .github/harness-choices
+  printf 'claude=session\n' | cmp - .github/reviewer-settings
+)
+[ "$?" = 0 ] || fail "verification, repair or migration of saved reviewers"
+
 for record in .github/harness-version .github/workflows/check.yml scripts/setup \
-    .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh; do
+    .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh \
+    .github/reviewer.cjs .github/reviewer-settings; do
   clone="missing-${record##*/}"
   empty_clone "$clone"
   mkdir -p "$work/$clone/.git/info" || exit 1
