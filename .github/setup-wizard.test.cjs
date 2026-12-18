@@ -57,6 +57,50 @@ test('one approval produces an explicit, editable plan for a new project', () =>
   assert.equal(policy.commit, false)
 })
 
+test('Decide later installs nothing and CI flags newly committed Python or TypeScript', t => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const {execFileSync} = require('node:child_process')
+  const {provision} = require('./provision.cjs')
+  const {check} = require('./tooling.cjs')
+  const r = choose(['', 'Keep notes.', '1', '', '', '', 'yes'])
+  assert.equal(r.status, 0, r.stderr)
+  const policy = JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1])
+  for (const [file, language] of [['app.py', 'python'], ['app.ts', 'typescript']]) {
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'later-'))
+    t.after(() => fs.rmSync(dir, {recursive: true, force: true}))
+    const git = (...args) => execFileSync('git', args, {cwd: dir, stdio: 'pipe'})
+    git('init', '-q')
+    fs.mkdirSync(path.join(dir, '.github'))
+    fs.writeFileSync(path.join(dir, '.github/harness-paths'), '.github/\n')
+    provision(dir, 'notes', policy, assert.fail)
+    const commit = () => {
+      git('add', '.')
+      git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'fixture')
+    }
+    commit()
+    assert.deepEqual(check(dir, 'ci', assert.fail), [])
+    fs.writeFileSync(path.join(dir, file), '')
+    commit()
+    assert.throws(() => check(dir, 'ci', assert.fail), new RegExp('Configure ' + language + ' for format, lint, types, tests'))
+  }
+  assert.match(r.stderr, /Review your choices[\s\S]*CI will fail.*Python or TypeScript/)
+  assert.doesNotMatch(r.stderr, /download the selected tools/)
+})
+
+test('turning off language tools is explicit and stays off on a rerun', () => {
+  const off = {languages: [], features: {format: false, lint: false, types: false, tests: false},
+    commit: false, boundaries: []}
+  const saved = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex', 'none',
+    'yes', 'yes', 'no', 'none', JSON.stringify(off), '', 'session']
+  for (const r of [choose(['', 'Keep notes.', '2', '', '5', '', 'yes']), choose(['4', '', 'yes'], saved)]) {
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1]), off)
+    assert.match(r.stderr, /Review your choices[\s\S]*Language +Off/)
+    assert.doesNotMatch(r.stderr, /Review your choices[\s\S]*(CI will fail|download the selected tools)/)
+  }
+})
+
 test('owners see what protections do before confirming new or saved choices', () => {
   const saved = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex', 'none',
     'yes', 'yes', 'no', 'none', JSON.stringify({languages: [], features: {}, commit: false}), '', 'session']
