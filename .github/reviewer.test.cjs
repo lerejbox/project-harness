@@ -4,11 +4,11 @@ const { spawnSync } = require('node:child_process')
 const { mkdtempSync, writeFileSync, rmSync } = require('node:fs')
 const { join } = require('node:path')
 
-function fixture(t) {
+function fixture(t, input) {
   const cwd = mkdtempSync(join(__dirname, 'reviewer-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
   const run = (...args) => spawnSync(process.execPath, [join(__dirname, 'reviewer.cjs'), ...args],
-    { cwd, encoding: 'utf8' })
+    { cwd, input, encoding: 'utf8' })
   return {
     save: (name, data) => writeFileSync(join(cwd, name), data),
     ok(...args) {
@@ -91,6 +91,26 @@ test('select uses only the current agent for Standards and Issue and honors a co
   rejects('select', 'both', 'both', 'unknown', 'Issue')
   rejects('select', 'both', 'both', 'codex', 'Security')
   rejects('select', 'both', 'missing', 'codex', 'Issue')
+})
+
+test('launch checks the selected pair against the assigned child on stdin', t => {
+  const session = { model: 'sample', effort: 'high' }
+  const observed = { provider: 'codex', axis: 'Issue', id: 'fresh', ...session }
+  const { save, ok, rejects } = fixture(t, JSON.stringify({ session, observed }))
+  const args = ['launch', 'both', '-', 'codex', 'Issue', 'fresh']
+  assert.equal(ok(...args), 'verified\n')
+  assert.equal(ok(...args, 'sample', 'high'), 'verified\n')
+  rejects(...args, 'sample')
+  rejects(...args, 'sample', 'low')
+  rejects(...args, 'alias', 'high')
+  rejects('launch', 'both', '-', 'codex', 'Issue', 'stale')
+  rejects('launch', 'both', '-', 'codex', 'Standards', 'fresh')
+  rejects('launch', 'both', '-', 'claude', 'Issue', 'fresh')
+  save('fixed', 'codex=sample:low\n')
+  rejects('launch', 'codex', 'fixed', 'codex', 'Issue', 'fresh')
+  const incomplete = fixture(t, JSON.stringify({ session: null, observed }))
+  assert.equal(incomplete.ok(...args), 'unverified\n')
+  assert.equal(incomplete.ok(...args, 'sample', 'high'), 'verified\n')
 })
 
 test('verify and rerun reject corrupt records, verify also detects changed choices', t => {
