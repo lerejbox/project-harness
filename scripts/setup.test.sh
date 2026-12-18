@@ -480,6 +480,21 @@ JS
   grep -Fq 'scripts/bug-review' "$work/ts-output"
   if grep -Eq 'dispatches|label create' "$GH_LOG"; then exit 1; fi
 
+  # Neither release metadata nor customized text can come from a concurrent edit.
+  for file in .github/harness-version AGENTS.md docs/agents/issue-tracker.md .github/harness-configured; do
+    project="changed-${file##*/}"
+    empty_clone "$project"
+    cd "$work/$project"
+    : > "$GH_LOG"
+    result=0
+    EDIT_DURING_CI="$file" install_ts v9.8.7 >"$work/ts-output" 2>&1 || result=$?
+    grep -Fxq '# local edit' "$file"
+    if [ -n "$(git ls-remote origin)" ]; then echo "Published $file after a concurrent edit" >&2; exit 1; fi
+    [ "$result" != 0 ] && grep -Fq "$file" "$work/ts-output" || exit 1
+    grep -qx result=failed "$work/ts-status"
+    if grep -Eq 'dispatches|label create' "$GH_LOG"; then exit 1; fi
+  done
+
   # A destination change must stop the next repository write, including on reruns.
   empty_clone movedorigin
   cd "$work/movedorigin"
