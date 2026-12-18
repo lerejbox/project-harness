@@ -112,10 +112,11 @@ function read({ first = pull, last = first, shallow = false, pages = [[]], later
 
 test('an open fork draft without an issue yields a manual review scope', () => {
   const s = read()
-  assert.match(s.generation, /^[a-f0-9]{64}$/)
+  const emptyHistory = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+  assert.equal(s.generation, emptyHistory)
   assert.deepEqual(scopeOf(s), {
     repo, pr: 7, author: 'author', implementers: ['worker'], head, base: 'main', tip,
-    mergeBase, generation: s.generation, definitions: [], scope: 'application'
+    mergeBase, generation: emptyHistory, definitions: [], scope: 'application'
   })
   assert.deepEqual(s.labels, ['docs', 'two-way-door'])
   assert.deepEqual([s.state, s.draft, s.auto], ['open', true, false])
