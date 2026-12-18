@@ -222,6 +222,10 @@ for row in 'schema=1' 'installation=verified' 'first_check=verified' 'pre_commit
   [ "$(grep -cFx "$row" "$work/result")" = 1 ] || fail "missing or repeated $row"
 done
 
+out=$(new_project enabledcaps --capabilities 3>"$work/enabled") || fail "enabled protections failed"
+grep -qx 'required_checks=verified' "$work/enabled" && grep -qx 'dependabot=verified' "$work/enabled" ||
+  fail "confirmed remote protections missing"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
