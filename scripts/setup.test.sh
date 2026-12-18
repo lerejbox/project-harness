@@ -25,6 +25,14 @@ check_release_help() {
     [[ "$help" == *"$option"* ]] || fail "setup --help omits $option"
   done
   [[ "$help" == *"--auto-merge no"* ]] || fail "setup --help must show the supported release setting --auto-merge no"
+  local example
+  example=$(cat <<'EXAMPLE'
+  installer=$(mktemp) &&
+    curl -fsSL "https://raw.githubusercontent.com/lerejbox/project-harness/$tag/scripts/setup" -o "$installer" &&
+    bash "$installer" --new --release "$tag"
+EXAMPLE
+)
+  [[ "$help" == *"$example"* ]] || fail "The example must download and install the same release tag."
 }
 check_release_help
 
