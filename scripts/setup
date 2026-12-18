@@ -1146,10 +1146,17 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 
 choices_file=.github/harness-choices
 reviewer_file=.github/reviewer-settings
+choices_before=absent reviewer_before=absent
 reviewer_previous=- reviewer_saved=-
 reviewer_claude=session reviewer_codex=session
 reviewer_changes=()
 saved_choice() { sed -n "s/^$1=//p" "$choices_file"; }
+
+selection_version() {
+  [ ! -L "$1" ] || return 1
+  if [ ! -e "$1" ]; then say absent
+  else [ -f "$1" ] && git hash-object --no-filters "$1"; fi
+}
 
 selected_skill() {
   case "$1" in
@@ -1204,6 +1211,11 @@ plan_reviewers() {
 
 save_selection() {
   local hash
+  # Validate both halves before replacing either one.
+  [ "$(selection_version "$choices_file")" = "$choices_before" ] ||
+    die "$choices_file changed during setup. Review your edits before retrying."
+  [ "$(selection_version "$reviewer_file")" = "$reviewer_before" ] ||
+    die "$reviewer_file changed during setup. Review your edits before retrying."
   hash=$(git hash-object --no-filters "$reviewer_plan") && cp "$reviewer_plan" "$reviewer_file" ||
     die "Cannot save $reviewer_file."
   printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\nreviewers=1\nreviewer_hash=%s\n' \
@@ -1649,6 +1661,8 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     die "Restore $choices_file before rerunning setup."
   fi
   if [ -f "$choices_file" ]; then
+    choices_before=$(selection_version "$choices_file") || die "Cannot read $choices_file."
+    reviewer_before=$(selection_version "$reviewer_file") || die "Cannot read $reviewer_file."
     if [ "$mode" = verify ] && [ -n "$pre_commit$required_checks$dependabot$agents$skills$auto_merge" ]; then
       die "Verification reads saved choices. Change options on a setup rerun."
     fi
