@@ -436,13 +436,13 @@ out=$(cd "$work/freeplan" && GH_STUB_RULESET=refused bash scripts/setup --yes 2>
 grep -q "^api -X POST" "$GH_LOG" && fail "rerunning setup on a free plan asked again for the refused ruleset"
 echo "$out" | grep -q "paid plan" || fail "missing manual recovery guidance: $out"
 
-out=$(cd "$repo" && bash scripts/setup --auto-merge yes --one-way-doors "Database migrations; Emails sent to users" --yes 2>&1 </dev/null) \
-  || fail "rerunning setup to turn auto-merge on failed: $out"
+out=$(cd "$repo" && bash scripts/setup --auto-merge yes --yes 2>&1) && fail "enabled automatic merging without independent assessment"
+grep -q 'independent risk assessment' <<< "$out" &&
+  [ ! -e "$repo/.github/workflows/auto-merge.yml" ] && [ -f "$repo/.github/optional/auto-merge.yml" ] ||
+  fail "unsafe auto-merge request did not stop before activation"
+out=$(cd "$repo" && bash scripts/setup --auto-merge no --one-way-doors "Database migrations; Emails sent to users" --yes 2>&1 </dev/null) \
+  || fail "rerunning setup to configure one-way doors failed: $out"
 echo "$out" | grep -q "Changed files" || fail "rerunning setup that changed files did not say to review them: $out"
-[ -f "$repo/.github/workflows/auto-merge.yml" ] && [ ! -f "$repo/.github/optional/auto-merge.yml" ] \
-  || fail "auto-merge on did not move the workflow into .github/workflows"
-grep -q "two-way-door" "$repo/docs/agents/issue-tracker.md" || fail "auto-merge on did not add the door label line to issue-tracker.md"
-grep -qx "label create two-way-door --force" "$GH_LOG" || fail "auto-merge on did not create the two-way-door label"
 grep -qx -- "- Database migrations" "$repo/docs/agents/one-way-doors.md" && grep -qx -- "- Emails sent to users" "$repo/docs/agents/one-way-doors.md" \
   || fail "one-way doors were not listed in docs/agents/one-way-doors.md"
 [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Demo" ] || fail "rerunning setup with --yes changed the project name"
