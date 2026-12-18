@@ -378,6 +378,22 @@ JS
       --description Demo --pre-commit no --dependabot no --required-checks no \
       --tooling-policy "$policy" --capabilities 3>"$work/ts-status"
   }
+  check_concurrent_edit() {
+    cp .github/harness-configured "$work/before-restore"
+    cp .github/tooling.json "$work/before-policy"
+    cp .github/tooling-files.json "$work/before-receipt"
+    cp scripts/check "$work/before-check"
+    if EDIT_DURING_CI=scripts/check bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output" 2>&1; then
+      echo "Accepted an edit to scripts/check during npm ci" >&2
+      exit 1
+    fi
+    grep -Fxq '# local edit' scripts/check
+    grep -Fq scripts/check "$work/ts-output"
+    cmp "$work/before-restore" .github/harness-configured
+    cmp "$work/before-policy" .github/tooling.json
+    cmp "$work/before-receipt" .github/tooling-files.json
+    cp "$work/before-check" scripts/check
+  }
   : > "$GH_LOG"
   empty_clone tsinvalid
   cd "$work/tsinvalid"
@@ -472,16 +488,7 @@ JS
   [ "$(grep -c dispatches "$GH_LOG")" = 1 ]
 
   # A policy change rewires checks. Preserve edits made while npm was running.
-  cp .github/harness-configured "$work/before-restore"
-  cp scripts/check "$work/before-check"
-  if EDIT_DURING_CI=scripts/check bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output" 2>&1; then
-    echo "Accepted an edit to scripts/check during npm ci" >&2
-    exit 1
-  fi
-  grep -Fxq '# local edit' scripts/check
-  grep -Fq scripts/check "$work/ts-output"
-  cmp "$work/before-restore" .github/harness-configured
-  cp "$work/before-check" scripts/check
+  check_concurrent_edit
   bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output"
   grep -Fxq tsconfig.json .github/harness-paths
 
@@ -610,6 +617,8 @@ JS
   grep -qx result=failed "$work/ts-status"
   if grep -qx installation=verified "$work/ts-status"; then exit 1; fi
   git diff --exit-code HEAD
+  # First activation must remain retryable before the new ignore rules exist.
+  check_concurrent_edit
   bash scripts/setup --yes --tooling-policy "$policy" >"$work/ts-output"
   {
     git diff --name-only HEAD
