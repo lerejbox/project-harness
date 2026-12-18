@@ -242,7 +242,16 @@ render_one_way_doors() (
 current_one_way_doors() {
   ! $before_repo && [ -e "$doors_file" ] || { say none; return; }
   [ -f "$doors_file" ] || return 1
-  awk '/^- / { printf "%s%s", sep, substr($0, 3); sep = "; " }' "$doors_file"
+  # Leave the default blank if the list cannot be expressed as a flag.
+  # A trailing separator distinguishes a literal "none" from removal.
+  awk '
+    /^- / {
+      if (index($0, ";")) { list = ""; exit }
+      list = list sep substr($0, 3)
+      sep = "; "
+    }
+    END { print (list == "none" ? "none;" : list) }
+  ' "$doors_file"
 }
 
 ask_one_way_doors() {
