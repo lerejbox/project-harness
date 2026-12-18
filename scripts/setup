@@ -701,6 +701,13 @@ wire_catalogue() {
   case "$plan" in *'"typescript":'*) command -v npm >/dev/null || die "Install npm for the approved TypeScript checks." ;; esac
   printf '%s' "$tooling_policy" | node .github/provision.cjs "$(slug "$name")" ||
     die "Tooling preparation failed. Restore the local dependencies before retrying."
+  local boundary_check=""
+  case "$plan" in *'"boundaries"'*)
+    node .github/tooling.cjs prove || die "Review the selected module boundaries before continuing."
+    boundary_check='
+else
+  node .github/tooling.cjs boundaries || problem "Review the module boundary rules."' ;;
+  esac
   digest=$(git hash-object .github/tooling.json) || die "Cannot record the tooling choices."
   if [ "$1" = catalogue ]; then
     grep -Fxq "# setup: catalogue $digest" scripts/check && return 0
@@ -738,7 +745,7 @@ HOOK
   insert_after scripts/check "$check_marker" <<CHECK || die "Cannot wire CI checks."
 # setup: catalogue $digest
 if [ -n "\${CI:-}" ]; then
-  node .github/tooling.cjs ci || problem "Restore the enabled application checks."
+  node .github/tooling.cjs ci || problem "Restore the enabled application checks."$boundary_check
 fi
 CHECK
 }
