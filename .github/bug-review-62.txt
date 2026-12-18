@@ -1,0 +1,5 @@
+(none)
+
+The diff only changes `README.md`. It has no code-level runtime bugs, and none of the categories `REVIEW.md` asks for (correctness, security, data loss, efficiency) apply to it.
+
+One thing I didn't verify: the new "You need" line adds Codex and Node.js 18+, and the existing sentence says "Setup checks for each one." I didn't check whether `scripts/setup` actually checks for Node.js and Codex.

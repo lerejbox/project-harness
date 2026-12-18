@@ -19,6 +19,7 @@ git -C "$repo" add REVIEW.md
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m base
 git -C "$repo" update-ref refs/remotes/origin/main main
 git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+base=$(git -C "$repo" rev-parse main) || exit 1
 git -C "$repo" switch -q -c feature
 
 # This PATH without any real claude or codex, so each case sees only the stubs it is given.
@@ -38,6 +39,7 @@ echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
 # Its output is the shape of claude -p --output-format json: one line, with the answer as an escaped string.
 result() { printf '{"type":"result","is_error":false,%s"result":"%s","total_cost_usd":0.13}\n' "$1" "$2"; }
 ran='"local_command":"code_review",'
+if [ "$STUB" = moving ]; then git update-ref refs/remotes/origin/main HEAD^ || exit 1; fi
 case "$STUB" in
   findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
   # A built-in that ignored the scope cannot certify either a clean report or findings.
@@ -49,7 +51,7 @@ case "$STUB" in
   notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
   # It also writes findings as a list with the location in backticks, and a JSON-escaped backslash stays one.
   listed) result "$ran" '- `app.py:1` — nit — open C:\\new.txt, not C:\\n.' ;;
-  report) perl -MEncode=decode_utf8 -MJSON::PP -e 'print encode_json({local_command=>"code_review",is_error=>JSON::PP::false,result=>decode_utf8($ENV{REPORT})})' ;;
+  report|moving) perl -MEncode=decode_utf8 -MJSON::PP -e 'print encode_json({local_command=>"code_review",is_error=>JSON::PP::false,result=>decode_utf8($ENV{REPORT})})' ;;
   none) result "$ran" '(none)' ;;
   # What a run looks like when Git Bash turned /code-review into a path: a free-form answer, not the built-in.
   prose) result '' 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
@@ -89,13 +91,14 @@ printf '%s\n' "$@" > "$STUB_LOG.codex"
   [ "$STUB" = truncated ] || printf 'user\r\n'
 } >&2
 cat > "$STUB_LOG.stdin"
+if [ "$STUB" = moving ]; then git update-ref refs/remotes/origin/main HEAD^ || exit 1; fi
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
   # Codex on Windows can end its lines with CRLF.
   none|notices|unexpected|response|truncated|unclosed) printf '(none)\r\n' > "$answer" ;;
-  report) printf '%s\n' "$REPORT" > "$answer" ;;
+  report|moving) printf '%s\n' "$REPORT" > "$answer" ;;
   partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
   blank) printf 'app.py:1 — important — \n' > "$answer" ;;
   spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
@@ -117,7 +120,7 @@ expect() {
   shift 4
   if [ "$#" -eq 0 ] && [ "$agents" != 'claude codex' ]; then set -- --agent "$agents"; fi
   for agent in $agents; do [ "$agent" = none ] || path="$work/$agent:$path"; done
-  out=$(cd "$repo" && PATH=$path STUB=$stub "$BASH" "$script" "$@" main 2>&1)
+  out=$(cd "$repo" && PATH=$path STUB=$stub "$BASH" "$script" "$@" origin/main 2>&1)
   status=$?
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
@@ -125,9 +128,7 @@ expect() {
 }
 
 # The same report covers the first diff and misses app.py in the second.
-docs='(none)
-
-The diff only changes `README.md`. It has no code-level runtime bugs.'
+docs=$(<"${script%/*}/../.github/bug-review-62.txt") || exit 1
 three='- `app.py:1` (important): Missing guard.
 - `app.py:1` (important): Missing key.
 - `app.py:1` (nit): Unclear name.'
@@ -146,6 +147,16 @@ for agent in claude codex; do
   case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
   REPORT="$docs" expect "$agent" nonzero report 'incomplete review'
   REPORT="$three" expect "$agent" 0 report "$three"$'\n'"bug-review: $label, 3 findings."
+done
+
+# A fetch during the review leaves only README.md ahead of origin/main.
+# Both reviewers were asked about the original diff, which includes app.py.
+printf 'more docs\n' >> "$repo/README.md"
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -am more-docs
+for agent in claude codex; do
+  REPORT="$docs" expect "$agent" nonzero moving 'incomplete review'
+  [ "$(git -C "$repo" diff --name-only origin/main...HEAD)" = README.md ] || problem "$agent did not advance origin/main"
+  git -C "$repo" update-ref refs/remotes/origin/main main || exit 1
 done
 
 # Only an exact changed path can resolve an otherwise ambiguous bare location.
@@ -202,7 +213,7 @@ expect claude nonzero error 'claude exited 1'
 # The guards reach Claude Code exactly as approved, and --fix never does.
 expect claude 0 none 'no findings'
 want='-p
-/code-review low main...HEAD
+/code-review low '"$base"'...HEAD
 --permission-mode
 default
 --strict-mcp-config
@@ -267,7 +278,7 @@ $actual"
 }
 check_codex_args "$want"
 # Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
-for part in 'git diff main...HEAD' 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+for part in "git diff $base...HEAD" 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
 $(cat "$work/args.codex")"
 done

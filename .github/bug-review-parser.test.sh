@@ -23,14 +23,7 @@ check() {
 check_reports() {
   local fail=0 docs three one
   # PR #62 and the three findings from PR #63 with inert descriptions.
-  docs=$(cat <<'REPORT'
-(none)
-
-The diff only changes `README.md`. It has no code-level runtime bugs, and none of the categories `REVIEW.md` asks for (correctness, security, data loss, efficiency) apply to it.
-
-One thing I didn't verify: the new "You need" line adds Codex and Node.js 18+, and the existing sentence says "Setup checks for each one." I didn't check whether `scripts/setup` actually checks for Node.js and Codex.
-REPORT
-  )
+  docs=$(<.github/bug-review-62.txt) || return 1
   three=$(cat <<'REPORT'
 - `.github/guardrail:110` (important): The guardrail misses wrapped commands.
 - `.claude/settings.json:43` (important): The hook path depends on the working directory.
