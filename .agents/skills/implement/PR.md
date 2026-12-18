@@ -11,7 +11,10 @@ Use this template for writing the PR body:
 
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>
-- **Bug review:** the last line `scripts/bug-review` printed: the reviewer, its version and the finding count.
+- **Bug review:** for a completed Bug review, copy the last line of `scripts/bug-review`. If wholly or partly skipped, omit this line and use Reviews skipped.
+- **Reviewed range:** group reports and skips from [standards-review step 6](../standards-review/SKILL.md#6-aggregate) by their full reviewed range. Name each reviewer.
+- **Reviews skipped:** include each complete [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) skip record for the current range and any retained findings. Use step 6’s separate list for unverified findings. Label earlier skips historical and keep them outside Evidence.
+- **Check and Harness:** mark both pending when either endpoint of the reviewed range changes. Replace pending with the verified results and run links for that range. Keep superseded results outside Evidence with their original range.
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
 - **Decided along the way:** <optional: each review finding rejected and each merge conflict resolved, with why>
