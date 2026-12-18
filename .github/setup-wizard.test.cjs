@@ -42,3 +42,27 @@ test('Advanced picks boundaries by language and reviewers by agent', () => {
   assert.deepEqual(p.boundaries, ['typescript'])
   assert.equal(p.commit, true)
 })
+
+test('decline, EOF and /quit return no plan and no partial approval', () => {
+  for (const input of [[''], ['City', '/quit'], ['','Read documents.','1','','4','','']]) {
+    const r = choose(input)
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /Cancelled/)
+  }
+})
+
+test('edit saved choices without starting a second install', () => {
+  const args = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'both', 'retro', 'no', 'yes', 'no', 'Publish emails',
+    JSON.stringify({languages:['python'], features:{format:false, lint:true, types:false, tests:false}, commit:false}), 'session', 'code:medium']
+  const r = choose(['1','Notes Pro','','yes'], args)
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stderr, /Review your choices[\s\S]*Notes Pro/)
+  assert.doesNotMatch(r.stderr, /empty clone|push one commit/)
+  assert.match(r.stdout, /^skills=retro$/m)
+  assert.match(r.stdout, /^reviewer_codex=code:medium$/m)
+  assert.match(r.stdout, /^pre_commit=no$/m)
+  assert.match(r.stdout, /^one_way_doors=Publish emails$/m)
+  assert.match(r.stdout, /^description=Keep notes\.$/m)
+  assert.equal(JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1]).features.lint,true)
+})
