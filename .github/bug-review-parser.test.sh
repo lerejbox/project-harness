@@ -39,6 +39,8 @@ REPORT
   check 'summary after completion' $'Review complete.\nNo findings.' 'no findings'
   check 'summary before completion' $'No findings.\nReview complete.' 'no findings'
   check 'same line completion' 'No findings. Review complete.' 'no findings'
+  check 'same line completion first' 'Review complete. No findings.' 'no findings'
+  check 'unknown text after summary' 'Review complete. No findings. Probably.' reject
   check 'text after same line completion' 'No findings. Review complete. I skipped a file.' reject
   check 'same line completion with a finding' $'No findings. Review complete.\napp.py:1 (nit): missing key.' contradictory
   check 'completion without a result' 'Review complete.' format
@@ -50,6 +52,8 @@ REPORT
   check 'uncertain summary' 'Probably no findings.' format
   check 'summary with truncated finding' $'No findings.\napp.py:1 (nit): ' format
   check 'exact marker' '(none)' 'no findings'
+  check 'marker with period' '(none).' 'no findings'
+  check 'trailing prose after marker' '(none). I skipped a file.' reject
   one='src/My File.ts:12 — important — missing guard.'
   check 'canonical' "$one" '1 finding'
   check 'Windows drive location' 'C:\repo\app.py:1 — important — missing guard.' '1 finding'
