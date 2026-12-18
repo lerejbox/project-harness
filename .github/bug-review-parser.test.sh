@@ -31,6 +31,9 @@ check_reports() {
   check 'PR #63' "$three" '3 findings' $'.github/guardrail\n.claude/settings.json'
   check 'surrounding prose' $'Review complete.\n(none)\nNo issues found.' 'no findings'
   check 'plain summary' 'No findings.' 'no findings'
+  check 'summary for the full diff' 'No findings in the full diff.' 'no findings'
+  check 'full diff summary contradicts a finding' "$three"$'\nNo findings in the full diff.' contradictory
+  check 'partial summary is not clean' 'No findings in the visible part of the diff.' reject
   check 'summary after completion' $'Review complete.\nNo findings.' 'no findings'
   check 'summary before completion' $'No findings.\nReview complete.' 'no findings'
   check 'same line completion' 'No findings. Review complete.' 'no findings'
@@ -106,6 +109,8 @@ check_reports() {
     check 'coverage statement after the finding' "$prefix Missing field. I skipped the rest of the review." incomplete
     check 'only a clean marker' "$prefix (none)" contradictory
     check 'finding followed by a clean summary' "$prefix Missing field. No findings." contradictory
+    check 'completion after a finding on one line' "$prefix Missing key. Review complete." '1 finding'
+    check 'completion cannot stand for a finding' "$prefix Review complete." format
     check 'truncated finding body' "$prefix ..." format
   done
   check 'incomplete finding description' 'app.py:1 (important): INCOMPLETE: I could not inspect the remaining files.' incomplete
