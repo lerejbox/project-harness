@@ -230,6 +230,7 @@ set_auto_merge() {
 
 set_one_way_doors() {
   local file=docs/agents/one-way-doors.md door
+  if [ -f "$file" ] && [ "$one_way_doors" = "$(current_one_way_doors)" ]; then return 0; fi
   if [ "$one_way_doors" = none ]; then
     rm -f "$file"
     return 0
