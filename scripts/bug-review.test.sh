@@ -187,6 +187,26 @@ expect() {
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
 
+# Check the contract seen by the client independently of the wrapper's validator.
+check_schema() {
+  node -e '
+    const assert = require("node:assert/strict")
+    const schema = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+    function fields(object, expected) {
+      assert.equal(object.type, "object")
+      assert.equal(object.additionalProperties, false)
+      assert.deepEqual(new Set(object.required), new Set(Object.keys(expected)))
+      for (const [name, type] of Object.entries(expected)) assert.equal(object.properties[name].type, type)
+      return object.properties
+    }
+    const report = fields(schema, {status:"string", reason:"string", reviewed_files:"array", findings:"array"})
+    assert.deepEqual(new Set(report.status.enum), new Set(["complete", "incomplete"]))
+    assert.equal(report.reviewed_files.items.type, "string")
+    const item = fields(report.findings.items, {file:"string", line:"integer", severity:"string", description:"string"})
+    assert.deepEqual(new Set(item.severity.enum), new Set(["important", "pre_existing", "nit"]))
+  ' || problem "wrong declaration schema for $1"
+}
+
 # --- Claude Code: direct review with the default branch scope -------------------------
 git -C "$repo" switch -q -c default main || exit 1
 echo 'CLAUDE-SCOPE-FROM-DEFAULT' > "$repo/REVIEW.md" || exit 1
@@ -208,9 +228,7 @@ expect claude 0 listed '1 finding.'
 expect claude 0 none 'bug-review: Claude Code 2.1.345, no findings.'
 expect claude nonzero prose 'format error'
 expect claude nonzero absent 'format error'
-expect claude nonzero missing 'missing changed file: app.py'
 expect claude nonzero empty 'returned nothing'
-expect claude nonzero refused 'I could not read the diff, so there are no findings.'
 expect claude nonzero edit 'changed files'
 expect claude nonzero commit 'changed files or HEAD'
 git -C "$repo" reset -q --keep HEAD~1
@@ -219,7 +237,6 @@ expect claude nonzero error 'claude exited 1'
 base=$(git -C "$repo" rev-parse main) || exit 1
 tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 expect claude 0 none 'no findings'
-schema=$(cat "$(dirname "$script")/../.github/review-declaration.json") || exit 1
 want='--permission-mode
 default
 --strict-mcp-config
@@ -228,9 +245,9 @@ default
 
 --output-format
 json
---json-schema
-'"$schema"
-[ "$(sed -n '/^--permission-mode$/,$p' "$work/args.claude")" = "$want" ] || problem "unexpected Claude Code controls"
+--json-schema'
+[ "$(sed -n '/^--permission-mode$/,/^--json-schema$/p' "$work/args.claude")" = "$want" ] || problem "unexpected Claude Code controls"
+check_schema claude < <(sed '1,/^--json-schema$/d' "$work/args.claude")
 [ "$(head -1 "$work/args.claude")" = -p ] || problem "Claude Code needs print mode"
 for part in "git diff $base...$tip" 'CLAUDE-SCOPE-FROM-DEFAULT' 'reviewed_files'; do
   grep -qF -- "$part" "$work/args.claude" || problem "Claude Code brief lacks $part"
@@ -245,10 +262,7 @@ expect codex 0 findings 'app.py:1 — important — x is never "read".'
 expect codex 0 findings 'bug-review: Codex 0.177.4, 2 findings.'
 expect codex 0 none $'Reviewed app.py. No findings.\nbug-review: Codex 0.177.4, no findings.'
 expect codex nonzero legacy 'format error'
-expect codex nonzero missing 'missing changed file: app.py'
-expect codex nonzero refused 'I could not read the diff, so there are no findings.'
 expect codex nonzero contradictory 'format error'
-expect codex nonzero partial 'incomplete'
 expect codex nonzero blank 'format error'
 expect codex 0 spaced '1 finding.'
 echo dirty >> "$repo/app.py"
@@ -292,6 +306,8 @@ check_codex_args() {
 $actual"
 }
 check_codex_args "$want"
+schema_path=$(sed -n '/^--output-schema$/ { n; p; }' "$work/args.codex")
+check_schema codex < "$schema_path" || exit 1
 # The local scope in Codex differs from the default branch used by Claude Code.
 for part in "git diff $base...$tip" 'REVIEW-MD-MARKER: report bugs only.' '--output-schema' 'pre_existing' 'reviewed_files' 'incomplete'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
@@ -352,6 +368,9 @@ expect claude nonzero none 'usage:' --agent gpt
 # --- Declarations and the original report text ------------------------------------------
 
 for agent in claude codex; do
+  expect "$agent" nonzero missing 'missing changed file: app.py'
+  expect "$agent" nonzero refused 'bug-review: incomplete review. I could not read the diff, so there are no findings.'
+  expect "$agent" nonzero partial 'bug-review: incomplete review. Could not inspect remaining files.'
   for malformed in severity line missing-key wrong-type duplicate; do
     expect "$agent" nonzero "$malformed" 'format error'
   done
