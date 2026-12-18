@@ -93,7 +93,7 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 
 **Escalation.** Accept Lightweight only with the combined reviewer’s independent confirmation. An explicit doubt about impact is a verdict. An unexplained missing verdict stops the review. After applying the stop and refusal rules, switch to Comprehensive for any disagreement about the level, uncertainty, wider impact or unconfirmed classification.
 
-On the same range, run the broader checks and launch the separate Issue, Standards and Bug assignments. Keep the existing reservation and Security assignment, including any refutations. Retain combined findings and skips. Exclude refused work from new briefs and stop if it cannot be isolated.
+On escalation within the same range, run the broader checks. Launch fresh separate reviewers for each applicable Issue, Standards and Bug section, even if the combined reviewer completed it. Leave refused scopes skipped and stop if they cannot be excluded. Retain combined findings and skips. Keep the reservation and independent Security assignment, including any refutations.
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
 
@@ -107,7 +107,7 @@ Require a report or skip record for each assignment before aggregating. Append t
 
 Completed Standards and Issue reports require findings or an explicit statement of no findings.
 
-**Combined Bug brief.** Supply the full pinned diff command and the project’s `REVIEW.md` as the scope for the Bug section alone. Require a location, trigger and impact for every finding. Use `important` for new or worsened bugs, `pre_existing` for existing bugs and `nit` for minor issues. Require an explicit no-findings statement for an empty section. Allow at most 15 minutes for the combined review.
+**Combined Bug brief.** Give the reviewer the pinned diff command, `REVIEW.md` for the Bug section alone and the severity definitions from the Codex brief in `scripts/bug-review`. Stop on missing or empty inputs. Require location, severity, trigger and impact per finding, or explicit no findings. Allow at most 15 minutes for the combined review.
 
 **Standards sub-agent prompt** should include:
 
