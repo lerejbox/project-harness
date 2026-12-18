@@ -715,6 +715,11 @@ catalogue_files() {
     node .github/provision.cjs --verify
 }
 
+check_catalogue_prerequisites() {
+  case "$1" in *'"python":'*) command -v uv >/dev/null || die "Install uv for the approved Python checks." ;; esac
+  case "$1" in *'"typescript":'*) command -v npm >/dev/null || die "Install npm for the approved TypeScript checks." ;; esac
+}
+
 wire_catalogue() {
   local file hash plan settings digest ci="" enabled
   [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
@@ -740,8 +745,7 @@ wire_catalogue() {
   ') || die "Check the commit choice."
   [ "$enabled" = no ] || [ "$pre_commit" = yes ] ||
     die "Resolve the conflicting commit choices before configuring tooling."
-  case "$plan" in *'"python":'*) command -v uv >/dev/null || die "Install uv for the approved Python checks." ;; esac
-  case "$plan" in *'"typescript":'*) command -v npm >/dev/null || die "Install npm for the approved TypeScript checks." ;; esac
+  check_catalogue_prerequisites "$plan"
   # The wizard confirms a download for this plan only. Saved choices carry no permission.
   local downloads=${HARNESS_ALLOW_TOOL_DOWNLOADS:-no}
   [ "$wizard" != yes ] || downloads=yes
@@ -1208,17 +1212,19 @@ require_empty_clone() {
 }
 
 validate_policy() {
-  printf '%s' "$requested_policy" | node -e '
+  local plan
+  plan=$(printf '%s' "$requested_policy" | node -e '
     const {plan} = require(process.argv[1])
     try {
       const policy = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
-      plan(policy)
+      console.log(JSON.stringify(plan(policy)))
       if (policy.commit && process.argv[2] !== "yes") process.exit(2)
     } catch { process.exit(1) }
-  ' "$template_dir/.github/tooling.cjs" "$pre_commit" || {
+  ' "$template_dir/.github/tooling.cjs" "$pre_commit") || {
     [ "$?" != 2 ] || die "Resolve the conflicting commit choices before configuring tooling."
     die "Supply complete tooling choices."
   }
+  if [ "$mode" = new ]; then check_catalogue_prerequisites "$plan"; fi
 }
 
 load_installer() {
