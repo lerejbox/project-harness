@@ -58,7 +58,7 @@ format_review() {
     line ~ /^(i |we )?(skipped|skipping|refused|omitted|ignored|unreviewed|unverified|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) / { incomplete = 1; next }
     line ~ /^review complete[.]?$/ { next }
     $0 == "(none)" { clean++; next }
-    line ~ /^no (issues|findings|bugs)( found)?[.]?$/ { summary = 1; next }
+    line ~ /^no (issues|findings|bugs)( found)?([.] +review complete)?[.]?$/ { summary = 1; next }
     line ~ /^(\(none\)|no (findings|bugs|issues)[:., ])/ { conflict = 1; next }
 
     # A bare name with spaces can be prose. Require the literal changed path.
