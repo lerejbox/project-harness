@@ -833,11 +833,22 @@ ask_choices() {
     "$enable_dependabot" yes no
 }
 
+language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .gitignore .github/harness-paths .claude/settings.json"
+
 apply_choices() {
   write_agents_md
   git config core.hooksPath .githooks
   agent_trust
+  local previous_language
+  previous_language=$(current_language)
   set_language
+  if [ -n "$release" ] && [ -z "$previous_language" ] && [ -n "$(current_language)" ]; then
+    local file hash
+    for file in $language_files; do
+      hash=$(git hash-object "$file") || die "Cannot record $file."
+      printf '%s %s\n' "$hash" "$file"
+    done > .github/harness-configured || die "Cannot record configured files."
+  fi
   for label in $labels; do create_label "$label"; done
   set_auto_merge
   set_one_way_doors
@@ -870,6 +881,20 @@ verify() {
       problems="$problems
   - $target is missing."
       continue
+    fi
+    if [ -n "$release" ]; then
+      case "$file" in
+        AGENTS.md|docs/agents/issue-tracker.md) ;; # Project description and door labels.
+        *)
+          if [[ " $language_files " = *" $file "* ]] && [ -n "$(current_language)" ]; then
+            grep -Fxq "$(git hash-object "$file") $file" .github/harness-configured ||
+              die "$file differs from the configured $release installation."
+          elif ! cmp -s "$template_dir/$file" "$target"; then
+            [ "$file" != CLAUDE.md ] || die "Move CLAUDE.md rules into AGENTS.md and delete extra text. Keep only @AGENTS.md."
+            die "$target differs from $release."
+          fi
+          continue ;;
+      esac
     fi
     lost=$(PLACEHOLDER=$description_placeholder awk '
       function norm(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); sub(/,$/, "", s); return s }
@@ -1014,8 +1039,8 @@ start_new_project() {
   sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
   git push -q -u origin "$sha:refs/heads/$branch" || die "could not push the setup."
   recovery="The initial push completed. Verify branch protection before accepting changes."
-  first_check "$sha"
   git remote set-head origin "$branch" || die "Cannot set the local origin HEAD."
+  first_check "$sha"
   set_required_checks
   recovery=""
   verify
