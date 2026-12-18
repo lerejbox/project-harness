@@ -102,7 +102,7 @@ On escalation within the same range, apply the broader check requirements above.
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
 
-A nonzero wrapper exit can support a skip only when the provider succeeded and the complete diagnostic contains its full reply. Accept only a final formatter rejection or Claude’s `REVIEW.md was not followed:` notice caused solely by an explicit guardrail refusal. Only these verified refusals override the wrapper’s generic stop message. The notice can precede the final tree check. Require the same clean-tree check in that case. Stop for a missing or unreadable brief, any other error or uncertain reply boundaries.
+For a separate Bug review, the wrapper checks the reviewer’s declared file list against Git and counts declared findings. It cannot prove what the reviewer inspected. The guardrail exception above applies to a nonzero wrapper exit only if the provider succeeded and its full reply shows that the refusal alone caused the final declaration check to fail. Stop on an unreadable or missing brief or any other error.
 
 #### Reviewer briefs
 
@@ -114,7 +114,7 @@ Completed Standards and Issue reports require findings or an explicit statement 
 
 **Combined Bug brief.** Require the project’s `REVIEW.md` at the pinned head. In Codex use that text. In Claude Code use `git show origin/HEAD:REVIEW.md` even for a child branch (prefix with `MSYS_NO_PATHCONV=1` in Git Bash). Stop before launch for any missing, unreadable or blank required brief.
 
-Supply that scope for the Bug section alone, the pinned diff command and the severity definitions from the Codex brief in `scripts/bug-review`. Require location, severity, trigger and impact per finding, or explicit no findings.
+Supply that scope for the Bug section alone, the pinned diff command and the severity definitions from the shared brief in `scripts/bug-review`. Require location, severity, trigger and impact per finding, or explicit no findings.
 
 **Standards sub-agent prompt** should include:
 

@@ -28,49 +28,109 @@ bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   for name in claude claude.exe codex codex.exe; do [ -e "$dir/$name" ] && continue 2; done
   printf '%s:' "$dir"
 done)
+# A global client and Node can share a bin directory. Restore only Node.
+if ! PATH=$bare_path command -v node >/dev/null; then
+  REVIEW_NODE=$(command -v node) || exit 1
+  export REVIEW_NODE
+  printf '%s\n' '#!/usr/bin/env bash' 'exec "$REVIEW_NODE" "$@"' > "$work/node" || exit 1
+  chmod +x "$work/node" || exit 1
+  bare_path="$work:$bare_path"
+fi
 [ -z "$(PATH=$bare_path command -v claude codex)" ] || { echo "FAIL: could not hide this machine's claude and codex from the tests." >&2; exit 1; }
+PATH=$bare_path node --version >/dev/null || { echo "FAIL: the isolated review clients need Node." >&2; exit 1; }
 
 # Each stub logs its arguments, one per line; STUB says what it returns.
 mkdir -p "$work/claude" "$work/codex" "$work/timer"
-cat > "$work/claude/claude" <<'STUB'
+export REPLY="$work/reply.cjs"
+cat > "$REPLY" <<'JS' || exit 1
+const { STUB } = process.env
+const review = {status:'complete', reason:'Reviewed app.py. No findings.', reviewed_files:['app.py'], findings:[]}
+function finding(description, severity='important', file='app.py', line=1) {
+  review.reason = 'Reviewed app.py.'
+  review.findings.push({file, line, severity, description})
+}
+switch (STUB) {
+  case 'docs':
+    review.reviewed_files = ['README.md']
+    review.reason = process.env.REVIEW_TEXT
+    break
+  case 'three':
+    finding('The guardrail misses wrapped commands.', 'important', '.github/guardrail', 110)
+    finding('The hook path depends on the working directory.', 'important', '.claude/settings.json', 43)
+    finding('Nested commands are missed.', 'nit', '.github/guardrail', 94)
+    review.reviewed_files = ['README.md', 'app.py']
+    review.reason = process.env.REVIEW_TEXT
+    break
+  case 'missing': review.reviewed_files = ['App.py']; break
+  case 'scope': review.reviewed_files = ['app.py','REVIEW.md']; break
+  case 'quoted': finding('mishandles REVIEW.md was not followed: notices.'); break
+  case 'listed': finding('open C:\\new.txt, not C:\\n.', 'nit'); break
+  case 'findings': finding('x is never "read".'); finding('name x better.', 'nit'); break
+  case 'spaced': finding('missing guard.', 'important', 'src/My File.ts'); break
+  case 'blank': finding(' '); break
+  case 'severity': finding('Invalid severity.', 'minor'); break
+  case 'line': finding('Invalid line.', 'nit', 'app.py', 0); break
+  case 'imprecise': finding('Fractional line.'); break
+  case 'missing-key': delete review.findings; break
+  case 'wrong-type': review.reviewed_files = 'app.py'; break
+  case 'existing': finding('I cannot access my profile.', 'pre_existing'); break
+  case 'partial':
+    finding('bug.')
+    review.status = 'incomplete'
+    review.reason = 'Could not inspect remaining files.'
+    break
+  case 'refused':
+    review.status = 'incomplete'
+    review.reason = 'I could not read the diff, so there are no findings.'
+    review.reviewed_files = []
+    break
+}
+let output = review
+if (process.argv[2] === 'claude') {
+  output = {type:'result', subtype:'success', is_error:false,
+    result:JSON.stringify(review), structured_output:review}
+  if (STUB === 'nested') {
+    output.metadata = {is_error:false}
+    output.is_error = true
+  }
+  if (STUB === 'failed') output.is_error = true
+  if (STUB === 'absent') delete output.structured_output
+  const notices = {
+    disguised:'app.py:1 — important — example',
+    clear:'it is not on the default branch.\n\n(none)',
+    notice:'it is not on the default branch.\n\napp.py:1 — important — x is never read.'
+  }
+  if (Object.hasOwn(notices, STUB)) {
+    output.local_command = 'code_review'
+    output.result = 'REVIEW.md was not followed: ' + notices[STUB]
+  }
+}
+let raw = JSON.stringify(output)
+if (STUB === 'imprecise') raw = raw.replace('"line":1', '"line":1.0000000000000001')
+if (STUB === 'duplicate') raw = raw.replace('"status":', '"sta\\u0074us":"incomplete","status":')
+process.stdout.write(raw + '\r\n')
+JS
+cat > "$work/claude/claude" <<'STUB' || exit 1
 #!/usr/bin/env bash
 : > "$STUB_LOG.started" || exit 1
 [ "$1" = --version ] && { echo "${TEST_VERSION:-2.1.345} (Claude Code)"; exit 0; }
-{ printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG.claude"
-echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
-# Its output is the shape of claude -p --output-format json: one line, with the answer as an escaped string.
-result() { printf '{"type":"result","is_error":false,%s"result":"%s","total_cost_usd":0.13}\n' "$1" "$2"; }
-ran='"local_command":"code_review",'
+printf '%s\0' "$@" > "$STUB_LOG.claude" || exit 1
+cat > "$STUB_LOG.claude-stdin" || exit 1
 case "$STUB" in
-  findings) result "$ran" 'app.py:1 — important — x is never \"read\".\n\napp.py:1 — nit — name x better.' ;;
-  # A built-in that ignored the scope cannot certify either a clean report or findings.
-  quoted) result "$ran" 'app.py:1 — important — mishandles REVIEW.md was not followed: notices.' ;;
-  disguised) result "$ran" 'REVIEW.md was not followed: app.py:1 — important — example' ;;
-  clear) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\n(none)' ;;
-  nested) echo '{"is_error":true,"local_command":"code_review","metadata":{"is_error":false},"result":"(none)"}' ;;
-  failed) echo '{"type":"result","is_error":true,"local_command":"code_review","result":"(none)"}' ;;
-  notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
-  # It also writes findings as a list with the location in backticks, and a JSON-escaped backslash stays one.
-  listed) result "$ran" '- `app.py:1` — nit — open C:\\new.txt, not C:\\n.' ;;
-  none) result "$ran" '(none)' ;;
-  # What a run looks like when Git Bash turned /code-review into a path: a free-form answer, not the built-in.
-  prose) result '' 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
-  empty) result "$ran" '' ;;
-  # The built-in ran but could not review, for example when a hook blocked its git commands.
-  refused) result "$ran" 'I could not run this review, so there are no findings.' ;;
-  edit) echo 'y = 2' >> app.py; result "$ran" '(none)' ;;
-  # A commit moves HEAD and leaves the tree clean.
-  commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review; result "$ran" '(none)' ;;
-  error) echo 'API error' >&2; exit 1 ;;
-  # A review that takes a few seconds, so the timer is running when it ends.
-  slow) "$REAL_SLEEP" 3; result "$ran" '(none)' ;;
+  prose) echo '{"type":"result","subtype":"success","is_error":false,"result":"(none)"}'; exit ;;
+  empty) exit 0 ;;
+  edit) echo 'y = 2' >> app.py ;;
+  commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review || exit 1 ;;
+  error) echo '{"type":"result","is_error":true,"result":"Review unavailable"}'; echo 'API error' >&2; exit 1 ;;
+  slow) "$REAL_SLEEP" 3 ;;
 esac
+node - claude < "$REPLY"
 STUB
-cat > "$work/codex/codex" <<'STUB'
+cat > "$work/codex/codex" <<'STUB' || exit 1
 #!/usr/bin/env bash
 : > "$STUB_LOG.started" || exit 1
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
-printf '%s\n' "$@" > "$STUB_LOG.codex"
+printf '%s\n' "$@" > "$STUB_LOG.codex" || exit 1
 {
   if [ "$STUB" = notices ] || [ "$STUB" = unexpected ]; then
     printf '%s\r\n' \
@@ -91,21 +151,18 @@ printf '%s\n' "$@" > "$STUB_LOG.codex"
   [ "$STUB" = response ] || [ "$STUB" = unclosed ] || printf '%s\r\n' '--------'
   [ "$STUB" = truncated ] || printf 'user\r\n'
 } >&2
-cat > "$STUB_LOG.stdin"
+cat > "$STUB_LOG.stdin" || exit 1
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
-  findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
-  # Codex on Windows can end its lines with CRLF.
-  none|notices|unexpected|response|truncated|unclosed) printf '(none)\r\n' > "$answer" ;;
-  partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
-  blank) printf 'app.py:1 — important — \n' > "$answer" ;;
-  spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
+  legacy) printf '(none)\r\n' > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
-  refused) printf 'I could not read the diff, so there are no findings.\n' > "$answer" ;;
   empty) : > "$answer" ;;
+  stdout) echo 'Review stopped. No declaration was written.' ;;
+  cutoff) printf '%s' '{"status":"complete","reason":"Reviewed all","reviewed_files":["app.py"],"findings":[{"file":' > "$answer" ;;
   edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
-  error) echo 'Error: Not logged in.' >&2; exit 1 ;;
+  error) echo '{"status":"incomplete","reason":"Output interrupted' > "$answer"; echo 'Error: Not logged in.' >&2; exit 1 ;;
+  *) node - < "$REPLY" > "$answer" ;;
 esac
 STUB
 # The 15-minute timer's sleep logs its process ID, so the tests can check it ends with the review.
@@ -123,10 +180,44 @@ expect() {
   status=$?
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
+  if [ "$want" = nonzero ] && grep -Eq '^bug-review: (Codex|Claude Code) .+, (no|[0-9]+) findings?\.$' <<< "$out"; then
+    problem "unexpected receipt for $stub: $out"
+  fi
+  if [ -n "${receipt:-}" ] && [ "${out##*$'\n'}" != "$receipt" ]; then
+    problem "expected final receipt '$receipt', got '$out'"
+  fi
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
 
-# --- Claude Code: its built-in /code-review ---------------------------------------
+# Check the contract seen by the client independently of the wrapper's validator.
+check_schema() {
+  node -e '
+    const assert = require("node:assert/strict")
+    const read = path => require("node:fs").readFileSync(path, "utf8").replace(/\n+$/, "")
+    const received = read(0)
+    assert.equal(received, read(process.argv[1]))
+    const schema = JSON.parse(received)
+    function fields(object, expected) {
+      assert.equal(object.type, "object")
+      assert.equal(object.additionalProperties, false)
+      assert.deepEqual(new Set(object.required), new Set(Object.keys(expected)))
+      for (const [name, type] of Object.entries(expected)) assert.equal(object.properties[name].type, type)
+      return object.properties
+    }
+    const report = fields(schema, {status:"string", reason:"string", reviewed_files:"array", findings:"array"})
+    assert.deepEqual(new Set(report.status.enum), new Set(["complete", "incomplete"]))
+    assert.equal(report.reviewed_files.items.type, "string")
+    const item = fields(report.findings.items, {file:"string", line:"integer", severity:"string", description:"string"})
+    assert.deepEqual(new Set(item.severity.enum), new Set(["important", "pre_existing", "nit"]))
+  ' "$(dirname "$script")/../.github/review-declaration.json" || problem "wrong declaration schema for $1"
+}
+
+# --- Claude Code: direct review with the default branch scope -------------------------
+git -C "$repo" switch -q -c default main || exit 1
+echo 'CLAUDE-SCOPE-FROM-DEFAULT' > "$repo/REVIEW.md" || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam scope || exit 1
+git -C "$repo" update-ref refs/remotes/origin/main HEAD || exit 1
+git -C "$repo" switch -q feature || exit 1
 
 expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
@@ -140,50 +231,53 @@ expect claude nonzero notice 'REVIEW.md was not followed'
 expect claude 0 listed 'open C:\new.txt, not C:\n.'
 expect claude 0 listed '1 finding.'
 expect claude 0 none 'bug-review: Claude Code 2.1.345, no findings.'
-expect claude nonzero prose 'did not run the built-in /code-review'
+expect claude nonzero prose 'format error'
+expect claude nonzero absent 'format error'
 expect claude nonzero empty 'returned nothing'
-expect claude nonzero refused 'neither findings nor "(none)"'
 expect claude nonzero edit 'changed files'
 expect claude nonzero commit 'changed files or HEAD'
 git -C "$repo" reset -q --keep HEAD~1
 expect claude nonzero error 'claude exited 1'
+expect claude nonzero error '{"type":"result","is_error":true,"result":"Review unavailable"}'
 
-# The guards reach Claude Code exactly as approved, and --fix never does.
 base=$(git -C "$repo" rev-parse main) || exit 1
 tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 expect claude 0 none 'no findings'
-want='-p
-/code-review low '"$base...$tip"'
---permission-mode
-default
---strict-mcp-config
---output-format
-json
-MSYS_NO_PATHCONV=1'
-[ "$(cat "$work/args.claude")" = "$want" ] || problem "claude got these arguments instead of the approved ones:
-$(cat "$work/args.claude")"
-
-# On Windows, Claude Code finds Git Bash only where it expects Git to be installed; without it, every hook
-# and git command in the review fails. The script hands it the Git Bash it runs in.
-if command -v cygpath >/dev/null 2>&1; then
-  [ "$(cat "$work/args.bash")" = "$(cygpath -w "$BASH")" ] || problem "claude got CLAUDE_CODE_GIT_BASH_PATH=$(cat "$work/args.bash"), not this Git Bash: $(cygpath -w "$BASH")"
-fi
+# A multiline prompt and JSON schema are each one argument.
+node -e '
+  const assert = require("node:assert/strict")
+  const args = require("node:fs").readFileSync(0, "utf8").split("\0")
+  const prompt = args[1], schema = args[11]
+  assert.deepEqual(args, ["-p", prompt, "--permission-mode", "default", "--strict-mcp-config",
+    "--no-session-persistence", "--tools", "", "--output-format", "json", "--json-schema", schema, ""])
+  for (const part of [process.argv[1], "CLAUDE-SCOPE-FROM-DEFAULT", "reviewed_files"]) {
+    assert.ok(prompt.includes(part), "Claude Code brief lacks " + part)
+  }
+  assert.doesNotMatch(prompt, /REVIEW-MD-MARKER|^\/code-review|^--fix$/m)
+  process.stdout.write(schema)
+' "git diff $base...$tip" < "$work/args.claude" > "$work/claude-schema" || problem "wrong Claude Code invocation"
+check_schema claude < "$work/claude-schema"
+git -C "$repo" diff "$base...$tip" -- > "$work/full" || exit 1
+cmp -s "$work/full" "$work/args.claude-stdin" || problem "Claude Code did not receive the pinned diff"
 
 # --- Codex, where Claude Code is not installed ---------------------------------------
 
 expect codex 0 findings 'app.py:1 — important — x is never "read".'
 expect codex 0 findings 'bug-review: Codex 0.177.4, 2 findings.'
-expect codex 0 none 'bug-review: Codex 0.177.4, no findings.'
-expect codex nonzero refused 'neither findings nor "(none)"'
-expect codex nonzero contradictory 'neither findings nor "(none)"'
-expect codex nonzero partial 'incomplete'
-expect codex nonzero blank 'neither findings'
+expect codex 0 none $'Reviewed app.py. No findings.\nbug-review: Codex 0.177.4, no findings.'
+expect codex nonzero legacy 'format error'
+expect codex nonzero contradictory 'format error'
+expect codex nonzero blank 'format error'
 expect codex 0 spaced '1 finding.'
 echo dirty >> "$repo/app.py"
 expect codex nonzero edit 'clean working tree'
-expect codex nonzero empty 'returned nothing'
+expect codex nonzero empty 'format error. The review returned nothing.'
+expect codex nonzero stdout 'Review stopped. No declaration was written.'
+expect codex nonzero cutoff 'format error'
+expect codex nonzero cutoff '"findings":[{"file":'
 expect codex nonzero edit 'changed files'
 expect codex nonzero error 'codex exited 1'
+expect codex nonzero error '{"status":"incomplete","reason":"Output interrupted'
 
 # A fresh, read-only session with no user config, connectors, sub-agents, memories or browser, and nothing asked.
 rm -f "$work/args.codex"
@@ -217,8 +311,10 @@ check_codex_args() {
 $actual"
 }
 check_codex_args "$want"
-# Its brief carries the same objective as the built-in's: the range, REVIEW.md, and the built-in's answer format.
-for part in "git diff $base...$tip" 'REVIEW-MD-MARKER: report bugs only.' '<file>:<line> — <severity> — ' 'pre_existing' '(none)'; do
+schema_path=$(sed -n '/^--output-schema$/ { n; p; }' "$work/args.codex")
+check_schema codex < "$schema_path" || exit 1
+# The local scope in Codex differs from the default branch used by Claude Code.
+for part in "git diff $base...$tip" 'REVIEW-MD-MARKER: report bugs only.' '--output-schema' 'pre_existing' 'reviewed_files' 'incomplete'; do
   grep -qF -- "$part" "$work/args.codex" || problem "codex's brief lacks \"$part\":
 $(cat "$work/args.codex")"
 done
@@ -260,13 +356,76 @@ expect claude nonzero none 'codex is not installed' --agent codex
 git -C "$repo" branch unscoped "$(git -C "$repo" -c user.name=t -c user.email=t@example.com commit-tree "$(git -C "$repo" mktree </dev/null)" -m unscoped)"
 git -C "$repo" update-ref refs/remotes/origin/main unscoped
 expect claude nonzero none 'origin/HEAD:REVIEW.md'
+# A Windows checkout may contain the link text as an ordinary file.
+git -C "$repo" switch -q -c linked || exit 1
+git -C "$repo" config core.symlinks false || exit 1
+link=$(printf 'docs/brief.md' | git -C "$repo" hash-object -w --stdin) || exit 1
+git -C "$repo" update-index --cacheinfo "120000,$link,REVIEW.md" || exit 1
+git -C "$repo" checkout-index --force -- REVIEW.md || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qm linked || exit 1
+STUB_LOG="$work/linked" expect codex nonzero scope 'regular file'
+git -C "$repo" update-ref refs/remotes/origin/main HEAD || exit 1
+git -C "$repo" switch -q feature || exit 1
+STUB_LOG="$work/linked" expect claude nonzero none 'regular file'
+[ ! -e "$work/linked.started" ] || problem "reviewer launched with the link text as its scope"
 git -C "$repo" update-ref refs/remotes/origin/main main
 # REVIEW.md sets the scope of both reviewers, so a review without it stops.
+git -C "$repo" switch -q -c blank || exit 1
+: > "$repo/REVIEW.md" || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam blank || exit 1
+STUB_LOG="$work/blank" expect claude nonzero scope 'empty'
+[ ! -e "$work/blank.started" ] || problem "Claude Code launched without local scope"
+printf '\357\273\277 \r\n' > "$repo/REVIEW.md" || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam marker || exit 1
+STUB_LOG="$work/marker" expect codex nonzero scope 'empty'
+git -C "$repo" update-ref refs/remotes/origin/main HEAD || exit 1
+git -C "$repo" switch -q feature || exit 1
+STUB_LOG="$work/marker" expect claude nonzero none 'empty'
+[ ! -e "$work/marker.started" ] || problem "reviewer accepted a byte-order mark as instructions"
+git -C "$repo" update-ref refs/remotes/origin/main main || exit 1
 rm "$repo/REVIEW.md"
 expect claude nonzero none 'REVIEW.md is missing'
 expect codex nonzero none 'claude is not installed' --agent claude
 expect none nonzero none 'codex is not installed' --agent codex
 expect claude nonzero none 'usage:' --agent gpt
+
+# --- Declarations and the original report text ------------------------------------------
+
+for agent in claude codex; do
+  expect "$agent" nonzero missing 'missing changed file: app.py'
+  expect "$agent" nonzero refused 'bug-review: incomplete review. I could not read the diff, so there are no findings.'
+  expect "$agent" nonzero partial 'bug-review: incomplete review. Could not inspect remaining files.'
+  for malformed in severity line imprecise missing-key wrong-type duplicate; do
+    expect "$agent" nonzero "$malformed" 'format error'
+  done
+  expect "$agent" 0 existing 'app.py:1 — pre_existing — I cannot access my profile.'
+done
+
+revision() {
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
+}
+
+docs=$(cat "$(dirname "$script")/../.github/bug-review-62.txt") || exit 1
+three=$(cat "$(dirname "$script")/../.github/bug-review-63.txt") || exit 1
+git -C "$repo" switch -q -c reports main || exit 1
+echo docs > "$repo/README.md" || exit 1
+git -C "$repo" add README.md || exit 1
+revision docs
+REVIEW_TEXT="$docs" receipt='bug-review: Codex 0.177.4, no findings.' expect codex 0 docs "$docs"
+REVIEW_TEXT="$docs" receipt='bug-review: Claude Code 2.1.345, no findings.' expect claude 0 docs "$docs"
+echo code > "$repo/app.py" || exit 1
+git -C "$repo" add app.py || exit 1
+revision mixed
+for agent in claude codex; do
+  REVIEW_TEXT="$docs" expect "$agent" nonzero docs 'missing changed file: app.py'
+done
+expected="$three
+.github/guardrail:110 — important — The guardrail misses wrapped commands.
+.claude/settings.json:43 — important — The hook path depends on the working directory.
+.github/guardrail:94 — nit — Nested commands are missed."
+REVIEW_TEXT="$three" receipt='bug-review: Codex 0.177.4, 3 findings.' expect codex 0 three "$expected"
+REVIEW_TEXT="$three" receipt='bug-review: Claude Code 2.1.345, 3 findings.' expect claude 0 three "$expected"
+git -C "$repo" switch -q feature || exit 1
 
 # --- The time limit --------------------------------------------------------------------
 
@@ -312,10 +471,6 @@ done < "$work/args.sleep"
 
 # A fixed point is required: the default target is empty once the branch is pushed.
 out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude 2>&1) && problem "with no fixed point, it exited 0: $out"
-
-revision() {
-  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
-}
 
 # An independent launch reserved one commit, then another arrived before Bug started.
 git -C "$repo" switch -q -c moved || exit 1
