@@ -310,6 +310,8 @@ function local({lang,feature,packages,config,files}) {
   }
   if (!files.length && pkg !== 'typescript') {
     if (pkg === 'eslint') invoke('--config',config,'--stdin','--stdin-filename','empty.ts','--max-warnings','0')
+    // A project ignore rule can skip the synthetic input before Prettier validates its options.
+    else if (pkg === 'prettier') invoke('--config',config,'--stdin-filepath','empty.ts','--ignore-path',require('node:os').devNull)
     else invoke('--version')
     return {packages:installed,files:[],exit:0}
   }
