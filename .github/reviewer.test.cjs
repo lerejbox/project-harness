@@ -41,3 +41,22 @@ test('reruns preserve fixed choices, add session defaults and require reset befo
     rejects('plan', 'codex', '-', '-', ...changes)
   }
 })
+
+test('verify and rerun reject corrupt records, verify also detects changed choices', t => {
+  const { save, ok, rejects } = fixture(t)
+  const rows = 'codex=example:xhigh\nclaude=session\n'
+  save('planned', rows)
+  save('actual', rows)
+  assert.equal(ok('verify', 'both', 'actual', 'planned'), '')
+  save('actual', 'codex=session\nclaude=session\n')
+  assert.equal(ok('verify', 'both', 'actual'), '')
+  rejects('verify', 'both', 'actual', 'planned')
+  rejects('verify', 'both', 'actual', 'planned', 'extra')
+  for (const path of ['missing', '.']) rejects('verify', 'both', path)
+  for (const bad of [rows.trim(), rows + 'claude=session\n', 'codex=session\n',
+    'claude=session\ncodex=session\n', rows.replace('example', '--flag')]) {
+    save('bad', bad)
+    rejects('verify', 'both', 'bad')
+    rejects('plan', 'both', 'both', 'bad')
+  }
+})
