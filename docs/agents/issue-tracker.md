@@ -12,6 +12,16 @@ This repo's work lives in GitHub issues, through the `gh` CLI (2.94 or later). `
 
 Choosing between a to-do, a sub-issue and a related issue is your call. A small problem needs no sub-issues. A related issue gets its own session unless the user says to work it here.
 
+## What warrants work
+
+Explicit user requests are exempt. You can advise against one but must keep it. For each review finding, issue you propose and individual to-do you add, name the trigger and consequence. Apply the first matching rating.
+
+- **Always** — A specific trigger can lose data, expose secrets, cause a security failure or let a check or review pass incorrectly. A rare trigger counts.
+- **Normal use** — Show how ordinary use breaks a feature, misses an agreed requirement, violates a hard documented rule, blocks or noticeably slows work, or leads a reader to take the wrong action.
+- **Report only** — Everything else, including preferences and unusual inputs that stop safely with a clear message. Tell the user why. Leave it out of fixes, issues and to-dos.
+
+For **Always** and **Normal use**, act subject to the required approvals and checks.
+
 ## Writing an issue
 
 - **Before creating an issue**, search open issues for the same problem. If one exists, work on it instead.

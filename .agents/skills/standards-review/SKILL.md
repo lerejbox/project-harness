@@ -57,6 +57,10 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
+**During implementation**, before launching any reviewer, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
+
+Keep the reported count for [Finish](../implement/SKILL.md#finish). On exit 3 launch nothing, keep unreviewed changes local and report the limit and outstanding work. Stop on any other error. Only with explicit user approval at the limit, repeat the reservation with `--extra-rounds TOTAL`, the cumulative extra rounds approved for this branch. Record the approval and total in the PR.
+
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
 **Review selection.** Keep the provider defaults. Apply these overrides only when the caller requests a Codex review model or effort.
@@ -113,4 +117,4 @@ Label each report (including Bug and each refuter) with the reviewed range. Incl
 
 Present `## Standards`, `## Issue` and `## Security` separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
 
-End with a one-line summary: give the count and worst finding for fully completed axes and name skipped assignments.
+Keep each reviewer's severity. After verification, rate each finding under [what warrants work](../../../docs/agents/issue-tracker.md#what-warrants-work). End with the count and worst finding for fully completed axes and name skipped assignments.
