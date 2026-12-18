@@ -36,11 +36,22 @@ export REPLY="$work/reply.cjs"
 cat > "$REPLY" <<'JS' || exit 1
 const { STUB } = process.env
 const review = {status:'complete', reason:'Reviewed app.py. No findings.', reviewed_files:['app.py'], findings:[]}
-function finding(description, severity='important', file='app.py') {
+function finding(description, severity='important', file='app.py', line=1) {
   review.reason = 'Reviewed app.py.'
-  review.findings.push({file, line:1, severity, description})
+  review.findings.push({file, line, severity, description})
 }
 switch (STUB) {
+  case 'docs':
+    review.reviewed_files = ['README.md']
+    review.reason = process.env.REVIEW_TEXT
+    break
+  case 'three':
+    finding('The guardrail misses wrapped commands.', 'important', '.github/guardrail', 110)
+    finding('The hook path depends on the working directory.', 'important', '.claude/settings.json', 43)
+    finding('Nested commands are missed.', 'nit', '.github/guardrail', 94)
+    review.reviewed_files = ['README.md', 'app.py']
+    review.reason = process.env.REVIEW_TEXT
+    break
   case 'missing': review.reviewed_files = ['App.py']; break
   case 'findings': finding('x is never "read".'); finding('name x better.', 'nit'); break
   case 'spaced': finding('missing guard.', 'important', 'src/My File.ts'); break
@@ -144,6 +155,9 @@ expect() {
   status=$?
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
+  if [ -n "${receipt:-}" ] && [ "${out##*$'\n'}" != "$receipt" ]; then
+    problem "expected final receipt '$receipt', got '$out'"
+  fi
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
 
@@ -291,6 +305,30 @@ expect codex nonzero none 'claude is not installed' --agent claude
 expect none nonzero none 'codex is not installed' --agent codex
 expect claude nonzero none 'usage:' --agent gpt
 
+# --- Declarations and the original report text ------------------------------------------
+
+revision() {
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
+}
+
+docs=$(cat "$(dirname "$script")/../.github/bug-review-62.txt") || exit 1
+three=$(cat "$(dirname "$script")/../.github/bug-review-63.txt") || exit 1
+git -C "$repo" switch -q -c reports main || exit 1
+echo docs > "$repo/README.md" || exit 1
+git -C "$repo" add README.md || exit 1
+revision docs
+REVIEW_TEXT="$docs" receipt='bug-review: Codex 0.177.4, no findings.' expect codex 0 docs "$docs"
+echo code > "$repo/app.py" || exit 1
+git -C "$repo" add app.py || exit 1
+revision mixed
+REVIEW_TEXT="$docs" expect codex nonzero docs 'missing changed file: app.py'
+expected="$three
+.github/guardrail:110 — important — The guardrail misses wrapped commands.
+.claude/settings.json:43 — important — The hook path depends on the working directory.
+.github/guardrail:94 — nit — Nested commands are missed."
+REVIEW_TEXT="$three" receipt='bug-review: Codex 0.177.4, 3 findings.' expect codex 0 three "$expected"
+git -C "$repo" switch -q feature || exit 1
+
 # --- The time limit --------------------------------------------------------------------
 
 # Git Bash's PID belongs to an npm shell launcher. Its Node process and child must both stop.
@@ -335,10 +373,6 @@ done < "$work/args.sleep"
 
 # A fixed point is required: the default target is empty once the branch is pushed.
 out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude 2>&1) && problem "with no fixed point, it exited 0: $out"
-
-revision() {
-  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
-}
 
 # An independent launch reserved one commit, then another arrived before Bug started.
 git -C "$repo" switch -q -c moved || exit 1
