@@ -444,6 +444,16 @@ JS
     if [ "$project" = tsmissing ]; then [ ! -e AGENTS.md ]; else git rev-parse --verify HEAD >/dev/null; fi
   done
 
+  # An untouched release script can change before staging, during dependency installation.
+  empty_clone earlyedit
+  cd "$work/earlyedit"
+  : > "$GH_LOG"
+  if EDIT_DURING_CI=scripts/bug-review install_ts v9.8.7 >"$work/ts-output" 2>&1; then exit 1; fi
+  grep -Fxq '# local edit' scripts/bug-review
+  if [ -n "$(git ls-remote origin)" ]; then echo "Published an edit made during npm ci" >&2; exit 1; fi
+  grep -Fq 'scripts/bug-review' "$work/ts-output"
+  if grep -Eq 'dispatches|label create' "$GH_LOG"; then exit 1; fi
+
   # Switching from Decide later to Types changes both kinds of file.
   empty_clone delayed
   cd "$work/delayed"
