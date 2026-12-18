@@ -24,6 +24,18 @@ function github(pages, events = () => [[]]) {
     if (args.join(' ') === 'api repos/org/project/pulls?state=open&per_page=100 --paginate --slurp') {
       return JSON.stringify(pages())
     }
+    if (args[1] === 'graphql') {
+      assert.ok(args.includes('owner=org') && args.includes('name=project'))
+      const query = args.find(value => value.startsWith('query='))
+      assert.match(query, /timelineItems\(last:\s*1,\s*itemTypes:\s*\[LABELED_EVENT,\s*UNLABELED_EVENT\]/)
+      const repository = {}
+      for (const [, alias, number] of query.matchAll(/(p\d+):\s*pullRequest\(number:\s*(\d+)\)/g)) {
+        const latest = events(Number(number)).flat().at(-1)
+        const nodes = latest ? [{ id: String(latest.id) }] : []
+        repository[alias] = { number: Number(number), state: 'OPEN', timelineItems: { nodes } }
+      }
+      return JSON.stringify({ data: { repository } })
+    }
     const history = /^api repos\/org\/project\/issues\/(\d+)\/events --paginate --slurp$/.exec(args.join(' '))
     if (history) return JSON.stringify(events(Number(history[1])))
     assert.fail('unexpected GitHub request')
@@ -35,6 +47,21 @@ test('the active session sees every open PR, including unlinked drafts beyond pa
   const run = github(() => [[{ ...pull, number: 5, draft: false }], [pull]])
   await watch(run, batch => notices.push(batch), async () => false)
   assert.deepEqual(notices, [[5, 7]])
+})
+
+test('two polls of twenty unchanged PRs need no full event histories', async () => {
+  const page = Array.from({ length: 20 }, (_, i) => ({ ...pull, number: i + 1 }))
+  const requests = { histories: 0, batches: 0 }
+  const run = github(() => [page])
+  const notices = []
+  let polls = 0
+  await watch((command, args) => {
+    if (args[1]?.endsWith('/events')) requests.histories++
+    if (args[1] === 'graphql') requests.batches++
+    return run(command, args)
+  }, batch => notices.push(batch), async () => ++polls < 2)
+  assert.deepEqual(notices, [page.map(p => p.number)])
+  assert.deepEqual(requests, { histories: 0, batches: 2 })
 })
 
 test('only new and changed PRs need fresh review, even after restoring a label', async () => {
