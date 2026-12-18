@@ -37,6 +37,7 @@ Asks each choice in the terminal. A flag answers its question; --yes takes the d
   --yes                   take the default for every question not answered by a flag
   --verify                only check that the harness is installed intact and working
 EOF
+  [ -z "$git_bash" ] || say "Git Bash executable: $git_bash"
 }
 
 say() { printf '%s\n' "$*"; }
@@ -48,6 +49,15 @@ die() {
 # Set while setup is partway through changes, to say how to undo them.
 recovery=""
 no_answer() { die "no answer to \"$1\". Give it as a flag: bash scripts/setup --help"; }
+
+git_bash=""
+case "$OSTYPE" in
+  msys*)
+    git_bash="$(cygpath -am /)/bin/bash.exe"
+    [ -x "$git_bash" ] || die "Open Git Bash from Git for Windows and retry."
+    export PATH="/usr/bin:/bin:$PATH"
+    ;;
+esac
 
 # --- Questions ---------------------------------------------------------------------
 
@@ -1085,6 +1095,7 @@ worktree_tree() {
 agent_trust() {
   say "Manual configuration for every worktree and account:"
   say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
+  [ -z "$git_bash" ] || say "  - In PowerShell run & '$git_bash' scripts/check. Put its bin directory ahead of WSL for agent sessions."
   [ "$agents" = codex ] || say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
   [ "$agents" != claude ] || return 0
   cat <<'EOF'
@@ -1147,7 +1158,7 @@ done
 
 top=$(git rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$mode" ]; then
-  if [ -n "$top" ] && [ -f "$top/.github/harness-paths" ]; then
+  if [ -n "$top" ] && [ -f "$top/.github/harness-version" ]; then
     mode=reconfigure
   else
     mode=new
@@ -1155,6 +1166,9 @@ if [ -z "$mode" ]; then
 fi
 if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
   cd "${top:?run setup inside the project}" || exit 1
+  if [ ! -f "$choices_file" ] && git cat-file -e "HEAD:$choices_file" 2>/dev/null; then
+    die "Restore $choices_file before rerunning setup."
+  fi
   if [ -f "$choices_file" ]; then
     [ "$(saved_choice source)" = "$template_repo" ] || die "The saved release source differs."
     [ -z "$release" ] || [ "$release" = "$(saved_choice release)" ] || die "Cannot switch releases during a rerun."
