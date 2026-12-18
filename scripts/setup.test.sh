@@ -94,9 +94,17 @@ cat > "$bin/gh" <<'STUB' || exit 1
 echo "$*" >> "$GH_LOG"
 case "$1" in
   --version) echo "gh version ${GH_STUB_VERSION:-2.94.0} (2026-01-01)" ;;
-  auth) exit "${GH_STUB_AUTH:-0}" ;;
+  auth)
+    case "${GH_STUB_CHANGE:-}" in
+      ignored) mkdir -p .git/info; echo AGENTS.md >> .git/info/exclude; echo mine > AGENTS.md ;;
+      unrelated) echo mine > notes.txt ;;
+      branch) git symbolic-ref HEAD refs/heads/other ;;
+      origin) git remote set-url origin "$GH_REMOTES/other.git" ;;
+    esac
+    exit "${GH_STUB_AUTH:-0}" ;;
   repo) exit 99 ;;
   label)
+    if [ "${GH_STUB_CHANGE:-}" = late ]; then echo mine > .github/private.txt; fi
     if [ -n "${GH_STUB_LABEL_ERROR:-}" ]; then echo "$GH_STUB_LABEL_ERROR" >&2; exit 1; fi
     [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
@@ -201,6 +209,38 @@ case "$OSTYPE" in
     fail "setup does not identify the Git Bash executable" ;;
 esac
 
+# The clone can change while setup collects choices and checks prerequisites.
+git init -q --bare "$GH_REMOTES/other.git" || exit 1
+for change in ignored unrelated branch origin; do
+  clone="changed-$change"
+  : > "$GH_LOG"
+  out=$(GH_STUB_CHANGE="$change" new_project "$clone" --required-checks no --dependabot no) &&
+    fail "accepted changed clone ($change)"
+  [ ! -e "$work/$clone/scripts" ] && ! grep -q 'label create' "$GH_LOG" &&
+    [ -z "$(git -C "$work/$clone" ls-remote origin)" ] || fail "installed into changed clone ($change)"
+done
+git -C "$work/changed-ignored" check-ignore -q AGENTS.md &&
+  grep -qx mine "$work/changed-ignored/AGENTS.md" && grep -qx mine "$work/changed-unrelated/notes.txt" ||
+  fail "lost a file created during setup"
+
+(
+  set -e
+  tar() {
+    command tar "$@" || return 1
+    echo mine > notes.txt
+  }
+  export -f tar
+  GH_STUB_CHANGE=late new_project late --required-checks no --dependabot no >"$work/late-output"
+  cd "$work/late"
+  for file in notes.txt .github/private.txt; do
+    grep -qx mine "$file"
+    [ "$(git status --porcelain -- "$file")" = "?? $file" ]
+    if git --git-dir="$GH_REMOTES/late.git" cat-file -e "main:$file" 2>/dev/null; then exit 1; fi
+  done
+  git --git-dir="$GH_REMOTES/late.git" cat-file -e main:.github/harness-version
+)
+[ "$?" = 0 ] || fail "setup did not leave unrelated files created after extraction untracked"
+
 cp "$setup" "$work/different"
 echo '# another installer revision' >> "$work/different"
 out=$(setup="$work/different" new_project mismatched) && fail "accepted a different installer"
@@ -257,6 +297,25 @@ JS
     [ ! -e "$work/npm.log" ]
   done
   if grep -Eq 'dispatches|label create' "$GH_LOG"; then exit 1; fi
+
+  # Simulate a machine without package managers, even on a developer PATH.
+  without_managers() (
+    command() {
+      case "$*" in '-v npm'|'-v uv') return 1 ;; esac
+      builtin command "$@"
+    }
+    export -f command
+    "$@"
+  )
+  for manager in npm uv; do
+    empty_clone "missing-$manager"
+    cd "$work/missing-$manager"
+    choices=$policy
+    if [ "$manager" = uv ]; then choices=${policy/typescript/python}; fi
+    if policy="$choices" without_managers install_ts v9.8.7 >"$work/ts-output" 2>&1; then exit 1; fi
+    grep -Fq "Install $manager" "$work/ts-output"
+    [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .git)" ]
+  done
 
   empty_clone tsplan
   cd "$work/tsplan"
@@ -348,6 +407,9 @@ JS
       EXPECT_RETRIEVAL=yes bash "$work/saved-setup" --new --release v9.8.7 >"$work/ts-output" 2>&1
   }
   if install_wizard /quit; then exit 1; fi
+  if without_managers install_wizard yes; then exit 1; fi
+  grep -Fq 'Install npm' "$work/ts-output"
+  [ -z "$(find . -mindepth 1 -maxdepth 1 ! -name .git)" ]
   [ ! -s "$work/npm.log" ]
   install_wizard yes
   grep -q 'download the selected tools' "$work/ts-output"
