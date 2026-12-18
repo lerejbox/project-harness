@@ -59,7 +59,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 **Before launching any reviewer**, including a standalone branch review, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
 
-Keep the reported count for [Finish](../implement/SKILL.md#finish). On exit 3 launch nothing, keep unreviewed changes local and report the limit and outstanding work. Stop on any other error. Only with explicit user approval at the limit, repeat the reservation with `--extra-rounds TOTAL`, the cumulative extra rounds approved for this branch. For PR evidence follow [PR.md](../implement/PR.md#evidence).
+Keep the reported count for [Finish](../implement/SKILL.md#finish). On exit 3 stop before launching or publishing and report the limit and outstanding work. Stop on any other error. Only with explicit user approval at the limit, repeat the reservation with `--extra-rounds TOTAL`, the cumulative extra rounds approved for this branch. For PR evidence follow the [PR template](../implement/PR.md).
 
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
