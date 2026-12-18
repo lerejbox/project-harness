@@ -85,6 +85,15 @@ case "$1" in
     esac
     project="$GH_REMOTES/$(basename "$PWD")"
     case "$*" in
+      *actions/workflows/check.yml/dispatches*)
+        [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] || exit 2
+        [[ "$*" = *"ref=main"* ]] || exit 3
+        echo 155; exit 0 ;;
+      *actions/runs/155/jobs*)
+        echo "Check success"; exit 0 ;;
+      *actions/runs/155*)
+        printf '155 workflow_dispatch .github/workflows/check.yml main %s completed success 1\n' "${GH_STUB_HEAD:-$(git rev-parse HEAD)}"
+        exit 0 ;;
       *".default_branch"*) echo main; exit 0 ;;
       *".visibility"*) if [ -f "$project.public" ]; then echo public; else echo private; fi; exit 0 ;;
       *"POST"*"actions/policies"*)
@@ -159,6 +168,9 @@ echo "$out" | grep -q '/hooks' && echo "$out" | grep -q 'git status and gh pr me
 for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Set-Location -LiteralPath' '$env:CODEX_HOME =' 'Blocked by the project guardrail: merging a pull request'; do
   grep -qF "$step" <<< "$out" || fail "missing Orca owner step: $step"
 done
+[ "$(grep -c 'actions/workflows/check.yml/dispatches' "$GH_LOG")" = 1 ] &&
+  grep -q 'actions/runs/155/jobs' "$GH_LOG" &&
+  grep -q 'Check run 155 passed' <<< "$out" || fail "missing exact Check dispatch or result"
 cp "$GH_LOG" "$work/gh.dependabot.log"
 repo="$work/demo"
 for rule in pull_request non_fast_forward deletion required_status_checks; do
@@ -217,6 +229,8 @@ grep -q 'POST .*/actions/policies' "$GH_LOG" || fail "later adoption skipped pub
 out=$(cd "$repo" && GH_STUB_RULES="check:Check check:Harness" bash scripts/setup --yes 2>&1) && fail "accepted incomplete same-name ruleset"
 echo "$out" | grep -q 'incomplete' || fail "did not explain incomplete protection: $out"
 
+out=$(GH_STUB_HEAD=wrong new_project wronghead) && fail "accepted Check on another commit"
+grep -q 'Check run 155' <<< "$out" || fail "did not name the mismatched run"
 # Agent-specific skills must survive verification and a refresh of harness skills.
 mkdir -p "$repo/.claude/skills/local-claude" "$repo/.agents/skills/local-codex"
 echo 'Claude only' > "$repo/.claude/skills/local-claude/SKILL.md"
