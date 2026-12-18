@@ -47,7 +47,17 @@ function checkPath(file, dir, tree = false) {
 }
 
 function checkFiles(name, args, dir) {
-  const files = args.filter(arg => !arg.startsWith('-'))
+  // PowerShell accepts a named destination before or after the source.
+  const dest = /^(?:cp|copy|copy-item|mv|move|mi|move-item)$/.test(name)
+    ? args.findIndex(arg => /^-destination$/i.test(arg)) : -1
+  if (dest !== -1) {
+    const [target] = args.splice(dest + 1, 1)
+    if (!target || target.startsWith('-')) block('missing destination')
+    args.push(target)
+  }
+  // BSD sed takes a separate backup suffix, which can be empty.
+  const files = args.filter((arg, i) => !arg.startsWith('-') &&
+    !(name === 'sed' && arg === '' && args[i - 1] === '-i' && i + 2 < args.length))
   // PowerShell content operands can themselves look like protected paths.
   if (/^(?:(?:set|add)-content|sc|ac|out-file)$/.test(name)) {
     const index = args.findIndex(arg => /^-(?:literalpath|path|filepath)$/i.test(arg))
@@ -117,7 +127,7 @@ function checkGit(args, dir) {
       block('forced branch deletion')
   }
   if (action !== 'push') return
-  if (refs.some(ref => ref.startsWith(':') || ref === '--delete' || /^-[a-z]*d[a-z]*$/i.test(ref)))
+  if (refs.some(ref => /^:.+/.test(ref) || ref === '--delete' || /^-[a-z]*d[a-z]*$/i.test(ref)))
     block('remote branch deletion')
   if (refs.some(ref => ref === ':' || /[$%*]/.test(ref))) block('unresolved or matching push destination')
   if (refs.some(arg => /^(?:\+|--(?:force(?:-with-lease)?|mirror|all)(?:=|$)|-[a-z]*f[a-z]*$)/.test(arg)))
@@ -135,6 +145,11 @@ function checkGit(args, dir) {
 
 function checkRepository(args) {
   const line = args.join(' ')
+  const method = line.match(/(?:^|\s)(?:-X=?|--method[ =])\s*([a-z]+)\b/i)?.[1].toUpperCase()
+  if (/\bpr\b.*\bmerge\b/.test(line) && args.includes('merge') ||
+      args.includes('api') && (/mergePullRequest|\/merges\b/.test(line) ||
+      /pulls\/[^/\s]+\/merge\b/.test(line) && method === 'PUT'))
+    block('merging a pull request')
   const commands = args.filter((arg, i) => !['-R', '--repo', '--hostname'].includes(args[i - 1]) && !arg.startsWith('-'))
   const [group, action, subcommand] = commands
   if (group === 'repo' && ['edit', 'delete', 'rename', 'archive', 'unarchive'].includes(action))
@@ -143,7 +158,6 @@ function checkRepository(args) {
       ['secret', 'variable'].includes(group) && ['set', 'delete'].includes(action))
     block('repository permissions')
   if (group !== 'api') return
-  const method = line.match(/(?:^|\s)(?:-X|--method[ =])\s*([a-z]+)\b/i)?.[1].toUpperCase()
   const write = method ? !['GET', 'HEAD'].includes(method) : args.some(arg => /^(-[fF]|--(?:raw-field|field|input)\b)/.test(arg))
   if (!write) return
   const endpoint = args.find(arg => /^\/?repos\/[^/]+\/[^/]+/.test(arg))
@@ -205,14 +219,7 @@ function shell(text, base = start) {
           (name === 'sed' && rest.some(arg => /^-[a-z]*i/.test(arg)))) {
         checkFiles(name, rest, dir)
       }
-      if (name === 'gh') {
-        checkRepository(rest)
-        const line = rest.join(' ')
-        if (/\bpr\b.*\bmerge\b/.test(line) && rest.includes('merge') ||
-            rest.includes('api') && (/mergePullRequest|\/merges\b/.test(line) ||
-            /pulls\/[^/\s]+\/merge\b/.test(line) && /(-X|--method)[ =]*PUT/i.test(line)))
-          block('merging a pull request')
-      }
+      if (name === 'gh') checkRepository(rest)
       if (/^(?:cd|pushd|set-location)$/.test(name) && rest.length) dir = path.resolve(dir, rest.at(-1))
     }
   }
