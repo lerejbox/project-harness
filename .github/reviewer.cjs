@@ -60,14 +60,23 @@ const confirm = {
   launch(saved, agents, request, session, observed) {
     const { provider, axis, id, explicit } = request
     const choice = select(saved, agents, provider, axis, explicit)
+    if (typeof id !== 'string' || !id || /[\s\x00-\x1f\x7f]/.test(id) ||
+        observed?.id !== id || observed.provider !== provider || observed.axis !== axis) {
+      throw Error('Missing or mismatched reviewer identity.')
+    }
     const { model, effort } = choice.model ? choice : session ?? {}
     let status = 'verified'
-    for (const [key, expected] of Object.entries({ provider, axis, id, model, effort })) {
-      const actual = observed?.[key]
+    for (const [key, expected] of Object.entries({ model, effort })) {
+      const actual = observed[key]
+      for (const value of [expected, actual]) {
+        if (value != null && (typeof value !== 'string' || !value || value.trim() !== value)) {
+          throw Error('Invalid reviewer launch evidence for ' + key + '.')
+        }
+      }
       if (expected == null || actual == null) {
         if (choice.model) throw Error('Missing reviewer launch evidence.')
         status = 'unverified'
-      } else if (typeof expected !== 'string' || !expected.trim() || actual !== expected) {
+      } else if (actual !== expected) {
         throw Error('Reviewer launch mismatch for ' + key + '.')
       }
     }
@@ -80,12 +89,37 @@ function file(path) {
   return readFileSync(path, 'utf8')
 }
 
+function evidence() {
+  let input
+  try {
+    input = JSON.parse(readFileSync(0, 'utf8'))
+  } catch {
+    throw Error('Expected reviewer launch evidence as JSON on stdin.')
+  }
+  const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+  if (!record(input) || Object.keys(input).length !== 2 || !record(input.observed) ||
+      !(input.session === null || record(input.session))) {
+    throw Error('Expected session and observed launch records.')
+  }
+  return input
+}
+
 function cli([action, agents, ...args]) {
-  if (action === 'select' && [3, 5].includes(args.length)) {
-    const [path, provider, axis, model, effort] = args
+  if (action === 'select' || action === 'launch') {
+    const [path, provider, axis, ...settings] = args
+    const id = action === 'launch' ? settings.shift() : undefined
+    if (args.length < 3 || ![0, 2].includes(settings.length) || (action === 'launch' && !id)) {
+      throw Error('Invalid reviewer arguments.')
+    }
+    const [model, effort] = settings
     const saved = path === '-' ? plan(agents, null, []) : file(path)
     const explicit = model === undefined ? undefined : { model, effort }
-    console.log(JSON.stringify(select(saved, agents, provider, axis, explicit)))
+    if (action === 'select') {
+      console.log(JSON.stringify(select(saved, agents, provider, axis, explicit)))
+      return
+    }
+    const { session, observed } = evidence()
+    console.log(confirm.launch(saved, agents, { provider, axis, id, explicit }, session, observed))
     return
   }
   if (action === 'verify' && args.length <= 2) {
