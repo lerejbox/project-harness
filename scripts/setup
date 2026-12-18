@@ -1666,7 +1666,7 @@ explain_setup_changes() {
   local unavailable="Cannot list files for the application pull request."
   say ""
   say "Changed files are left for you to review. Run git status."
-  say "Keep harness and application changes in separate pull requests."
+  say "For separate pull requests, follow 'Harness issue' in docs/agents/issue-tracker.md."
   # Only these top-level paths can move between the two groups. A registry
   # entry on either branch puts the path in the harness pull request.
   if [ -z "$1" ] || [ -z "$2" ] ||
