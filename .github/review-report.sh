@@ -137,7 +137,8 @@ format_review() {
     }
     # A location does not turn a review status into a finding.
     function finding(text, parts, n, i, content, fragment) {
-      if (tolower(text) ~ (":[0-9]+`?" separator)) { unknown = 1; return }
+      # A second finding on this line is invalid even if its closing delimiter is missing.
+      if (tolower(text) ~ (":[0-9]+`? (— |[(])" severity "([^[:alnum:]_]|$)")) { unknown = 1; return }
       n = split(text, parts, /[.!?;][[:space:]]+/)
       for (i = 1; i <= n; i++) {
         # Keep the exact Git spelling for a truncated second location.
