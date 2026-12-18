@@ -20,7 +20,7 @@ Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs
 
 Use `git diff --no-ext-diff --no-textconv --no-relative --ignore-submodules=none <fixed-point>...<head> --` throughout so local display settings cannot hide part of the change. Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
-Review the committed range on a local branch. If `git status --short` shows uncommitted changes, tell the user they are excluded. Bug requires a clean working tree at either level.
+Review the committed range on a local branch. Check the tree with `git status --porcelain --untracked-files=normal --ignore-submodules=none`. Stop on error. Disclose and exclude any local changes. If Bug applies, require a clean tree before proceeding.
 
 If the diff fails or is empty, tell the user and stop.
 
@@ -95,9 +95,9 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 
 On the same range, run the broader checks and launch the separate Issue, Standards and Bug assignments. Keep the existing reservation and Security assignment, including any refutations. Retain combined findings and skips. Exclude refused work from new briefs and stop if it cannot be isolated.
 
-**Bug evidence at both levels.** Verify a clean `git status --porcelain` and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
+**Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
 
-A nonzero wrapper exit can support a skip only when the provider succeeded and the complete diagnostic contains its full reply. Accept only a final formatter rejection or Claude’s `REVIEW.md was not followed:` notice caused solely by an explicit guardrail refusal. Only these verified refusals override the wrapper’s generic stop message. The notice can precede the final tree check. Verify `git status --porcelain` is empty in that case. Stop for a missing or unreadable brief, any other error or uncertain reply boundaries.
+A nonzero wrapper exit can support a skip only when the provider succeeded and the complete diagnostic contains its full reply. Accept only a final formatter rejection or Claude’s `REVIEW.md was not followed:` notice caused solely by an explicit guardrail refusal. Only these verified refusals override the wrapper’s generic stop message. The notice can precede the final tree check. Require the same clean-tree check in that case. Stop for a missing or unreadable brief, any other error or uncertain reply boundaries.
 
 #### Reviewer briefs
 
