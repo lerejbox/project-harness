@@ -42,6 +42,29 @@ test('reruns preserve fixed choices, add session defaults and require reset befo
   }
 })
 
+test('only inheritance can proceed without settings evidence and mismatches always stop', () => {
+  const { confirm } = require('./reviewer.cjs')
+  const saved = 'codex=session\nclaude=sample:high\n'
+  const pair = { model: 'sample', effort: 'high' }
+  const request = { provider: 'codex', axis: 'Standards', id: 'a' }
+  const check = (session, observed) => confirm.launch(saved, 'both', request, session, observed)
+  assert.equal(check(), 'unverified')
+  assert.equal(check(pair, { ...request, model: 'sample' }), 'unverified')
+  assert.equal(check(pair, { ...request, ...pair }), 'verified')
+  assert.throws(() => check(pair, { ...request, effort: 'low' }))
+  assert.throws(() => check(null, { provider: 'claude' }))
+  for (const fixed of [{ ...request, explicit: pair }, { provider: 'claude', axis: 'Issue', id: 'b' }]) {
+    const launch = observed => confirm.launch(saved, 'both', fixed, null, observed)
+    const proof = { provider: fixed.provider, axis: fixed.axis, id: fixed.id, ...pair }
+    assert.equal(launch(proof), 'verified')
+    assert.throws(() => launch())
+    for (const key of Object.keys(proof)) {
+      assert.throws(() => launch({ ...proof, [key]: undefined }))
+      assert.throws(() => launch({ ...proof, [key]: 'wrong' }))
+    }
+  }
+})
+
 test('select uses only the current agent for Standards and Issue and honors a complete Codex pair', t => {
   const { save, ok, rejects } = fixture(t)
   save('both', 'codex=session\nclaude=sample:high\n')
