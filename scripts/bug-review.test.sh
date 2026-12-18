@@ -370,7 +370,14 @@ git -C "$repo" switch -q -c blank || exit 1
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam blank || exit 1
 STUB_LOG="$work/blank" expect claude nonzero scope 'empty'
 [ ! -e "$work/blank.started" ] || problem "Claude Code launched without local scope"
+printf '\357\273\277 \r\n' > "$repo/REVIEW.md" || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam marker || exit 1
+STUB_LOG="$work/marker" expect codex nonzero scope 'empty'
+git -C "$repo" update-ref refs/remotes/origin/main HEAD || exit 1
 git -C "$repo" switch -q feature || exit 1
+STUB_LOG="$work/marker" expect claude nonzero none 'empty'
+[ ! -e "$work/marker.started" ] || problem "reviewer accepted a byte-order mark as instructions"
+git -C "$repo" update-ref refs/remotes/origin/main main || exit 1
 rm "$repo/REVIEW.md"
 expect claude nonzero none 'REVIEW.md is missing'
 expect codex nonzero none 'claude is not installed' --agent claude
