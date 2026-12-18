@@ -57,6 +57,23 @@ test('one approval produces an explicit, editable plan for a new project', () =>
   assert.equal(policy.commit, false)
 })
 
+test('owners see what protections do before confirming new or saved choices', () => {
+  const saved = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex', 'none',
+    'yes', 'yes', 'no', 'none', JSON.stringify({languages: [], features: {}, commit: false}), '', 'session']
+  for (const r of [choose(['', 'Keep notes.', '2', '', '4', '', 'no']), choose(['no'], saved)]) {
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.stdout, '')
+    const prompt = r.stderr.search(/yes to (install|apply)/)
+    assert.ok(prompt > 0, r.stderr)
+    const before = r.stderr.slice(0, prompt)
+    assert.match(before, /block force pushes and deletion of main/i)
+    assert.match(before, /public repositories.*Actions.*harness\.yml.*only.*pull_request_target/i)
+    assert.match(before, /agent hooks.*block.*commands.*edits to protected files/i)
+    assert.match(before, /owner.*trust.*enforcement/i)
+    assert.match(before, /supervise Codex/i)
+  }
+})
+
 test('Advanced picks boundaries by language and reviewers by agent', () => {
   const r = choose(['', 'Read documents.', '3', '1,3', '3', '2 4', '1 2', 'a',
     '2', 'yes', '', 'model-one:high', 'Publish an invoice', 'yes'])
