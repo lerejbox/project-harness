@@ -244,13 +244,18 @@ current_one_way_doors() {
 }
 
 ask_one_way_doors() {
-  local saved
+  local saved original
   saved=$(current_one_way_doors) || die "Cannot read $doors_file."
   ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$saved"
   change_doors=false
   [ "$one_way_doors" = "$saved" ] && return 0
+  if [ "$one_way_doors" != none ]; then
+    requested_doors=$(render_one_way_doors "$one_way_doors") || die "Cannot format the requested doors."
+  fi
   if ! $before_repo && [ -f "$doors_file" ]; then
-    render_one_way_doors "$saved" | cmp -s - "$doors_file" ||
+    original=$(render_one_way_doors "$saved") || die "Cannot format the saved doors."
+    if [ "$one_way_doors" != none ] && [ "$requested_doors" = "$original" ]; then return 0; fi
+    printf '%s\n' "$original" | cmp -s - "$doors_file" ||
       die "Changing the doors would discard custom text. Edit $doors_file directly, then accept the saved choices."
   fi
   change_doors=true
@@ -261,7 +266,7 @@ set_one_way_doors() {
   if [ "$one_way_doors" = none ]; then
     rm -f "$doors_file" || die "Cannot remove $doors_file."
   else
-    render_one_way_doors "$one_way_doors" | replace_file "$doors_file"
+    printf '%s\n' "$requested_doors" | replace_file "$doors_file"
   fi
 }
 
