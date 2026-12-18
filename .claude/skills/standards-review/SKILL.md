@@ -71,9 +71,9 @@ Read the full pinned diff on every revision. Trace callers and consumers. Record
 
 #### Reserve and schedule
 
-Prepare all applicable briefs before launching any reviewer.
+PR discovery and independent door reviews run outside the branch reservation. Prepare all applicable branch review briefs before launch.
 
-**Before launching any reviewer**, including a standalone branch review, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
+**Before launching any branch reviewer**, including a standalone review, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
 
 Keep the reported count for [Finish](../implement/SKILL.md#finish). On exit 3 stop before launching or publishing and report the limit and outstanding work. Stop on any other error. Only with explicit user approval at the limit, repeat the reservation with `--extra-rounds TOTAL`, the cumulative extra rounds approved for this branch. For PR evidence follow the [PR template](../implement/PR.md).
 
