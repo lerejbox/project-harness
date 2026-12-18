@@ -268,6 +268,12 @@ grep -q 'one release tag' <<< "$out" && [ ! -e "$work/duplicate/AGENTS.md" ] ||
 out=$(cd "$work" && bash "$setup" --existing --pre-commit no --yes 2>&1) && fail "release option reached adoption"
 grep -q 'release installations' <<< "$out" || fail "adoption did not reject release-only options"
 
+out=$(new_project retained --required-checks no --dependabot yes) || fail "remote fixture failed"
+out=$(cd "$work/retained" && bash scripts/setup --yes --dependabot no --capabilities 3>"$work/remote" 2>&1) ||
+  fail "declining further remote changes failed"
+grep -qx 'dependabot=disabled' "$work/remote" && grep -qx 'dependabot_observed=on' "$work/remote" &&
+  grep -qx 'required_checks_observed=unknown' "$work/remote" || fail "disabled setup obscured retained protection"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
