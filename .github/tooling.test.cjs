@@ -109,6 +109,35 @@ test('CLI uses only local packages and verifies compiler file output', t => {
   assert.equal(cli().status,0)
 })
 
+test('formatter snapshot checks fit Windows command lines and catch late unstaged edits',t=>{
+  const files=Array.from({length:320},(_,i)=>'src/'+'x'.repeat(100)+' '+(1000+i)+'.py')
+  const {dir,put}=project(t,choices(['python'],'format'),[...files,'ruff.toml','pyproject.toml','uv.lock'])
+  put('inert.cjs',`
+    const cp=require('node:child_process')
+    const exec=cp.execFileSync
+    cp.execFileSync=(exe,args,opts)=>{
+      if(args.join(' ').length>32000) throw Error()
+      return exec(exe,args,opts)
+    }
+    cp.spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(args.join(' ').length>32000) throw Error()
+      const files=args.filter(a=>a.startsWith('./'))
+      console.log(JSON.stringify(files))
+      return {status:0,stdout:files.length+(files.length===1?' file':' files')+' already formatted'}
+    }
+  `)
+  const run=stage=>require('node:child_process').spawnSync(process.execPath,
+    ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],{cwd:dir,encoding:'utf8'})
+  for(const stage of ['commit','ci']) {
+    const clean=run(stage)
+    assert.equal(clean.status,0,clean.stderr)
+    assert.deepEqual(clean.stdout.trim().split(/\r?\n/).flatMap(line=>JSON.parse(line)),files.map(f=>'./'+f))
+  }
+  put(files.at(-1),'dirty')
+  for(const stage of ['commit','ci']) assert.match(run(stage).stderr,/python format: resolve unstaged/)
+})
+
 test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
   const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
   const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
