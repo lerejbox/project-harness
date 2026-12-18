@@ -102,6 +102,21 @@ function snapshot(dir, stage) {
   return {jobs,unsupported:working ? [] : [...unsupported],read,git,revision}
 }
 class CheckFailed extends Error {}
+// Leave room for quoting, executable paths and fixed arguments on Windows.
+function* batches(paths) {
+  let batch = [], size = 0
+  for (const file of paths) {
+    const cost = file.length + 3
+    if (batch.length && size + cost > 12000) {
+      yield batch
+      batch = []
+      size = 0
+    }
+    batch.push(file)
+    size += cost
+  }
+  if (batch.length) yield batch
+}
 const pythonRoot = text => /^root_package\s*=\s*(\w+)\s*$/m.exec(text)?.[1]
 function check(dir,stage,run) {
   const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage)
@@ -126,8 +141,13 @@ function check(dir,stage,run) {
     }
     if (feature === 'tests' && paths.length && !files.length) throw Error(label+': add a discoverable test file.')
     const args = revision ? [revision] : []
-    if (stage!=='boundaries' && git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...paths,config,...extras,...manifests))
-      throw Error(label+': resolve unstaged or mismatched inputs before checking.')
+    if (stage !== 'boundaries') {
+      const inputs = [...paths,config,...extras,...manifests]
+      for (const batch of feature === 'format' ? batches(inputs) : [inputs]) {
+        if (git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...batch))
+          throw Error(label+': resolve unstaged or mismatched inputs before checking.')
+      }
+    }
     let result
     try { result = run({lang,feature,packages,config,files}) }
     catch (error) {
@@ -253,8 +273,9 @@ function local({lang,feature,packages,config,files}) {
     if (report.summary?.error!==0) throw new CheckFailed()
     return {packages:installed,files:report.modules.map(m=>m.source),exit:0}
   }
-  function invoke(...args) {
-    const p = spawnSync(cmd[0],[...cmd.slice(1),...args],{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
+  const invoke = (...args) => execute(cmd[0],[...cmd.slice(1),...args])
+  function execute(exe,args) {
+    const p = spawnSync(exe,args,{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
     if (p.error || p.status === null) throw Error()
     if (p.status !== 0) throw new CheckFailed()
     return p.stdout
@@ -281,8 +302,11 @@ function local({lang,feature,packages,config,files}) {
     const report = JSON.parse(invoke('--project',config,'--outputjson',...inputs))
     if (report.summary?.filesAnalyzed !== files.length) covered = []
   } else if (py && feature === 'format') {
-    covered = files.filter(file => /^1 file already formatted$/m.test(
-      invoke('format','--config',config,'--check','./'+file)))
+    for (const batch of batches(inputs)) {
+      const summary = invoke('format','--config',config,'--check',...batch).trim()
+      const noun = batch.length === 1 ? 'file' : 'files'
+      if (summary !== batch.length+' '+noun+' already formatted') covered = []
+    }
   } else if (py) {
     covered = reported(invoke('check','--config',config,'--show-files',...inputs).split(/\r?\n/))
     invoke('check','--config',config,...inputs)
@@ -302,8 +326,28 @@ function local({lang,feature,packages,config,files}) {
     const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...inputs))
     covered = reported(rows.map(row => row.filePath))
   } else if (feature === 'format') {
-    covered = files.filter(f => JSON.parse(invoke('--file-info','./'+f)).ignored === false)
-    invoke('--config',config,'--check',...inputs)
+    // The CLI checks a batch but silently skips ignored files. Query the same
+    // local package with both CLI ignore paths before accepting its result.
+    const inspect = `
+      const path = require('node:path')
+      const prettier = require(path.resolve('node_modules/prettier'))
+      const ignorePath = ['.gitignore','.prettierignore']
+      async function inspect() {
+        const included = []
+        for (const file of process.argv.slice(1)) {
+          const info = await prettier.getFileInfo(path.resolve(file),{ignorePath})
+          if (info.ignored === false) included.push(file)
+        }
+        console.log(JSON.stringify(included))
+      }
+      inspect().catch(() => { process.exitCode = 1 })
+    `
+    covered = []
+    for (const batch of batches(inputs)) {
+      const included = JSON.parse(execute(process.execPath,['-e',inspect,'--',...batch]))
+      covered.push(...reported(included))
+      invoke('--config',config,'--check',...batch)
+    }
   } else {
     const report = JSON.parse(invoke('run','--reporter=json',...inputs))
     covered = reported(report.testResults.filter(r => r.status === 'passed' && r.assertionResults.some(a => a.status === 'passed')).map(r => r.name))

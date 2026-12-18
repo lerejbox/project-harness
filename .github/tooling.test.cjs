@@ -109,6 +109,96 @@ test('CLI uses only local packages and verifies compiler file output', t => {
   assert.equal(cli().status,0)
 })
 
+test('formatter snapshot checks fit Windows command lines and catch late unstaged edits',t=>{
+  const files=Array.from({length:320},(_,i)=>'src/'+'x'.repeat(100)+' '+(1000+i)+'.py')
+  const {dir,put}=project(t,choices(['python'],'format'),[...files,'ruff.toml','pyproject.toml','uv.lock'])
+  put('inert.cjs',`
+    const cp=require('node:child_process')
+    const exec=cp.execFileSync
+    cp.execFileSync=(exe,args,opts)=>{
+      if(args.join(' ').length>32000) throw Error()
+      return exec(exe,args,opts)
+    }
+    cp.spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(args.join(' ').length>32000) throw Error()
+      const files=args.filter(a=>a.startsWith('./'))
+      console.log(JSON.stringify(files))
+      return {status:0,stdout:files.length+(files.length===1?' file':' files')+' already formatted'}
+    }
+  `)
+  const run=stage=>require('node:child_process').spawnSync(process.execPath,
+    ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],{cwd:dir,encoding:'utf8'})
+  for(const stage of ['commit','ci']) {
+    const clean=run(stage)
+    assert.equal(clean.status,0,clean.stderr)
+    assert.deepEqual(clean.stdout.trim().split(/\r?\n/).flatMap(line=>JSON.parse(line)),files.map(f=>'./'+f))
+  }
+  put(files.at(-1),'dirty')
+  for(const stage of ['commit','ci']) assert.match(run(stage).stderr,/python format: resolve unstaged/)
+})
+
+test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
+  const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
+  const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
+  put('package.json','{"devDependencies":{"prettier":"3"}}')
+  put('package-lock.json','{"packages":{"node_modules/prettier":{"version":"3"}}}')
+  put('.prettierrc.json','{}')
+  git('add','.')
+  put('node_modules/prettier/package.json','{"name":"prettier","version":"3","bin":"index.js"}')
+  put('node_modules/prettier/index.js',`
+    const fs=require('node:fs')
+    fs.appendFileSync('starts','x')
+    const args=process.argv.slice(2)
+    const info=file=>({ignored:file.endsWith('file 9.ts') && fs.existsSync('.prettierignore')})
+    exports.getFileInfo=async(file,{ignorePath})=>{
+      if(!['.gitignore','.prettierignore'].every(f=>ignorePath.includes(f))) throw Error()
+      return info(file)
+    }
+    if(require.main===module) {
+      if(args[0]==='--file-info') console.log(JSON.stringify(info(args[1])))
+      else {
+        if(!args.includes('--check') || args[args.indexOf('--config')+1]!=='.prettierrc.json') process.exit(2)
+        fs.appendFileSync('checked',args.filter(a=>a.startsWith('./')).join('\\n')+'\\n')
+      }
+    }
+  `)
+  const run=()=>require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+  const clean=run()
+  assert.equal(clean.status,0,clean.stderr)
+  const starts=fs.statSync(path.join(dir,'starts')).size
+  assert.deepEqual(fs.readFileSync(path.join(dir,'checked'),'utf8').trim().split('\n').sort(),files.map(f=>'./'+f).sort())
+  put('.prettierignore','src/file 9.ts')
+  assert.match(run().stderr,/typescript format: incomplete file coverage/)
+  assert.ok(starts<=2,'Prettier invocations: '+starts)
+})
+
+test('Ruff batches format checks and rejects a short count even on success',t=>{
+  const files=Array.from({length:40},(_,i)=>'src/file '+i+'.py')
+  const {dir,put}=project(t,choices(['python'],'format'),[...files,'ruff.toml','pyproject.toml','uv.lock'])
+  put('inert.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      if(!args.includes('format') || !args.includes('--check') || args[args.indexOf('--config')+1]!=='ruff.toml')
+        return {status:2}
+      const paths=args.filter(arg=>arg.startsWith('./'))
+      console.log(JSON.stringify(paths))
+      const count=paths.filter(f=>f!==process.env.IGNORE).length
+      return {status:0,stdout:count+(count===1?' file':' files')+' already formatted\\n'}
+    }
+  `)
+  const run=ignore=>require('node:child_process').spawnSync(process.execPath,
+    ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),'commit'],
+    {cwd:dir,encoding:'utf8',env:{...process.env,IGNORE:ignore}})
+  const clean=run('')
+  assert.equal(clean.status,0,clean.stderr)
+  const calls=clean.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
+  assert.deepEqual(calls.flat().sort(),files.map(f=>'./'+f).sort())
+  assert.match(run('./src/file 39.py').stderr,/python format: incomplete file coverage/)
+  assert.ok(calls.length<=2,'Ruff invocations: '+calls.length)
+})
+
 test('format-only Ruff never calls check, lint-only never calls format', t => {
   for (const feature of ['format','lint']) {
     const {dir} = project(t,choices(['python'],feature),['a.py','ruff.toml','pyproject.toml','uv.lock'])
