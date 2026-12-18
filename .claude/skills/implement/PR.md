@@ -17,7 +17,7 @@ Use this template for writing the PR body:
 - **Check and Harness:** mark both pending when either endpoint of the reviewed range changes. Replace pending with the verified results and run links for that range. Keep superseded results outside Evidence with their original range.
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
-- **Decided along the way:** <optional: each review finding rejected and each merge conflict resolved, with why>
+- **Decided along the way:** <each unfixed finding with its rating, reason and any related issue, each merge conflict and its resolution, and any approved review extension and total. Omit only when none apply.>
 
 ## Merge Danger
 

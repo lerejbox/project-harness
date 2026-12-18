@@ -27,16 +27,25 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
 1. Record the intended PR base branch as `<base>`. Use the default branch unless the PR targets a parent branch. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
 2. Prepare both reviews before launching any reviewer. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the issue as its issue. Include the bug review in [step 4](../standards-review/SKILL.md#4-run-the-independent-reviews).
-   - Start a fresh bug review in the background with this agent and the fixed-point SHA from step 1 of standards-review. In Codex run `bash scripts/bug-review --agent codex <fixed-point-sha>`. For an explicit Codex selection, pass both settings as shown in the usage line in `scripts/bug-review`. In Claude Code run `bash scripts/bug-review --agent claude <fixed-point-sha>`. If you cannot identify the agent, stop and report it.
+   - Start a fresh Bug review in the background. Use the full commit IDs from standards-review step 1 in `BUG_REVIEW_HEAD=<head> bash scripts/bug-review --agent <agent> <fixed-point>`. Use `codex` in Codex and `claude` in Claude Code. For an explicit Codex selection, pass both settings as shown in the usage line in `scripts/bug-review`. Stop and report an unknown agent.
 
-   Require a complete report or skip record for every assignment under standards-review step 4 on the current range before pushing. If that process stops, report the reason to the user. File a `pre_existing` finding as a related issue instead of fixing it here. Fix other findings you agree with yourself for an issue with no sub-issues. Otherwise use one fresh implementer sub-agent.
+   Require a complete report or skip record for every assignment under standards-review step 4 on the current range before pushing. If that process stops, report the reason to the user.
 
-   Tell each reviewer to review directly without starting another reviewer. Stop and report on a repeated failure without a new diagnosis, or a third distinct failed revision on this pull request.
+   **Before and after pushing**, use the ratings from step 6 and [what warrants work](../../../docs/agents/issue-tracker.md#what-warrants-work). File qualifying `pre_existing` findings as related issues. Fix only the remaining qualifying findings in this change. Account for every unfixed finding in [PR.md](PR.md).
+
+   **Before any fix**, including a CI fix, check the round count. When no round remains, stop editing and report the limit and open findings. Report-only findings alone do not block readiness.
+
+   - For a required review fix at the limit, publish only a draft and only with complete reports or skips on the current range. Convert an existing PR to draft before updating it. Continue through the range check and steps 3–4 once.
+   - For a failed or uncertain check in step 4 at the limit, including a timeout after a body edit, keep or convert the PR to draft, report the result and stop. Do not push or start another check cycle.
+
+   With rounds left, if the same problem returns after a fix, reassess the cause before editing again. State what a test would show under the new diagnosis that the previous one cannot explain. Another example of the same failure alone is insufficient. Without that distinction, stop before pushing and report what still fails, what you tried and the evidence.
+
+   For each required fix follow [TDD.md](TDD.md). Do it yourself for an issue with no sub-issues. Otherwise use one fresh implementer sub-agent.
 
    Before each push and at readiness, repeat the [range check in standards-review step 6](../standards-review/SKILL.md#6-aggregate) for all reports and skips, including Bug. At readiness, after the same fresh fetch and before comparing ranges, require the live PR base to be `<base>`, its tip to match the fetched tip and the PR head to equal local HEAD. Stop and report a PR mismatch or uncertainty.
 3. Push the issue's branch and open or update the pull request using [PR.md](PR.md). If the merge-base changed on an already pushed head, update the review evidence and repeat step 4 without pushing. Require a successful Check covering the new range. Stop and report unverified coverage if only the previous range was checked.
    In projects with `.github/harness-choices`, start the [independent door review](../../../docs/agents/door-review.md) now.
 4. Run `bash scripts/wait-for-checks <pull request number>` after each push. After exit 0, make step 2's readiness comparison and verify Check and Harness both passed on that PR head. Record the results once in the PR. Editing the body starts Harness again. Allow up to 20 minutes for the run triggered by the final edit, then repeat the checks and readiness comparison without editing the body again. Stop and report an expired deadline or any unconfirmed result. Leave merging to the user.
    - On `FAILED TO START`, stop and report the run link. On cancelled, pending, unavailable or unknown results, stop and report the output.
-   - Only fix a confirmed failure whose log identifies a problem in this change. Count each failed commit SHA on this pull request once, including the current commit, regardless of reruns. On exit 3 or an unverifiable count or cause, stop and report the failures, attempted fixes and what remains unknown.
-   - Below that limit, fix the problem and return to step 2, retaining the failure count.
+   - Only fix a confirmed failure whose log identifies a problem in this change. Count each failed commit SHA on this pull request once, including the current commit, regardless of reruns. Stop on the third distinct failed revision, on exit 3 from the watcher or when the count or cause is uncertain. Report the failures, attempted fixes and what remains unknown.
+   - Only with both CI attempts and review rounds left, apply step 2’s diagnosis check before fixing. Return to step 2 after the fix, retaining the CI failure count.
