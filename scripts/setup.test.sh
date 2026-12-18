@@ -388,6 +388,37 @@ JS
 )
 [ "$?" = 0 ] || fail "failed choices publication lost an earlier selection or a concurrent edit"
 
+# The fixed Python preset also runs uv in both a private copy and the new clone.
+(
+  set -e
+  unset HARNESS_SETUP_NO_INSTALL
+  mkdir "$work/preset" "$work/unrelated"
+  cat > "$work/preset/uv" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+target=${UV_PROJECT_ENVIRONMENT:-.venv}
+mkdir -p "$target"
+[ -d .venv ] && [ "$target" -ef .venv ] || { echo redirected > "$GH_LOG.redirected"; exit 1; }
+echo "$1" >> "$GH_LOG.uv"
+case "$1" in
+  add) echo 'version = 1' > uv.lock ;;
+  sync) echo installed > .venv/ruff ;;
+  run) [ ! -f setup_canary.py ] && [ ! -f tests/test_setup_canary.py ] ;;
+  *) exit 1 ;;
+esac
+STUB
+  chmod +x "$work/preset/uv"
+  export PATH="$work/preset:$PATH" UV_PROJECT_ENVIRONMENT="$work/unrelated"
+  offline_tools "$work/preset" uv
+  new_project pypreset --language python --required-checks no --dependabot no >"$work/preset-log"
+  cd "$work/pypreset"
+  bash scripts/setup --verify >"$work/preset-log"
+  test ! -e "$GH_LOG.redirected"
+  grep -Fxq installed .venv/ruff
+  for op in add sync run; do grep -Fxq "$op" "$GH_LOG.uv"; done
+)
+[ "$?" = 0 ] || fail "the Python preset did not confine uv to the local environment"
+
 # A rerun must not overwrite choices edited after confirmation.
 (
   set -e
