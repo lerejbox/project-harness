@@ -257,10 +257,12 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
   const inactive={}
   const retained=[]
   const environments={}
+  const directory=folder=>fs.lstatSync(target(folder),{throwIfNoEntry:false,bigint:true})
   function checkOwner({folder,marker,identity}) {
-    const info=fs.lstatSync(target(folder),{throwIfNoEntry:false})
+    const info=directory(folder)
     if (info && (!info.isDirectory() || read(marker)!==identity))
       throw Error('Move the existing '+folder+' environment before preparing tools.')
+    return info
   }
   for (const [lang,folder,manifest,lockfile] of [
     ['python','.venv','pyproject.toml','uv.lock'],
@@ -396,11 +398,20 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
       // Each restore owns its directory even when a later command fails and
       // the new policy and manifests roll back.
       if (!prepareOnly) for (const [environment,...args] of restore) {
-        checkOwner(environment)
-        command(dir,...args)
         const {folder,marker,identity}=environment
-        if (!fs.lstatSync(target(folder),{throwIfNoEntry:false})?.isDirectory()) continue
-        if (read(marker)===null) fs.writeFileSync(target(marker),identity,{flag:'wx'})
+        const before=checkOwner(environment)
+        let restored=false
+        try {
+          command(dir,...args)
+          restored=true
+        } finally {
+          // npm ci can clear the marker before failing. Never claim a replacement.
+          const after=directory(folder)
+          const same=before && after && before.dev===after.dev && before.ino===after.ino
+          if (after?.isDirectory() && (same || (!before && restored)) && read(marker)===null)
+            fs.writeFileSync(target(marker),identity,{flag:'wx'})
+        }
+        checkOwner(environment)
       }
       for (const file of previous.keys()) if (!(file in files) && !(file in paused)) replace(file,null)
       // Preserved baselines skip replace(), including its concurrent edit check.
