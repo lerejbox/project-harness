@@ -268,8 +268,9 @@ function local({lang,feature,packages,config,files}) {
     if (report.summary?.error!==0) throw new CheckFailed()
     return {packages:installed,files:report.modules.map(m=>m.source),exit:0}
   }
-  function invoke(...args) {
-    const p = spawnSync(cmd[0],[...cmd.slice(1),...args],{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
+  const invoke = (...args) => execute(cmd[0],[...cmd.slice(1),...args])
+  function execute(exe,args) {
+    const p = spawnSync(exe,args,{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
     if (p.error || p.status === null) throw Error()
     if (p.status !== 0) throw new CheckFailed()
     return p.stdout
@@ -320,8 +321,28 @@ function local({lang,feature,packages,config,files}) {
     const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...inputs))
     covered = reported(rows.map(row => row.filePath))
   } else if (feature === 'format') {
-    covered = files.filter(f => JSON.parse(invoke('--file-info','./'+f)).ignored === false)
-    invoke('--config',config,'--check',...inputs)
+    // The CLI checks a batch but silently skips ignored files. Query the same
+    // local package with both CLI ignore paths before accepting its result.
+    const inspect = `
+      const path = require('node:path')
+      const prettier = require(path.resolve('node_modules/prettier'))
+      const ignorePath = ['.gitignore','.prettierignore']
+      async function inspect() {
+        const included = []
+        for (const file of process.argv.slice(1)) {
+          const info = await prettier.getFileInfo(path.resolve(file),{ignorePath})
+          if (info.ignored === false) included.push(file)
+        }
+        console.log(JSON.stringify(included))
+      }
+      inspect().catch(() => { process.exitCode = 1 })
+    `
+    covered = []
+    for (const batch of batches(inputs)) {
+      const included = JSON.parse(execute(process.execPath,['-e',inspect,'--',...batch]))
+      covered.push(...reported(included))
+      invoke('--config',config,'--check',...batch)
+    }
   } else {
     const report = JSON.parse(invoke('run','--reporter=json',...inputs))
     covered = reported(report.testResults.filter(r => r.status === 'passed' && r.assertionResults.some(a => a.status === 'passed')).map(r => r.name))
