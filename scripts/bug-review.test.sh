@@ -94,7 +94,9 @@ if (process.argv[2] === 'claude') {
     output.result = 'REVIEW.md was not followed: ' + notices[STUB]
   }
 }
-process.stdout.write(JSON.stringify(output) + '\r\n')
+let raw = JSON.stringify(output)
+if (STUB === 'duplicate') raw = raw.replace('"status":', '"sta\\u0074us":"incomplete","status":')
+process.stdout.write(raw + '\r\n')
 JS
 cat > "$work/claude/claude" <<'STUB' || exit 1
 #!/usr/bin/env bash
@@ -332,7 +334,7 @@ expect claude nonzero none 'usage:' --agent gpt
 # --- Declarations and the original report text ------------------------------------------
 
 for agent in claude codex; do
-  for malformed in severity line missing-key wrong-type; do
+  for malformed in severity line missing-key wrong-type duplicate; do
     expect "$agent" nonzero "$malformed" 'format error'
   done
   expect "$agent" 0 existing 'app.py:1 — pre_existing — I cannot access my profile.'
