@@ -583,7 +583,8 @@ test('suffix-only filenames remain application files under harness globs',t=>{
 
 test('boundaries default off and opt in independently by language',()=>{
   const c=choices(['python','typescript'])
-  assert.deepEqual(plan({...c,boundaries:[]}),plan(c))
+  assert.deepEqual(plan(c),{})
+  assert.deepEqual(plan({...c,boundaries:[]}),{})
   assert.deepEqual(plan({...c,boundaries:['python']}),{python:{
     packages:['import-linter'],configs:['.importlinter'],checks:['boundaries']}})
   for(const boundaries of [null,true,['python','python'],['go']])
