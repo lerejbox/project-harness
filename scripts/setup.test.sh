@@ -183,6 +183,11 @@ git clone -q --bare "$template" "$GH_REMOTES/source.git" && git clone -q "$GH_RE
 out=$(cd "$work/source" && bash "$setup" --yes 2>&1) && fail "reconfigured the release source as a project"
 [ ! -s "$GH_LOG" ] || fail "contacted GitHub outside an installed project"
 
+empty_clone redirected
+: > "$GH_LOG"
+out=$(cd "$work/redirected" && GH_REPO=elsewhere/example bash "$setup" --new --release v9.8.7 --yes 2>&1) &&
+  fail "accepted an ambiguous GitHub target"
+[ ! -s "$GH_LOG" ] && [ ! -e "$work/redirected/AGENTS.md" ] || fail "configured a redirected target"
 # --- From scratch ----------------------------------------------------------------
 
 : > "$GH_LOG"
