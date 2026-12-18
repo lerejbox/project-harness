@@ -115,6 +115,7 @@ check_reports() {
     check 'negative coverage with an auxiliary' "$prefix I have not reviewed the diff." incomplete
     check 'two locations on one line' "$prefix Missing guard. app.py:2 (important):" format
     check 'orphaned second location' "$prefix Missing guard. app.py:2" format
+    check 'second header ends after severity' "$prefix Missing guard. app.py:2 (important)" format
     check 'reference in a sentence' "$prefix Missing guard. See app.py:2 for the previous check." '1 finding'
     check 'missing scanner output' "$prefix No findings are displayed when the scanner returns a single match." '1 finding'
     check 'a path identifies review scope' "$prefix Could not inspect app.py." incomplete
