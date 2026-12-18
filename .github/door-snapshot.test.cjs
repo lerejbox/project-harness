@@ -12,7 +12,8 @@ const pull = {
   labels: [{ name: 'two-way-door' }, { name: 'docs' }]
 }
 
-function read({ paths = 'src/a\0', harness = '' } = {}) {
+const file = 'docs/agents/one-way-doors.md'
+function read({ mode, paths = 'src/a\0', harness = '' } = {}) {
   return snapshot(7, ['worker'], (command, args, input) => {
     if (command === 'gh') {
       if (args.join(' ') === 'repo view --json nameWithOwner') return JSON.stringify({ nameWithOwner: repo })
@@ -25,7 +26,10 @@ function read({ paths = 'src/a\0', harness = '' } = {}) {
       if (args.includes('merge-base') && args.slice(-2).join(' ') === tip + ' ' + head) return mergeBase + '\n'
       if (args.includes('diff') && args.includes('--no-renames') && args.includes('-z') &&
           args.slice(-3).join(' ') === mergeBase + ' ' + head + ' --') return paths
-      if (args.includes('ls-tree')) return ''
+      if (args.includes('ls-tree') && args.at(-2) === tip && args.at(-1) === file) {
+        return mode ? mode + ' blob ' + 'd'.repeat(40) + '\t' + file + '\0' : ''
+      }
+      if (args.includes('cat-file') && args.at(-1) === tip + ':' + file) return '# Risk\n\nBilling\n'
     }
     if (command === 'bash') {
       assert.deepEqual(args, ['.github/harness-files.sh'])
@@ -54,4 +58,9 @@ test('a rename across the harness boundary counts both names', () => {
   for (const paths of ['', 'partial', 'x\ny\0', 'x\ry\0', 'bad\ufffd\0']) {
     assert.throws(() => read({ paths }), /paths/)
   }
+})
+
+test('custom definitions come from a regular file at the base tip', () => {
+  assert.deepEqual(read({ mode: '100644' }).definitions, ['# Risk\n\nBilling'])
+  assert.throws(() => read({ mode: '120000' }), /definitions/)
 })
