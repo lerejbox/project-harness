@@ -193,16 +193,23 @@ test('disabling the last checks retains locked application dependencies without 
   assert.equal(verify(dir).status,0)
 })
 
+function withEnvironment(run) {
+  return (cwd,cmd,args)=>{
+    if (['sync','ci'].includes(args[0]) && !args.includes('--dry-run')) {
+      const folder=path.join(cwd,cmd==='uv'?'.venv':'node_modules')
+      fs.mkdirSync(folder,{recursive:true})
+      fs.writeFileSync(path.join(folder,'tool'),'installed')
+    }
+    return run(cwd,cmd,args)
+  }
+}
+
 test('reactivation restores only the same project’s retained pairs and environments after repeated Off',t=>{
   for (const retain of [true,false]) {
     const {dir,apply,read,run}=fixture(t)
     const on=policy(['python','typescript'],'format')
     const runner=withUvLock(run)
-    function install(cwd,cmd,args) {
-      if (['sync','ci'].includes(args[0]))
-        fs.mkdirSync(path.join(cwd,cmd==='uv'?'.venv':'node_modules'),{recursive:true})
-      return runner(cwd,cmd,args)
-    }
+    const install=withEnvironment(runner)
     apply(on,install)
     if (retain) {
       const pkg=JSON.parse(read('package.json'))
@@ -456,11 +463,7 @@ test('a local environment outside the recorded selection is never replaced',t=>{
 test('a new display name keeps the package names and their owned environments across reruns',t=>{
   const {dir,read,apply,run}=fixture(t)
   const selected=policy(['python','typescript'],'format')
-  function install(cwd,tool,args) {
-    if (['sync','ci'].includes(args[0]))
-      fs.mkdirSync(path.join(cwd,tool==='uv'?'.venv':'node_modules'),{recursive:true})
-    return run(cwd,tool,args)
-  }
+  const install=withEnvironment(run)
   apply(selected,install)
   const files=['package.json','package-lock.json','pyproject.toml','uv.lock',
     '.venv/.harness-owner','node_modules/.harness-owner']
@@ -527,15 +530,45 @@ test('an environment added during Python sync stops the following npm restore',t
   assert.equal(fs.existsSync(path.join(dir,'node_modules','.harness-owner')),false)
 })
 
+test('a first restore can retry its own partial installation but cannot claim a replacement',t=>{
+  for (const [lang,folder] of [['typescript','node_modules'],['python','.venv']]) {
+    for (const scenario of ['partial','replaced','replaced on success']) {
+      const {dir,apply,read,run,calls}=fixture(t)
+      const selected=policy([lang],'format')
+      const environment=path.join(dir,folder)
+      const install=withEnvironment(run)
+      assert.throws(()=>apply(selected,(cwd,cmd,args)=>{
+        const result=install(cwd,cmd,args)
+        if (!['ci','sync'].includes(args[0])) return result
+        if (scenario!=='partial') {
+          fs.renameSync(environment,environment+'.saved')
+          fs.mkdirSync(environment)
+          fs.writeFileSync(path.join(environment,'local'),'keep')
+        }
+        return scenario==='replaced on success' ? 0 : 1
+      }),scenario==='replaced on success' ? /environment/ : /npm ci|uv sync/)
+      assert.equal(fs.existsSync(path.join(dir,'.github/tooling.json')),false)
+      calls.length=0
+      if (scenario==='partial') {
+        apply(selected,install)
+        assert.equal(read(folder+'/tool'),'installed')
+        assert.deepEqual(JSON.parse(read('.github/tooling.json')),selected)
+      } else {
+        assert.throws(()=>apply(selected,install),/environment/)
+        assert.deepEqual(calls,[])
+        assert.equal(read(folder+'/local'),'keep')
+        assert.equal(fs.existsSync(path.join(environment,'.harness-owner')),false)
+      }
+    }
+  }
+})
+
 test('an interrupted npm ci can retry only in the same owned directory',t=>{
   for (const replaced of [false,true]) {
     const {dir,run,read,apply,calls}=fixture(t)
     const selected=policy(['typescript'],'types')
     const modules=path.join(dir,'node_modules')
-    apply(selected,(cwd,tool,args)=>{
-      if (args[0]==='ci') fs.mkdirSync(modules,{recursive:true})
-      return run(cwd,tool,args)
-    })
+    apply(selected,withEnvironment(run))
     assert.throws(()=>apply(selected,()=>{
       if (replaced) {
         fs.renameSync(modules,modules+'.saved')
