@@ -245,3 +245,36 @@ test('01-glob excludes only direct harness matches at any depth',t=>{
   git('add','.')
   assert.throws(()=>check(dir,'commit'),/python.*lint/)
 })
+
+test('empty-settings checks run the selected config even before source exists',t=>{
+  for (const [lang,feature,config] of [
+    ['python','format','ruff.toml'], ['python','lint','ruff.toml'], ['typescript','types','tsconfig.json']
+  ]) {
+    const py=lang==='python'
+    const {dir,put,git}=project(t,choices([lang],feature),py?['pyproject.toml','uv.lock']:[])
+    if (!py) {
+      put('package.json','{"devDependencies":{"typescript":"*"}}')
+      put('package-lock.json','{"packages":{"node_modules/typescript":{"version":"6.0.3"}}}')
+      put('node_modules/typescript/package.json','{"name":"typescript","version":"6.0.3","bin":"compiler"}')
+    }
+    put('double.cjs',`
+      const fs=require('node:fs')
+      require('node:child_process').spawnSync=(_,args)=>{
+        if (args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+        if (args.includes('--version')) return {status:0,stdout:'1'}
+        const project=args.indexOf('--project')
+        const file=project<0 ? args[args.indexOf('--config')+1] :
+          JSON.parse(fs.readFileSync(args[project+1])).extends
+        return {status:fs.readFileSync(file,'utf8').includes('broken')?1:0,stdout:''}
+      }
+    `)
+    for (const bad of [false,true]) {
+      put(config,py?(bad?'[broken':'line-length = 88'):(bad?'{"compilerOptions":{"target":"broken"}}':'{}'))
+      git('add','.')
+      const result=require('node:child_process').spawnSync(process.execPath,
+        ['--require',path.join(dir,'double.cjs'),path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+      assert.equal(result.status,bad?1:0,lang+' '+feature+' '+result.stderr)
+      if (bad) assert.match(result.stderr,/execution failed/)
+    }
+  }
+})
