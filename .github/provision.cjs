@@ -247,7 +247,7 @@ function loadManaged(dir,run) {
   return {previous,target,read,old}
 }
 
-function provision(dir,name,choices,run,allowDownloads=false) {
+function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) {
   const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
   if (typeof name!=='string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name)) throw Error('Supply a project slug.')
@@ -390,7 +390,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
     try {
       for (const [file,text] of Object.entries(files))
         if (file!==policy && file!==receipt) replace(file,text)
-      for (const args of restore) command(dir,...args)
+      if (!prepareOnly) for (const args of restore) command(dir,...args)
       for (const {folder,marker,identity} of environments) {
         if (!fs.lstatSync(target(folder),{throwIfNoEntry:false})?.isDirectory()) continue
         if (read(marker)===null) fs.writeFileSync(target(marker),identity,{flag:'wx'})
@@ -434,7 +434,7 @@ if (require.main===module) {
     }
     const input=JSON.parse(fs.readFileSync(0,'utf8'))
     provision(process.cwd(),process.argv[2],input,run,
-      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes')
+      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes',process.argv[3]==='--prepare')
   } catch (e) {
     console.error(e instanceof SyntaxError || e.code ? 'Check tooling choices, file access and the saved records.' : e.message)
     process.exitCode=1
