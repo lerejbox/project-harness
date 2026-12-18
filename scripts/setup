@@ -1343,7 +1343,8 @@ start_new_project() {
     while IFS= read -r record; do records+=("$record"); done <<< "$managed"
   fi
   for record in .github/harness-version "$choices_file" .github/workflows/check.yml scripts/setup \
-      .github/door{.cjs,-event.cjs,.test.cjs,.test.sh} "${records[@]}"; do
+      .github/door{.cjs,-event.cjs,-snapshot.cjs,-review.cjs} \
+      .github/door{.test.cjs,-snapshot.test.cjs,.test.sh} "${records[@]}"; do
     (set -o pipefail
      git show "$sha:$record" 2>/dev/null | cmp -s - "$record") ||
       die "The initial commit lacks the expected $record. Inspect Git ignore rules and the commit. Nothing was pushed."
