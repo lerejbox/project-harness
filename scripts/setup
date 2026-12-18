@@ -1132,16 +1132,43 @@ validate_policy() {
   }
 }
 
+load_installer() {
+  load_release
+  [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
+    die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
+}
+
+# The terminal writes prompts to stderr. Only an approved plan reaches stdout.
+run_wizard() {
+  local answers row key value code
+  answers=$(node "$template_dir/.github/setup-wizard.cjs" "$mode" "$release" "$@") || {
+    code=$?
+    [ "$code" = 2 ] && exit 2
+    die "Cannot load the setup wizard. Check Node.js and the selected release."
+  }
+  [ -n "$answers" ] || die "The wizard returned no choices."
+  while IFS= read -r row; do
+    key=${row%%=*}
+    value=${row#*=}
+    case "$key" in
+      name|description|agents|skills|requested_policy|pre_commit|required_checks|dependabot|one_way_doors|auto_merge)
+        printf -v "$key" '%s' "$value" ;;
+      reviewer_claude|reviewer_codex) reviewer_changes+=("${key#reviewer_}=$value") ;;
+      *) die "Unexpected wizard output. Check the selected release." ;;
+    esac
+  done <<< "$answers"
+  validate_selection
+  validate_policy
+  tooling_policy=$requested_policy
+  wizard=yes
+}
+
 install_release() {
   local commit skill
   local exclude=(':(exclude)README.md')
   for skill in grill retro maintain; do
     selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
   done
-  load_release
-  [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
-    die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
-  [ -z "$requested_policy" ] || validate_policy
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   (set -o pipefail
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
@@ -1193,12 +1220,21 @@ start_new_project() {
   validate_selection
   repo=$(basename "$PWD")
   before_repo=true
+  if ! $assume_yes && [ "$scripted" = no ]; then
+    load_installer
+    run_wizard "$repo" "" "$branch"
+    check_hook_path
+  fi
   ask_choices
   before_repo=false
   check_language_prerequisites
   git var GIT_AUTHOR_IDENT >/dev/null 2>&1 && git var GIT_COMMITTER_IDENT >/dev/null 2>&1 ||
     die "Configure your Git identity for author and committer before installing."
   say "Installing $template_repo $release."
+  if [ "$wizard" = no ]; then
+    load_installer
+    [ -z "$requested_policy" ] || validate_policy
+  fi
   install_release
   apply_choices
   say "Committing the initial project."
@@ -1303,9 +1339,24 @@ finish() {
 
 # --- Main ------------------------------------------------------------------------------
 
+check_hook_path() {
+  local hook_path
+  hook_path=$(git config --get core.hooksPath) || [ "$?" = 1 ] || die "Cannot inspect core.hooksPath."
+  case "$pre_commit:$hook_path" in
+    yes:|yes:.githooks|no:) ;;
+    *) hook_status=unsupported
+       die "Review the existing core.hooksPath before changing pre-commit activation." ;;
+  esac
+}
+
+wizard=no scripted=no
 agents="" skills="" pre_commit="" requested_policy=""
 mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
+  case "$1" in
+    --new|--release|--capabilities|--capabilities=2) ;;
+    *) scripted=yes ;;
+  esac
   case "$1" in
     --new) mode=new ;;
     --capabilities|--capabilities=2)
@@ -1414,12 +1465,7 @@ if [ -n "$requested_policy" ] && [ "$mode" = reconfigure ]; then
   validate_policy
 fi
 if [ "$mode" = new ] || [ -n "$release" ]; then
-  hook_path=$(git config --get core.hooksPath) || [ "$?" = 1 ] || die "Cannot inspect core.hooksPath."
-  case "$pre_commit:$hook_path" in
-    yes:|yes:.githooks|no:) ;;
-    *) hook_status=unsupported
-       die "Review the existing core.hooksPath before changing pre-commit activation." ;;
-  esac
+  check_hook_path
 fi
 case "$mode" in
   new) start_new_project "$requested_policy" ;;
