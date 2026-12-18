@@ -39,7 +39,7 @@ Two places that should agree and don't. Read the docs in the order they are acte
 
 ### Harness text
 
-Follow `.agents/skills/writing-for-agents/SKILL.md`, then apply its Precision and Pruning rules across every harness file (`.github/harness-paths`), not only the hot spots. Use the harness issue template for findings you file here.
+Follow `.agents/skills/writing-for-agents/SKILL.md`, then apply its Precision and Pruning rules across every harness file (`.github/harness-paths`), not only the hot spots.
 
 ### Issue hygiene
 
@@ -74,7 +74,7 @@ A wrong answer, a path through more files than the answer needed, or a guess is 
 
 ## 3. Act on each finding
 
-Apply [what warrants work](../../../docs/agents/issue-tracker.md#what-warrants-work) to each finding and proposed to-do. Report excluded findings to the user. For those that qualify, take what **misleads** first, then what is **missing**, then what is **heavy**. Keep the architecture exclusions in step 2. Settle at most 5 per run, worst first.
+Apply [what warrants work](../../../docs/agents/issue-tracker.md#what-warrants-work) to each finding and proposed to-do. For those that qualify, take what **misleads** first, then what is **missing**, then what is **heavy**. Keep the architecture exclusions in step 2. Settle at most 5 per run, worst first.
 
 - **It needs the user** when it is a one-way door, it changes what users see, removed code might have users outside the repo, or a doc and the code disagree with no clear right side. File the issue with the question, as `docs/agents/issue-tracker.md` describes for a decision.
 - **Otherwise it is yours.** File the issue. When settling is on, build it: one finding at a time, each in a fresh sub-agent that follows `.agents/skills/implement/SKILL.md` on its own branch and pull request. For an architecture candidate, follow [DESIGN-IT-TWICE.md](DESIGN-IT-TWICE.md) first. A candidate whose files overlap an open pull request from this pass waits for the next run.

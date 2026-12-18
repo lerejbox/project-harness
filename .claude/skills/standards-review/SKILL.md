@@ -19,7 +19,7 @@ Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs
 
 Capture the diff command once: `git diff <fixed-point>...<head>` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
-That diff covers committed work only. If `git status --short` shows uncommitted changes, tell the user they are excluded from this review.
+Review a clean local branch. If the working tree has uncommitted changes, stop and report them before reserving a round.
 
 If the diff fails or is empty, tell the user and stop.
 
@@ -57,9 +57,9 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
-**During implementation**, before launching any reviewer, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
+**Before launching any reviewer**, including a standalone branch review, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
 
-Keep the reported count for [Finish](../implement/SKILL.md#finish). On exit 3 launch nothing, keep unreviewed changes local and report the limit and outstanding work. Stop on any other error. Only with explicit user approval at the limit, repeat the reservation with `--extra-rounds TOTAL`, the cumulative extra rounds approved for this branch. Record the approval and total in the PR.
+Keep the reported count for [Finish](../implement/SKILL.md#finish). On exit 3 launch nothing, keep unreviewed changes local and report the limit and outstanding work. Stop on any other error. Only with explicit user approval at the limit, repeat the reservation with `--extra-rounds TOTAL`, the cumulative extra rounds approved for this branch. For PR evidence follow [PR.md](../implement/PR.md#evidence).
 
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 

@@ -14,11 +14,11 @@ Choosing between a to-do, a sub-issue and a related issue is your call. A small 
 
 ## What warrants work
 
-Explicit user requests are exempt. You can advise against one but must keep it. For each review finding, issue you propose and individual to-do you add, name the trigger and consequence. Apply the first matching rating.
+Rate each review finding, issue you propose and individual to-do you add by its trigger and consequence. Apply the first matching rating. Always carry out explicit user requests regardless of rating. You may advise against them.
 
 - **Always** — A specific trigger can lose data, expose secrets, cause a security failure or let a check or review pass incorrectly. A rare trigger counts.
 - **Normal use** — Show how ordinary use breaks a feature, misses an agreed requirement, violates a hard documented rule, blocks or noticeably slows work, or leads a reader to take the wrong action.
-- **Report only** — Everything else, including preferences and unusual inputs that stop safely with a clear message. Tell the user why. Leave it out of fixes, issues and to-dos.
+- **Report only** — Everything else, including preferences and unusual inputs that stop safely with a clear message. Tell the user why. Omit agent-proposed fixes, issues and to-dos at this rating.
 
 For **Always** and **Normal use**, act subject to the required approvals and checks.
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
+# --begin-round exits 0 for a reservation alone. The remaining description applies to --agent.
 # Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
 # Example: bash scripts/bug-review --agent codex --model gpt-6.3-astra --effort medium origin/main
 # Each run is one attempt, stopped after 15 minutes.
-# --begin-round reserves the pinned head for all reviewers without launching one.
-# Both modes exit 3 at the branch limit. A reservation alone is no review evidence.
+# Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
 # The last line names the reviewer, its version and the finding count, for the pull request body.
 set -u
 usage() {
@@ -12,35 +12,39 @@ usage() {
   exit 2
 }
 
-stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
+# Both modes exit 3 when the local branch has no review rounds left.
+round_error() { printf 'bug-review: %s\n' "$1" >&2; exit 1; }
+extra_pattern='[1-9][0-9]{0,8}'
 
 # Keep one local history per branch, even across linked worktrees. Lock the
 # read and append together so two launches cannot spend the last round twice.
 review_round() (
-  local head=$1 extra=${2:-0} branch dir key log reviewed count=0 seen=no allowed=4
-  branch=$(git symbolic-ref -q HEAD) || stop "start the review on a branch."
-  dir=$(git rev-parse --path-format=absolute --git-common-dir) || stop "cannot find Git metadata."
-  key=$(printf '%s\n' "$branch" | git hash-object --stdin) || stop "cannot identify the branch."
+  local head=$1 extra=${2:-0} branch dir key log reviewed count=0 seen=no
+  local initial=4 allowed
+  allowed=$initial
+  branch=$(git symbolic-ref -q HEAD) || round_error "start the review on a branch."
+  dir=$(git rev-parse --path-format=absolute --git-common-dir) || round_error "cannot find Git metadata."
+  key=$(printf '%s\n' "$branch" | git hash-object --stdin) || round_error "cannot identify the branch."
   log="$dir/review-rounds-$key"
-  mkdir "$log.lock" || stop "review history busy. Check $log.lock before retrying."
+  mkdir "$log.lock" || round_error "review history busy. Check $log.lock before retrying."
   trap 'rmdir "$log.lock"' EXIT
-  touch "$log" && [ -f "$log" ] || stop "cannot open review history."
+  touch "$log" && [ -f "$log" ] || round_error "cannot open review history."
   while IFS= read -r reviewed; do
-    if [[ $reviewed =~ ^\+([1-9][0-9]{0,8})$ ]]; then
-      (( count == allowed && 4 + BASH_REMATCH[1] > allowed )) || stop "invalid round extension."
-      allowed=$((4 + BASH_REMATCH[1]))
+    if [[ $reviewed =~ ^\+($extra_pattern)$ ]]; then
+      (( count == allowed && initial + BASH_REMATCH[1] > allowed )) || round_error "invalid round extension."
+      allowed=$((initial + BASH_REMATCH[1]))
       continue
     fi
-    [[ $reviewed =~ ^[0-9a-f]+$ && ${#reviewed} = ${#head} ]] || stop "invalid review history."
+    [[ $reviewed =~ ^[0-9a-f]+$ && ${#reviewed} = ${#head} ]] || round_error "invalid review history."
     [ "$reviewed" != "$head" ] || seen=yes
     count=$((count + 1))
-  done < "$log" || stop "cannot read review history."
-  [[ -z $reviewed && $count -le $allowed ]] || stop "incomplete review history."
+  done < "$log" || round_error "cannot read review history."
+  [[ -z $reviewed && $count -le $allowed ]] || round_error "incomplete review history."
   # TOTAL is cumulative. Replaying a command cannot multiply an approval.
-  if (( 4 + extra > allowed )); then
-    (( count == allowed )) || stop "use the remaining rounds before extending the limit."
-    printf '+%s\n' "$extra" >> "$log" || stop "cannot save round extension."
-    allowed=$((4 + extra))
+  if (( initial + extra > allowed )); then
+    (( count == allowed )) || round_error "use the remaining rounds before extending the limit."
+    printf '+%s\n' "$extra" >> "$log" || round_error "cannot save round extension."
+    allowed=$((initial + extra))
   fi
   if [ "$seen" = yes ]; then
     echo "round $count of $allowed (already counted)"
@@ -50,17 +54,17 @@ review_round() (
     echo "bug-review: review limit reached on ${branch#refs/heads/}. Keep unreviewed changes local." >&2
     exit 3
   fi
-  printf '%s\n' "$head" >> "$log" || stop "cannot save review history."
+  printf '%s\n' "$head" >> "$log" || round_error "cannot save review history."
   echo "round $((count + 1)) of $allowed"
 )
 
 state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal; }
 if [ "${1:-}" = --begin-round ]; then
   if [ "$#" -ne 2 ]; then
-    [[ $# -eq 4 && $3 = --extra-rounds && $4 =~ ^[1-9][0-9]{0,8}$ ]] || usage
+    [[ $# -eq 4 && $3 = --extra-rounds && $4 =~ ^$extra_pattern$ ]] || usage
   fi
-  before=$(state) || stop "could not inspect the working tree."
-  [[ $before != *$'\n'* && $before = "$2" ]] || stop "expected the pinned head and a clean tree."
+  before=$(state) || round_error "could not inspect the working tree."
+  [[ $before != *$'\n'* && $before = "$2" ]] || round_error "expected the pinned head and a clean tree."
   review_round "$before" "${4:-0}"
   exit $?
 fi
@@ -78,6 +82,8 @@ if [ "$#" -eq 5 ] && [ "$agent" = codex ]; then
 fi
 [[ $# -eq 1 && -n $1 && $1 != -* ]] || usage
 base=$1
+
+stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
 
 case $agent in
   claude | codex) command -v "$agent" >/dev/null 2>&1 || stop "$agent is not installed, so no review ran." ;;
@@ -218,8 +224,8 @@ review_md="$(git rev-parse --show-toplevel)/REVIEW.md"
 scope=$(cat "$review_md") && [ -n "$scope" ] || stop "could not read review instructions."
 before=$(state) || stop "could not inspect the working tree."
 [[ $before != *$'\n'* ]] || stop "review requires a clean working tree. Preserve pending work before reviewing."
-review_round "$before" >/dev/null || exit $?
 # The review and its version lookup share one deadline.
+review_round "$before" >/dev/null || exit $?
 SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."
