@@ -98,12 +98,13 @@ async function edit(n) {
   }
   if (n === 4) {
     section('4', 'Language and checks')
-    const defaults = cfg.languages && selectedLanguages().length ? cfg.features : [0, 1, 2, 3]
+    const defaults = cfg.features ?? [0, 1, 2, 3]
     cfg.languages = await choose('Choose one', languages, cfg.languages ?? [3])
     const lang = cfg.languages[0]
     cfg.boundaries = cfg.boundaries.filter(l => selectedLanguages().includes(l))
     if (lang === 3) {
-      cfg.features = []
+      cfg.features = defaults
+      cfg.commit = false
     } else {
       const options = features.map(([name, python, ts]) => [name, lang === 2 ? python + ' and ' + ts : (lang === 0 ? python : ts)])
       line('\n  Choose the checks to run in CI. Only selected tools are installed.')
@@ -236,7 +237,12 @@ async function main() {
     display('   One-way doors', cfg.doors)
     if (cfg.features.length || cfg.boundaries.length) {
       display('   Run checks', cfg.commit ? 'Before commits and in CI' : 'In CI')
-      line('  Setup will download the selected tools and their dependencies.')
+      if (selectedLanguages().length) line('  Setup will download the selected tools and their dependencies.')
+      else {
+        line('  No language tools will be installed now.')
+        line('  CI will fail when it detects Python or TypeScript application files.')
+        line('  Rerun setup to configure the selected checks.')
+      }
     }
     line()
     if (cfg.protections.includes(1)) {
