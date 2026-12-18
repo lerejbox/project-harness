@@ -503,6 +503,21 @@ test('boundaries install only selected settings and retire unchanged files on op
   assert.deepEqual(fs.readdirSync(dir),before)
 })
 
+test('concurrent baseline edits during restore stop publication and survive rollback',t=>{
+  const {dir,apply,read,selected,run,edits}=reviewedCycles(t)
+  const receipt=read('.github/tooling-files.json')
+  const choices=read('.github/tooling.json')
+  const file='.dependency-cruiser-known-violations.json'
+  const concurrent=edits[file].replace('a.ts','c.ts')
+  assert.throws(()=>apply({...selected,commit:true},(cwd,tool,args)=>{
+    if (args[0]==='ci') fs.writeFileSync(path.join(dir,file),concurrent)
+    return run(cwd,tool,args)
+  }),/concurrent.*known-violations/)
+  assert.equal(read(file),concurrent)
+  assert.equal(read('.github/tooling-files.json'),receipt)
+  assert.equal(read('.github/tooling.json'),choices)
+})
+
 test('boundary opt-out keeps edited baselines through partial and repeated Off and reactivation',t=>{
   const {dir,apply,read,selected,edits}=reviewedCycles(t)
   const off=policy(selected.languages)
