@@ -49,7 +49,10 @@ function eventDigest(gh, repo, pr) {
 }
 
 function identity(gh, repo, pr) {
-  const p = gh('api', 'repos/' + repo + '/pulls/' + pr)
+  return pullIdentity(gh('api', 'repos/' + repo + '/pulls/' + pr), repo, pr)
+}
+
+function pullIdentity(p, repo, pr) {
   const { state, draft, head: { sha: head }, base: { ref: base, sha: tip } } = p
   if (p.number !== pr || p.base.repo.full_name !== repo || state !== 'open' ||
       typeof draft !== 'boolean' || !Array.isArray(p.labels) ||
@@ -74,13 +77,15 @@ function openPulls(run) {
   const repo = repository(gh)
   const pages = gh('api', 'repos/' + repo + '/pulls?state=open&per_page=100', '--paginate', '--slurp')
   if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) throw Error('incomplete PR list')
-  const open = new Set()
-  for (const {number, state, base} of pages.flat()) {
-    if (!Number.isSafeInteger(number) || number < 1 || open.has(number) ||
-        state !== 'open' || base.repo.full_name !== repo) throw Error('invalid open PR')
-    open.add(number)
+  const open = new Map()
+  for (const pull of pages.flat()) {
+    const pr = pull.number
+    if (!Number.isSafeInteger(pr) || pr < 1 || open.has(pr)) throw Error('invalid open PR')
+    const { head, base, tip, labels, author, draft } = pullIdentity(pull, repo, pr)
+    const generation = eventDigest(gh, repo, pr)
+    open.set(pr, JSON.stringify([repo, author, head, base, tip, draft, labels, generation]))
   }
-  return [...open]
+  return open
 }
 
 function snapshot(pr, implementers, run) {

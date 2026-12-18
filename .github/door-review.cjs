@@ -31,15 +31,19 @@ function runReview([action, target, ...ids], read, load) {
 }
 
 async function watch(run, notify, pause) {
+  let previous
   do {
-    notify(openPulls(run))
-  } while (await pause())
+    const open = openPulls(run)
+    const changed = [...open.keys()].filter(pr => previous?.get(pr) !== open.get(pr))
+    if (!previous || changed.length) notify(changed)
+    previous = open
+  } while (await pause(previous.size))
 }
 
 async function main(argv) {
   if (argv.length === 1 && argv[0] === 'watch') {
     return watch(run, review => console.log(JSON.stringify({ review })),
-      () => require('node:timers/promises').setTimeout(60000, true))
+      count => require('node:timers/promises').setTimeout(Math.max(60000, count * 3000), true))
   }
   const result = runReview(argv,
     (pr, ids) => snapshot(pr, ids, run),
