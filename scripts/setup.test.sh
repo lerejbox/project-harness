@@ -208,6 +208,7 @@ if [[ "$out" = *private-diagnostic* ]] || ! grep -q 'label.*write access' <<< "$
 fi
 out=$(new_project optout --required-checks no --dependabot no --pre-commit no) || fail "declined pre-commit setup failed"
 opt="$work/optout"
+(cd "$opt" && bash scripts/check >/dev/null 2>&1) || fail "local checks rejected the saved pre-commit opt-out"
 grep -qx 'pre_commit=no' "$opt/.github/harness-choices" &&
   [ "$(git -C "$opt" config --get core.hooksPath)" != .githooks ] ||
   fail "pre-commit opt-out was lost"
