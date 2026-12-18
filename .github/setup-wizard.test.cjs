@@ -26,3 +26,19 @@ test('one approval produces an explicit, editable plan for a new project', () =>
   assert.deepEqual(policy.boundaries ?? [], [])
   assert.equal(policy.commit, false)
 })
+
+test('Advanced picks boundaries by language and reviewers by agent', () => {
+  const r = choose(['', 'Read documents.', '3', '1,3', '3', '2 4', '1 2', 'a',
+    '2', 'yes', '', 'model-one:high', 'Publish an invoice', 'yes'])
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stderr, /Advanced[\s\S]*TypeScript[\s\S]*model-one:high/)
+  assert.match(r.stdout, /^skills=grill,maintain$/m)
+  assert.match(r.stdout, /^reviewer_claude=session$/m)
+  assert.match(r.stdout, /^reviewer_codex=model-one:high$/m)
+  assert.match(r.stdout, /^one_way_doors=Publish an invoice$/m)
+  const p = JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1])
+  assert.deepEqual(p.languages, ['python', 'typescript'])
+  assert.deepEqual(p.features, {format: false, lint: true, types: false, tests: true})
+  assert.deepEqual(p.boundaries, ['typescript'])
+  assert.equal(p.commit, true)
+})
