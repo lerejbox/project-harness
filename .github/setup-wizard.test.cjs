@@ -57,6 +57,18 @@ test('one approval produces an explicit, editable plan for a new project', () =>
   assert.equal(policy.commit, false)
 })
 
+test('the three optional skills can each be selected independently', () => {
+  for (const [answer, expected] of [
+    ['', 'none'], ['1', 'grill'], ['2', 'retro'], ['3', 'maintain'],
+    ['1 2', 'grill,retro'], ['1 3', 'grill,maintain'], ['2 3', 'retro,maintain'],
+    ['all', 'grill,retro,maintain']
+  ]) {
+    const r = choose(['', 'Keep notes.', '3', answer, '4', '', 'yes'])
+    assert.equal(r.status, 0, r.stderr)
+    assert.deepEqual(r.stdout.match(/^skills=.*$/gm), ['skills=' + expected])
+  }
+})
+
 test('Decide later installs nothing and CI flags newly committed Python or TypeScript', t => {
   const fs = require('node:fs')
   const path = require('node:path')
