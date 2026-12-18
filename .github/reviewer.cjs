@@ -68,10 +68,15 @@ const confirm = {
     let status = 'verified'
     for (const [key, expected] of Object.entries({ model, effort })) {
       const actual = observed[key]
+      for (const value of [expected, actual]) {
+        if (value != null && (typeof value !== 'string' || !value || value.trim() !== value)) {
+          throw Error('Invalid reviewer launch evidence for ' + key + '.')
+        }
+      }
       if (expected == null || actual == null) {
         if (choice.model) throw Error('Missing reviewer launch evidence.')
         status = 'unverified'
-      } else if (typeof expected !== 'string' || !expected.trim() || actual !== expected) {
+      } else if (actual !== expected) {
         throw Error('Reviewer launch mismatch for ' + key + '.')
       }
     }
