@@ -445,6 +445,27 @@ test('a saved policy cannot authorize replacing an unrelated local environment',
   }
 })
 
+test('a mixed install retries after Python succeeds and npm fails',t=>{
+  const {dir,apply,run,read}=fixture(t)
+  const both=policy(['python','typescript'],'format')
+  let fail=true
+  function install(cwd,tool,args) {
+    if (args[0]==='sync') {
+      fs.mkdirSync(path.join(cwd,'.venv'),{recursive:true})
+      fs.writeFileSync(path.join(cwd,'.venv','python'),'installed')
+    }
+    if (args[0]==='ci' && fail) return 1
+    return run(cwd,tool,args)
+  }
+  assert.throws(()=>apply(both,install),/npm ci/)
+  assert.equal(read('.venv/python'),'installed')
+  assert.equal(fs.existsSync(path.join(dir,'.github/tooling.json')),false)
+  fail=false
+  apply(both,install)
+  assert.deepEqual(JSON.parse(read('.github/tooling.json')),both)
+  assert.match(read('package.json'),/prettier/)
+})
+
 test('128 policies prepare exactly the requested direct dependencies and settings',t=>{
   for (const languages of [[],['python'],['typescript'],['typescript','python']]) {
     for (const commit of [false,true]) for (let mask=0;mask<16;mask++) {
