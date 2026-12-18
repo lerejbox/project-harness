@@ -110,9 +110,9 @@ format_review() {
   ' "$paths" -) || stop "could not parse the review."
   case $count in
     scope) stop "incomplete review: the documentation-only claim conflicts with the changed paths:"$'\n'"$answer" ;;
-    incomplete) stop "incomplete review: the review returned neither findings nor \"(none)\" for the full scope:"$'\n'"$answer" ;;
+    incomplete) stop "incomplete review: the report does not cover the full scope."$'\n'"$answer" ;;
     contradictory) stop "contradictory review:"$'\n'"$answer" ;;
-    format) stop "unrecognized report format: the review returned neither findings nor \"(none)\" in a complete report:"$'\n'"$answer" ;;
+    format) stop "unrecognized report format:"$'\n'"$answer" ;;
     *) [[ $count =~ ^[0-9]+$ ]] || stop "could not determine the finding count." ;;
   esac
   printf '%s\n' "$answer"
