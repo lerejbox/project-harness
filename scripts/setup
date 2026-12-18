@@ -319,7 +319,7 @@ has_protections() {
 }
 
 set_required_checks() {
-  [ "$required_checks" = yes ] || return 0
+  [ "$required_checks" = yes ] || { say "Branch protection unchanged and unverified."; return 0; }
   local default_branch rulesets required
   default_branch=$(gh api 'repos/{owner}/{repo}' --jq .default_branch) || die "Cannot determine the default branch."
   [ -n "$default_branch" ] || die "No default branch."
@@ -926,6 +926,33 @@ install_release() {
     die "Cannot record the release."
 }
 
+first_check() {
+  local sha=$1 id endpoint row expected jobs deadline
+  # A lost POST response is ambiguous. Never dispatch again or guess from a run list.
+  id=$(actions_api 'repos/{owner}/{repo}/actions/workflows/check.yml/dispatches' \
+    -X POST -f "ref=$branch" --jq .workflow_run_id 2>/dev/null) &&
+    [[ "$id" =~ ^[1-9][0-9]*$ ]] ||
+    die "Check dispatch unconfirmed for $sha. Inspect Actions before retrying. Branch protection is unverified."
+  endpoint="repos/{owner}/{repo}/actions/runs/$id"
+  expected="$id workflow_dispatch .github/workflows/check.yml $branch $sha"
+  deadline=$((SECONDS + 1200))
+  say "Waiting for Check run $id on $sha."
+  while :; do
+    row=$(actions_api "$endpoint" --jq '[.id,.event,.path,.head_branch,.head_sha,.status,(.conclusion // "-"),.run_attempt] | map(tostring) | join(" ")' 2>/dev/null) ||
+      die "Cannot read Check run $id. Inspect Actions and your permissions."
+    case "$row" in
+      "$expected completed success 1") break ;;
+      "$expected queued - 1"|"$expected in_progress - 1"|"$expected waiting - 1"|"$expected pending - 1"|"$expected requested - 1")
+        [ "$SECONDS" -lt "$deadline" ] || die "Check run $id is still pending after 20 minutes."
+        sleep 5 ;;
+      *) die "Check run $id failed or does not match the first dispatch on $sha. Inspect Actions." ;;
+    esac
+  done
+  jobs=$(actions_api "$endpoint/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | join(" ")' 2>/dev/null) &&
+    [ "$jobs" = "Check success" ] || die "Check run $id has no confirmed successful Check job."
+  say "Check run $id passed on $sha."
+}
+
 start_new_project() {
   require_empty_clone
   repo=$(basename "$PWD")
@@ -937,9 +964,14 @@ start_new_project() {
   install_release
   apply_choices
   git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
-  git push -q -u origin "HEAD:refs/heads/$branch" || die "could not push the setup."
+  local sha
+  sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
+  git push -q -u origin "$sha:refs/heads/$branch" || die "could not push the setup."
+  recovery="The initial push completed. Verify branch protection before accepting changes."
+  first_check "$sha"
   git remote set-head origin "$branch" || die "Cannot set the local origin HEAD."
   set_required_checks
+  recovery=""
   verify
   finish
 }
