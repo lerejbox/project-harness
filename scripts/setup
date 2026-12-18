@@ -234,7 +234,10 @@ add_line_to_section() { # file, heading, line
 
 remove_line() { grep -vxF -- "$2" "$1" | replace_file "$1"; }
 
-create_label() { gh label create "$1" --force >/dev/null || die "could not create the $1 label (gh's error is above)."; }
+create_label() {
+  gh label create "$1" --force >/dev/null 2>&1 ||
+    die "Cannot create the $1 label. Check write access to Issues and retry."
+}
 
 # --- Choices ---------------------------------------------------------------------------
 
