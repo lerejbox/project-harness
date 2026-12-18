@@ -103,6 +103,11 @@ fi
 
 for test_file in .claude/hooks/*.test.sh .github/*.test.sh scripts/*.test.sh; do
   [ -f "$test_file" ] || continue
+  # Setup fixtures repeat the template's suites. Keep new or changed project tests.
+  if [[ ${HARNESS_SETUP_TESTING:-} == 1 && -n ${HARNESS_TEMPLATE_DIR:-} ]] &&
+     cmp -s "$HARNESS_TEMPLATE_DIR/$test_file" "$test_file"; then
+    continue
+  fi
   bash "$test_file" || problem "$test_file failed. The cases above say what the script should have done."
 done
 
