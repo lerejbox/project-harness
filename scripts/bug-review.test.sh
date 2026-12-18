@@ -31,14 +31,15 @@ done)
 # Each stub logs its arguments, one per line; STUB says what it returns.
 mkdir -p "$work/claude" "$work/codex" "$work/timer"
 for stub in "$work/claude/claude" "$work/codex/codex"; do
-  cat > "$stub" <<'STUB'
+  cat > "$stub" <<'STUB' || exit 1
 #!/usr/bin/env bash
+: > "$STUB_LOG.started" || exit 1
 if [[ $1 != --version && $STUB == moving ]]; then
   git update-ref refs/remotes/origin/main HEAD^ || exit 1
 fi
 STUB
 done
-cat >> "$work/claude/claude" <<'STUB'
+cat >> "$work/claude/claude" <<'STUB' || exit 1
 [ "$1" = --version ] && { echo "${TEST_VERSION:-2.1.345} (Claude Code)"; exit 0; }
 { printf '%s\n' "$@"; echo "MSYS_NO_PATHCONV=${MSYS_NO_PATHCONV:-}"; } > "$STUB_LOG.claude"
 echo "${CLAUDE_CODE_GIT_BASH_PATH:-}" > "$STUB_LOG.bash"
@@ -71,7 +72,7 @@ case "$STUB" in
   slow) "$REAL_SLEEP" 3; result "$ran" '(none)' ;;
 esac
 STUB
-cat >> "$work/codex/codex" <<'STUB'
+cat >> "$work/codex/codex" <<'STUB' || exit 1
 [ "$1" = --version ] && { echo "codex-cli 0.177.4"; exit 0; }
 printf '%s\n' "$@" > "$STUB_LOG.codex"
 {
@@ -416,6 +417,32 @@ done < "$work/args.sleep"
 
 # A fixed point is required: the default target is empty once the branch is pushed.
 out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude 2>&1) && problem "with no fixed point, it exited 0: $out"
+
+revision() {
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
+}
+
+# An independent launch reserved one commit, then another arrived before Bug started.
+git -C "$repo" switch -q -c moved || exit 1
+reserved=$(git -C "$repo" rev-parse HEAD) || exit 1
+(cd "$repo" && "$BASH" "$script" --begin-round "$reserved") || exit 1
+revision newer
+for agent in claude codex; do
+  STUB_LOG="$work/moved-$agent" BUG_REVIEW_HEAD="$reserved" expect "$agent" nonzero none 'expected the pinned head'
+  [ ! -e "$work/moved-$agent.started" ] || problem "$agent started for a different head"
+done
+
+# One branch shares four distinct reviewed commits across providers.
+git -C "$repo" switch -q -c rounds || exit 1
+for agent in codex claude codex claude; do
+  revision change
+  current=$(git -C "$repo" rev-parse HEAD) || exit 1
+  BUG_REVIEW_HEAD="$current" expect "$agent" 0 none 'no findings.'
+done
+expect codex 0 none 'no findings.'
+revision fifth
+out=$(cd "$repo" && PATH="$work/codex:$bare_path" STUB=none STUB_LOG="$work/fifth" "$BASH" "$script" --agent codex main 2>&1)
+[ "$?" -eq 3 ] && [ ! -e "$work/fifth.started" ] || problem "expected to stop before reviewing a fifth commit, got $out"
 
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
