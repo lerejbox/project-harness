@@ -14,19 +14,40 @@ const pull = {
 }
 
 const file = 'docs/agents/one-way-doors.md'
-test('the active session sees every open PR, including unlinked drafts beyond page one', async () => {
-  const notices = []
-  const run = (command, args) => {
+function github(pages, events = () => [[]]) {
+  return (command, args) => {
     assert.equal(command, 'gh')
     if (args.join(' ') === 'repo view --json nameWithOwner') return JSON.stringify({ nameWithOwner: repo })
     if (args.join(' ') === 'api repos/org/project/pulls?state=open&per_page=100 --paginate --slurp') {
-      return JSON.stringify([[{ ...pull, number: 5, draft: false }], [pull]])
+      return JSON.stringify(pages())
     }
-    if (/^api repos\/org\/project\/issues\/(5|7)\/events --paginate --slurp$/.test(args.join(' '))) return '[[]]'
+    const history = /^api repos\/org\/project\/issues\/(\d+)\/events --paginate --slurp$/.exec(args.join(' '))
+    if (history) return JSON.stringify(events(Number(history[1])))
     assert.fail('unexpected GitHub request')
   }
+}
+
+test('the active session sees every open PR, including unlinked drafts beyond page one', async () => {
+  const notices = []
+  const run = github(() => [[{ ...pull, number: 5, draft: false }], [pull]])
   await watch(run, batch => notices.push(batch), async () => false)
   assert.deepEqual(notices, [[5, 7]])
+})
+
+test('only new and changed PRs need fresh review, even after restoring a label', async () => {
+  let tick = 0
+  const notices = []
+  const other = { ...pull, number: 5 }
+  const pages = () => [[other, {
+    ...pull,
+    head: tick < 2 ? pull.head : { ...pull.head, sha: 'e'.repeat(40) },
+    base: tick < 3 ? pull.base : { ...pull.base, sha: 'f'.repeat(40) }
+  }]]
+  const label = pull.labels[0]
+  const events = pr => pr === 7 && tick >= 4
+    ? [[{ id: 8, event: 'unlabeled', label }], [{ id: 9, event: 'labeled', label }]] : [[]]
+  await watch(github(pages, events), batch => notices.push([tick, batch]), async () => ++tick < 6)
+  assert.deepEqual(notices, [[0, [5, 7]], [2, [7]], [3, [7]], [4, [7]]])
 })
 
 function read({ first = pull, last = first, shallow = false, pages = [[]], later = pages, mode, paths = 'src/a\0', harness = '' } = {}) {
