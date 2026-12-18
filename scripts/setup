@@ -1907,6 +1907,8 @@ if [ -n "$requested_policy" ] && [ "$mode" = reconfigure ]; then
   validate_policy
 fi
 if [ "$mode" = new ] || [ -n "$release" ]; then
+  # Fixed presets run uv in the prepared project and then in the installed clone.
+  export UV_PROJECT_ENVIRONMENT=.venv
   # The independent risk decision needs both labels even with manual merging.
   labels="$labels one-way-door two-way-door"
   check_hook_path
