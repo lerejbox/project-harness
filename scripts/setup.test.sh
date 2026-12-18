@@ -211,6 +211,11 @@ grep -qx 'pre_commit=no' "$opt/.github/harness-choices" &&
   [ "$(git -C "$opt" config --get core.hooksPath)" != .githooks ] ||
   fail "pre-commit opt-out was lost"
 
+out=$(cd "$opt" && bash scripts/setup --yes 2>&1) || fail "pre-commit rerun failed"
+grep -qx 'pre_commit=no' "$opt/.github/harness-choices" &&
+  [ "$(git -C "$opt" config --get core.hooksPath)" != .githooks ] ||
+  fail "rerun activated a declined hook"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
