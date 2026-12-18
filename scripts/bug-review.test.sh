@@ -127,6 +127,12 @@ expect() {
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
 
+expect_report() {
+  local agent=$1 report=$2 count=$3 label
+  case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
+  REPORT="$report" expect "$agent" 0 report "$report"$'\n'"bug-review: $label, $count."
+}
+
 # The same report covers the first diff and misses app.py in the second.
 docs=$(<"${script%/*}/../.github/bug-review-62.txt") || exit 1
 three='- `app.py:1` (important): Missing guard.
@@ -136,17 +142,15 @@ printf 'docs\n' > "$repo/README.md"
 git -C "$repo" add README.md
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m docs
 for agent in claude codex; do
-  case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
-  REPORT="$docs" expect "$agent" 0 report "$docs"$'\n'"bug-review: $label, no findings."
+  expect_report "$agent" "$docs" 'no findings'
 done
 
 printf 'x = 1\n' > "$repo/app.py"
 git -C "$repo" add app.py
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change
 for agent in claude codex; do
-  case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
   REPORT="$docs" expect "$agent" nonzero report 'incomplete review'
-  REPORT="$three" expect "$agent" 0 report "$three"$'\n'"bug-review: $label, 3 findings."
+  expect_report "$agent" "$three" '3 findings'
 done
 
 # A fetch during the review leaves only README.md ahead of origin/main.
@@ -176,9 +180,8 @@ git -C "$repo" add .
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m spaces
 report=${report%$'\n'}
 for agent in claude codex; do
-  case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
-  REPORT="$report" expect "$agent" 0 report "$report"$'\n'"bug-review: $label, 7 findings."
-  REPORT='my long file.ts:1 (nit): wrong key.' expect "$agent" 0 report "$label, 1 finding."
+  expect_report "$agent" "$report" '7 findings'
+  expect_report "$agent" 'my long file.ts:1 (nit): wrong key.' '1 finding'
   REPORT='Perhaps app.py:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
   REPORT='my long fileXts:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
   REPORT='I skipped app.py:1 (nit): missing.' expect "$agent" nonzero report 'incomplete review'

@@ -8,7 +8,7 @@ stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report i
 
 # Both providers pass their verified answer here. Sourcing this file only defines the formatter.
 format_review() {
-  local reviewer=$1 answer=$2 count found paths=${3:-/dev/null}
+  local reviewer=$1 answer=$2 paths=$3 count found
   [ -n "$answer" ] || stop "the review returned nothing."
   count=$(printf '%s\n' "$answer" | awk '
     # The first input lists changed paths. Git quotes special characters,
@@ -101,8 +101,7 @@ format_review() {
       if (incomplete) print "incomplete"
       else if (conflict || clean > 1 || ((clean || summary) && findings)) print "contradictory"
       else if (unknown || (findings && document) || !(clean || summary || findings)) print "format"
-      else if (document && ARGV[1] != "/dev/null" &&
-               (total != 1 || !(substr(document, 2, length(document) - 2) in changed))) print "scope"
+      else if (document && (total != 1 || !(substr(document, 2, length(document) - 2) in changed))) print "scope"
       else print findings + 0
     }
   ' "$paths" -) || stop "could not parse the review."

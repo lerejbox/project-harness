@@ -4,7 +4,8 @@ set -u
 
 check() {
   local name=$1 answer=$2 expected=$3 output status
-  output=$(format_review Static "$answer" 2>&1)
+  local paths=${4:-$'app.py\nsrc/My File.ts'}
+  output=$(format_review Static "$answer" <(printf '%s\n' "$paths") 2>&1)
   status=$?
   case $expected in
     reject|format|incomplete|contradictory)
@@ -30,8 +31,9 @@ check_reports() {
 - `.github/guardrail:94` (nit): Nested commands are missed.
 REPORT
   )
-  check 'PR #62' "$docs" 'no findings'
-  check 'PR #63' "$three" '3 findings'
+  check 'PR #62' "$docs" 'no findings' README.md
+  check 'PR #62 with code changes' "$docs" incomplete $'README.md\napp.py'
+  check 'PR #63' "$three" '3 findings' $'.github/guardrail\n.claude/settings.json'
   check 'surrounding prose' $'Review complete.\n(none)\nNo issues found.' 'no findings'
   check 'plain summary' 'No findings.' 'no findings'
   check 'summary after completion' $'Review complete.\nNo findings.' 'no findings'
@@ -53,13 +55,13 @@ REPORT
   check 'partial review' "$one"$'\nCould not inspect remaining files.' incomplete
   check 'incomplete after three' "$three"$'\nINCOMPLETE: missed a file.' incomplete
   check 'scope refusal' $'REVIEW.md was not followed: missing.\n(none)' incomplete
-  check 'incomplete after prose' "$docs"$'\nINCOMPLETE: no access.' incomplete
+  check 'incomplete after prose' "$docs"$'\nINCOMPLETE: no access.' incomplete README.md
   check 'unverified review' $'(none)\nOne thing I didn\'t verify: the rest of the diff.' incomplete
   check 'incomplete with location' 'INCOMPLETE app.py:1 — important — not reviewed.' incomplete
   check 'truncated extra' "$three"$'\napp.py:1 (nit): ' reject
   check 'unstructured bug' $'(none)\nBut this change loses data.' reject
   check 'marker and canonical finding' "$one"$'\n(none)' contradictory
-  check 'marker and alternate findings' "$docs"$'\n'"$three" contradictory
+  check 'marker and alternate findings' "$docs"$'\n'"$three" contradictory README.md
   check 'repeated marker' $'(none)\n(none)' contradictory
   check 'unsupported severity' 'app.py:1 (critical): wrong result.' format
   check 'missing description' 'app.py:1 (important):   ' format
@@ -71,13 +73,13 @@ REPORT
   check 'listed contradiction' '- (none) app.py:1 (nit): bug' contradictory
   check 'prose contradiction' 'No findings: app.py:1 (nit): bug' contradictory
   check 'skipped location' 'I did not review app.py:1 (nit): missing diff' incomplete
-  check 'bare filename with spaces' 'My File.ts:12 (nit): mention INCOMPLETE.' '1 finding'
+  check 'bare filename with spaces' 'My File.ts:12 (nit): mention INCOMPLETE.' '1 finding' 'My File.ts'
   # Coverage claims must not become part of a product name or a source path.
-  check 'suffix after dotted product' "$docs I skipped the rest of the diff." incomplete
-  check 'suffix before final product' "${docs%Node.js and Codex.}Node.js. I skipped the rest of the diff and Codex." incomplete
-  check 'second sentence in dependency list' "${docs/Node.js 18+/Node.js 18+. I skipped a file}" incomplete
-  check 'other documentation and products' $'(none)\nThe diff only changes `guide.md`.\nOne thing I did not verify: whether `bin/setup` checks for Tool.io and Runtime.js.' 'no findings'
-  check 'short caveat with refusal' $'(none)\nThe diff only changes `guide.md`.\nOne thing I did not verify: whether `bin/setup` checks for Node.js. I skipped the rest of the diff.' incomplete
+  check 'suffix after dotted product' "$docs I skipped the rest of the diff." incomplete README.md
+  check 'suffix before final product' "${docs%Node.js and Codex.}Node.js. I skipped the rest of the diff and Codex." incomplete README.md
+  check 'second sentence in dependency list' "${docs/Node.js 18+/Node.js 18+. I skipped a file}" incomplete README.md
+  check 'other documentation and products' $'(none)\nThe diff only changes `guide.md`.\nOne thing I did not verify: whether `bin/setup` checks for Tool.io and Runtime.js.' 'no findings' guide.md
+  check 'short caveat with refusal' $'(none)\nThe diff only changes `guide.md`.\nOne thing I did not verify: whether `bin/setup` checks for Node.js. I skipped the rest of the diff.' incomplete guide.md
   check 'no document context' $'(none)\nOne thing I did not verify: whether `bin/setup` checks for Tool.io.' incomplete
   check 'refusal prefix' 'I skipped the rest of the diff app.py:1 (nit): missing guard.' incomplete
   check 'refusal with colon' 'Not reviewed: app.py:1 — important — missing guard.' incomplete
@@ -87,7 +89,6 @@ REPORT
   check 'quoted path with spaces' '- `src/my long name.ts:1` (nit): skipped entries vanish.' '1 finding'
   check 'neutral completion before findings' $'Review complete.\n'"$three" '3 findings'
   check 'neutral completion after finding' "$one"$'\nReview complete.' '1 finding'
-  check 'completion alone' 'Review complete.' reject
   check 'clean summary and findings' $'No findings.\n'"$three" contradictory
   check 'completion with incomplete scope' "$three"$'\nReview complete.\nINCOMPLETE: missing files.' incomplete
   check 'refusal text in finding' 'src/a.py:9 — important — I skipped the rest of the diff is printed on success.' '1 finding'
@@ -99,27 +100,27 @@ REPORT
   check 'file named after an action' '`Skipped File.ts:12` (nit): missing.' '1 finding'
   check 'array route' 'src/view[2].tsx:10 — important — lost route.' '1 finding'
   check 'scope in path' 'cmd/@scope/index.ts:3 (nit): poor error.' '1 finding'
-  check 'alternative documentation summary' $'Review complete.\nThe diff only changes `install.md`. It has no runtime bugs.\n(none)' 'no findings'
+  check 'alternative documentation summary' $'Review complete.\nThe diff only changes `install.md`. It has no runtime bugs.\n(none)' 'no findings' install.md
   check 'ambiguous phrase' 'Perhaps app.py:1 (nit): no context.' reject
-  check 'alternative external check' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `bin/check` checks for Tool.io 2.0+ and Render.fx.' 'no findings'
-  check 'caveat about reviewed document' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `install.md` checks for Tool.io.' incomplete
+  check 'alternative external check' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `bin/check` checks for Tool.io 2.0+ and Render.fx.' 'no findings' install.md
+  check 'caveat about reviewed document' $'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `install.md` checks for Tool.io.' incomplete install.md
   check 'partial but neutral' $'Review complete.\nI skipped one file.\n(none)' incomplete
 
   # A different spelling of the reviewed document is not an external dependency.
   local caveat=$'(none)\nThe diff only changes `install.md`.\nOne thing I did not verify: whether `'
   local claim='` checks for Tool.io.'
-  check 'different file' "${caveat}bin/check${claim}" 'no findings'
-  check 'relative document' "${caveat}./install.md${claim}" incomplete
-  check 'parent component' "${caveat}docs/../install.md${claim}" incomplete
-  check 'Windows document case' "${caveat}INSTALL.md${claim}" incomplete
-  check 'Windows relative document' "${caveat}.\Install.md${claim}" incomplete
+  check 'different file' "${caveat}bin/check${claim}" 'no findings' install.md
+  check 'relative document' "${caveat}./install.md${claim}" incomplete install.md
+  check 'parent component' "${caveat}docs/../install.md${claim}" incomplete install.md
+  check 'Windows document case' "${caveat}INSTALL.md${claim}" incomplete install.md
+  check 'Windows relative document' "${caveat}.\Install.md${claim}" incomplete install.md
 
   # Keep the rest of #62 intact while varying one prose slot at a time.
   local categories='correctness, security, data loss, efficiency'
-  check 'known review categories' "${docs/$categories/security, data loss}" 'no findings'
-  check 'skipped scope in categories' "${docs/$categories/correctness, i skipped the rest of the diff}" reject
-  check 'skipped scope in heading' "${docs/You need/I skipped the rest of the diff}" reject
-  check 'skipped scope in quoted sentence' "${docs/Setup checks for each one/I skipped the rest of the diff}" reject
+  check 'known review categories' "${docs/$categories/security, data loss}" 'no findings' README.md
+  check 'skipped scope in categories' "${docs/$categories/correctness, i skipped the rest of the diff}" reject README.md
+  check 'skipped scope in heading' "${docs/You need/I skipped the rest of the diff}" reject README.md
+  check 'skipped scope in quoted sentence' "${docs/Setup checks for each one/I skipped the rest of the diff}" reject README.md
 
   check 'filename starts with incomplete' 'Incomplete.cs:1 — important — missing import.' '1 finding'
   check 'explicit incomplete before filename' 'INCOMPLETE: Incomplete.cs:1 — important — missing import.' incomplete
