@@ -400,17 +400,21 @@ function provision(dir,project,choices,run,allowDownloads=false,mode) {
       // the new policy and manifests roll back.
       if (mode!=='--prepare') for (const [environment,...args] of restore) {
         const {folder,marker,identity}=environment
-        const before=checkOwner(environment)
-        let restored=false
+        const owned=checkOwner(environment)
+        // Reserve the directory before the package client starts. A successful
+        // command alone cannot establish which directory it wrote.
+        if (!owned) fs.mkdirSync(target(folder))
+        const before=owned??directory(folder)
+        if (!before?.isDirectory()) throw Error('Review the '+folder+' environment.')
         try {
           command(dir,...args)
-          restored=true
         } finally {
           // npm ci can clear the marker before failing. Never claim a replacement.
           const after=directory(folder)
-          const same=before && after && before.dev===after.dev && before.ino===after.ino
-          if (after?.isDirectory() && (same || (!before && restored)) && read(marker)===null)
-            fs.writeFileSync(target(marker),identity,{flag:'wx'})
+          if (after?.isDirectory() && before.dev===after.dev && before.ino===after.ino && read(marker)===null) {
+            if (!owned && !fs.readdirSync(target(folder)).length) fs.rmdirSync(target(folder))
+            else fs.writeFileSync(target(marker),identity,{flag:'wx'})
+          }
         }
         checkOwner(environment)
       }
