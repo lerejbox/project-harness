@@ -113,7 +113,6 @@ async function edit(n) {
   }
   if (n === 5) {
     section('5', 'Protections')
-    line('  Review agent hook permissions after setup. Supervise Codex until enforcement is verified.')
     line('  Deselecting a GitHub option leaves its existing settings alone.')
     if (keepHook) {
       line('  Pre-commit stays active. Review core.hooksPath separately to change local hooks.')
@@ -239,6 +238,15 @@ async function main() {
       display('   Run checks', cfg.commit ? 'Before commits and in CI' : 'In CI')
       line('  Setup will download the selected tools and their dependencies.')
     }
+    line()
+    if (cfg.protections.includes(1)) {
+      line('  Branch rules require a PR with passing Check and Harness.')
+      line('  They also block force pushes and deletion of ' + branch + '.')
+      line('  In public repositories, setup adds an Actions policy if needed so harness.yml runs only on pull_request_target.')
+    }
+    line('  Agent hooks can block merge commands and edits to protected files.')
+    line('  As owner, check hook trust and verify enforcement in each agent after setup.')
+    if (selectedAgents().includes('codex')) line('  Supervise Codex until enforcement is verified.')
     if (rerun) line('\n  Setup will apply your settings and leave file changes for review.')
     else line('\n  Setup will push one commit to origin/' + branch + ' and wait for Check.')
     const action = await reviewAction()
