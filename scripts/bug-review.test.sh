@@ -309,5 +309,16 @@ done < "$work/args.sleep"
 # A fixed point is required: the default target is empty once the branch is pushed.
 out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" --agent claude 2>&1) && problem "with no fixed point, it exited 0: $out"
 
+# One branch shares four distinct reviewed commits across providers.
+git -C "$repo" switch -q -c rounds || exit 1
+for agent in codex claude codex claude; do
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m change || exit 1
+  expect "$agent" 0 none 'no findings.'
+done
+expect codex 0 none 'no findings.'
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m fifth || exit 1
+out=$(cd "$repo" && PATH="$work/codex:$bare_path" STUB=none STUB_LOG="$work/fifth" "$BASH" "$script" --agent codex main 2>&1)
+[ "$?" -eq 3 ] && [ ! -e "$work/fifth.codex" ] || problem "expected to stop before reviewing a fifth commit, got $out"
+
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
