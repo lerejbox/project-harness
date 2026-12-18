@@ -356,6 +356,9 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       }
     }
     const hashes=Object.fromEntries(Object.entries(files).map(([f,text])=>[f,hash(text)]))
+    // Keep receipts anchored to the starting rules so clearing exceptions also verifies.
+    for (const file of ['.importlinter',knownCycles])
+      if (file in files && previous.has(file)) files[file]=previous.get(file)
     Object.assign(hashes,retained)
     if (Object.keys(inactive).length) hashes.inactive=inactive
     if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)
