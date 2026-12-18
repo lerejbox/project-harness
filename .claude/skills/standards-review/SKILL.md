@@ -65,9 +65,11 @@ Read the full pinned diff on every revision. Trace callers and consumers. Record
 - **Lightweight** requires proof that the effects are contained, reversible and nonsensitive, with shared behaviour and contracts preserved. Focused checks must demonstrate the change and its boundary.
 - **Comprehensive** is mandatory for critical changes such as permissions, persistent data migrations or shared release gates, and whenever Lightweight eligibility is uncertain or unmet. Use broader integration checks across affected boundaries, including failure and recovery where relevant.
 
-At Finish run the checks for the chosen level and record results for this range. In standalone reviews use available proof and report gaps. Prepare the briefs below before any launch.
+**Local checks.** At Finish run the checks for the chosen level and record the results for this range. Treat a confirmed regression as a required review fix under [Finish step 2](../implement/SKILL.md#finish), even if no reviewer found it. Stop and report if a required check is unavailable or inconclusive. Readiness requires passing local checks. In standalone reviews use available proof and report gaps.
 
 #### Reserve and schedule
+
+Prepare all applicable briefs before launching any reviewer.
 
 **Before launching any reviewer**, including a standalone branch review, run `bash scripts/bug-review --begin-round <head>` with the full pinned commit ID. This reserves one round across all reviewers on this branch in the local Git repository. The first review and three follow-ups cover four distinct heads. A repeated head uses no extra round, even after a push. The Bug command shares this count. A reservation never replaces a review.
 
@@ -82,7 +84,7 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 
 **Scheduling.** At both levels launch an independent Security reviewer. Start all primary assignments together when capacity allows. With fewer slots, start as many as fit, Bug first (combined when applicable), and fill each opening. With one slot, run sequentially.
 
-- **Lightweight** — Start one independent sub-agent to cover the applicable Issue, Standards and Bug axes together. Give it the applicable briefs below, the level criteria and the local proof. Have it independently trace impact from the diff and return its own level and reasons, then a separate result for each applicable axis. When Bug applies, this reviewer covers it directly without a second launch.
+- **Lightweight** — Start one independent sub-agent to cover the applicable Issue, Standards and Bug axes together. Give it the applicable briefs below, the level criteria and the local proof. Have it independently trace impact from the diff and return its own level and reasons, then a separate result for each applicable axis. When Bug applies, this reviewer covers it directly without a second launch. Allow at most 15 minutes for the combined review.
 - **Comprehensive** — Start an independent reviewer for each applicable Issue, Standards and Bug axis. When Bug applies, use `BUG_REVIEW_HEAD=<head> bash scripts/bug-review --agent <agent> <fixed-point>` with the full IDs from step 1. Use `codex` in Codex and `claude` in Claude Code. Pass both explicit Codex settings as shown in the script’s usage when selected.
 
 **Decision for every assignment.** Attempt each applicable assignment once per range. Match each reply to its launch.
@@ -109,7 +111,7 @@ Completed Standards and Issue reports require findings or an explicit statement 
 
 **Combined Bug brief.** Require the project’s `REVIEW.md` at the pinned head. In Codex use that text. In Claude Code use `git show origin/HEAD:REVIEW.md` even for a child branch (prefix with `MSYS_NO_PATHCONV=1` in Git Bash). Stop before launch for any missing, unreadable or blank required brief.
 
-Supply that scope for the Bug section alone, the pinned diff command and the severity definitions from the Codex brief in `scripts/bug-review`. Require location, severity, trigger and impact per finding, or explicit no findings. Allow at most 15 minutes for the combined review.
+Supply that scope for the Bug section alone, the pinned diff command and the severity definitions from the Codex brief in `scripts/bug-review`. Require location, severity, trigger and impact per finding, or explicit no findings.
 
 **Standards sub-agent prompt** should include:
 
