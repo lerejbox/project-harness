@@ -94,7 +94,14 @@ cat > "$bin/gh" <<'STUB' || exit 1
 echo "$*" >> "$GH_LOG"
 case "$1" in
   --version) echo "gh version ${GH_STUB_VERSION:-2.94.0} (2026-01-01)" ;;
-  auth) exit "${GH_STUB_AUTH:-0}" ;;
+  auth)
+    case "${GH_STUB_CHANGE:-}" in
+      ignored) mkdir -p .git/info; echo AGENTS.md >> .git/info/exclude; echo mine > AGENTS.md ;;
+      unrelated) echo mine > notes.txt ;;
+      branch) git symbolic-ref HEAD refs/heads/other ;;
+      origin) git remote set-url origin "$GH_REMOTES/other.git" ;;
+    esac
+    exit "${GH_STUB_AUTH:-0}" ;;
   repo) exit 99 ;;
   label)
     if [ -n "${GH_STUB_LABEL_ERROR:-}" ]; then echo "$GH_STUB_LABEL_ERROR" >&2; exit 1; fi
@@ -200,6 +207,20 @@ case "$OSTYPE" in
   msys*) bash "$setup" --help | grep -Fq "$(cygpath -am /)/bin/bash.exe" ||
     fail "setup does not identify the Git Bash executable" ;;
 esac
+
+# The clone can change while setup collects choices and checks prerequisites.
+git init -q --bare "$GH_REMOTES/other.git" || exit 1
+for change in ignored unrelated branch origin; do
+  clone="changed-$change"
+  : > "$GH_LOG"
+  out=$(GH_STUB_CHANGE="$change" new_project "$clone" --required-checks no --dependabot no) &&
+    fail "accepted changed clone ($change)"
+  [ ! -e "$work/$clone/scripts" ] && ! grep -q 'label create' "$GH_LOG" &&
+    [ -z "$(git -C "$work/$clone" ls-remote origin)" ] || fail "installed into changed clone ($change)"
+done
+git -C "$work/changed-ignored" check-ignore -q AGENTS.md &&
+  grep -qx mine "$work/changed-ignored/AGENTS.md" && grep -qx mine "$work/changed-unrelated/notes.txt" ||
+  fail "lost a file created during setup"
 
 cp "$setup" "$work/different"
 echo '# another installer revision' >> "$work/different"
