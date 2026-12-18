@@ -1,8 +1,39 @@
 {
+  "permissions": {
+    "deny": [
+      "Edit(**/.github/guardrail)",
+      "Edit(**/.github/run-hook)",
+      "Edit(**/.github/package.json)",
+      "Edit(**/.github/harness-paths)",
+      "Edit(**/.github/harness-files.sh)",
+      "Edit(**/.github/guardrail-tests)",
+      "Edit(**/.github/*.test.sh)",
+      "Edit(**/.github/workflows/**)",
+      "Edit(**/.github/optional/auto-merge.yml)",
+      "Edit(**/.claude/settings.json)",
+      "Edit(**/.claude/settings.local.json)",
+      "Edit(**/.claude/hooks/**)",
+      "Edit(**/.codex/hooks.json)",
+      "Edit(**/.codex/config.toml)",
+      "Edit(**/.githooks/**)",
+      "Edit(**/scripts/check)",
+      "Edit(**/scripts/scan-base.sh)",
+      "Edit(**/scripts/scan-code)",
+      "Edit(**/scripts/scan-secrets)",
+      "Edit(**/scripts/scan-fixture.sh)",
+      "Edit(**/scripts/*.test.sh)",
+      "Edit(**/scripts/setup)",
+      "Edit(**/.gitleaks.toml)",
+      "Edit(**/.gitleaksignore)",
+      "Edit(**/.semgrepignore)",
+      "Edit(**/.lycheeignore)",
+      "Edit(**/lychee.toml)"
+    ]
+  },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell",
+        "matcher": "^(Bash|PowerShell|Edit|Write)$",
         "hooks": [
           {
             "type": "command",

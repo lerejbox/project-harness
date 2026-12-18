@@ -468,6 +468,22 @@ append_missing_lines() { # file, line...
   for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
 }
 
+# The shared hook reads Claude's edit denials for active check configuration.
+register_check_settings() {
+  local settings
+  settings=$(node -e '
+    const settings = require("./.claude/settings.json")
+    const deny = settings.permissions.deny
+    for (const file of process.argv.slice(1)) {
+      const rule = "Edit(**/" + file + ")"
+      if (!deny.includes(rule)) deny.push(rule)
+    }
+    console.log(JSON.stringify(settings, null, 2))
+  ' "$@") || die "Could not register check settings in .claude/settings.json."
+  printf '%s\n' "$settings" | replace_file .claude/settings.json
+  append_missing_lines .github/harness-paths "$@"
+}
+
 # Runs a check clean, then with a planted violation, which it must catch.
 prove() { # label, command, file, content
   bash -c "$2" >/dev/null 2>&1 || die "$1 fails before any violation is planted. Run it to see why: $2"
@@ -525,7 +541,7 @@ EOF
   printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
   formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" | insert_after .githooks/pre-commit "$hook_marker"
   append_missing_lines .gitignore ".venv/" "__pycache__/"
-  append_missing_lines .github/harness-paths ruff.toml pyrightconfig.json
+  register_check_settings ruff.toml pyrightconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing ruff, basedpyright and pytest with uv..."
   uv add --quiet --dev basedpyright pytest ruff || die "uv could not install the Python tools."
@@ -589,7 +605,7 @@ EOF
   formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx'" |
     insert_after .githooks/pre-commit "$hook_marker"
   append_missing_lines .gitignore "node_modules/"
-  append_missing_lines .github/harness-paths .prettierrc.json eslint.config.js tsconfig.json
+  register_check_settings .prettierrc.json eslint.config.js tsconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing prettier, eslint, typescript and vitest with npm..."
   npm install --silent --save-dev @eslint/js eslint prettier typescript typescript-eslint vitest ||
@@ -722,7 +738,7 @@ $uv_ci_step"
   [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker"
   for config in ruff.toml .ruff.toml pyrightconfig.json mypy.ini eslint.config.js eslint.config.mjs eslint.config.cjs \
     .eslintrc.json .eslintrc.js .eslintrc.cjs tsconfig.json .prettierrc .prettierrc.json prettier.config.js; do
-    [ -f "$config" ] && append_missing_lines .github/harness-paths "$config"
+    [ -f "$config" ] && register_check_settings "$config"
   done
   say "Tools: scripts/check now runs:$found."
   say "  Tools setup does not recognise stay unwired; add them under \"Project checks\" in scripts/check."
@@ -923,7 +939,8 @@ On each machine, approval applies to the project, account home and hook definiti
    git worktree list --porcelain
 2. After merge, update the main checkout through your normal workflow. Linked worktrees
    can load its .codex/hooks.json. Compare it and the worker's own .github/run-hook,
-   .github/guardrail, .github/package.json and .github/harness-paths with the reviewed versions.
+   .github/guardrail, .github/package.json, .claude/settings.json and .github/harness-paths
+   with the reviewed versions.
 3. Open interactive PowerShell as the same user and substitute the recorded paths.
    Set-Location -LiteralPath '<worker directory>'
    $env:CODEX_HOME = '<recorded home>'
