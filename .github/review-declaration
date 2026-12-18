@@ -33,14 +33,18 @@ function parseDeclaration(text) {
     if (item && typeof item === 'object' && !Array.isArray(item)) retained += Object.keys(item).length
     return item
   })
-  let quoted = false
-  for (let i = 0; i < text.length; i++) {
-    if (quoted && text[i] === '\\') i++
-    else if (text[i] === '"') quoted = !quoted
-    else if (!quoted && text[i] === ':') retained--
-  }
+  // Only integers are meaningful in a declaration. In the valid JSON above,
+  // skip strings and mask fractions that rounded to an integer on input.
+  const checked = text.replace(/"(?:[^"\\]|\\.)*"|:|-?\d[\d.eE+-]*/g, token => {
+    if (token === ':') retained--
+    if (token[0] === '"' || !/[.eE]/.test(token) || !Number.isSafeInteger(Number(token))) return token
+    const [mantissa, exponent = 0] = token.split(/[eE]/)
+    const [digits, fraction = ''] = mantissa.split('.')
+    const places = fraction.length - Number(exponent)
+    return places > 0 && /[1-9]/.test((digits + fraction).slice(-places)) ? 'null' : token
+  })
   if (retained !== 0) throw Error('Duplicate keys')
-  return value
+  return checked === text ? value : JSON.parse(checked)
 }
 
 function report() {
