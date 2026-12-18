@@ -43,8 +43,9 @@ module.exports = {plan}
 
 const {execFileSync} = require('node:child_process')
 function snapshot(dir, stage) {
-  const working = stage === 'boundaries' || stage === 'prove'
-  if (!working && !['commit','ci'].includes(stage)) throw Error('Choose commit, ci, boundaries or prove.')
+  const boundariesOnly = stage === 'boundaries'
+  const working = boundariesOnly || stage === 'prove' || stage === 'verify'
+  if (!working && !['commit','ci'].includes(stage)) throw Error('Choose commit, ci, verify, boundaries or prove.')
   function git(...args) {
     try { return execFileSync('git',args,{cwd:dir,encoding:'utf8',stdio:'pipe',maxBuffer:32*1024*1024}) }
     catch { throw Error('Cannot inspect '+stage+' snapshot. Restore tracked tooling choices and harness paths.') }
@@ -66,7 +67,7 @@ function snapshot(dir, stage) {
     }
     return {}
   }
-  const enabled = working ? [] : features.filter(k => choices.features[k])
+  const enabled = boundariesOnly ? [] : features.filter(k => choices.features[k])
   if ((index && !choices.commit) || (!enabled.length && !choices.boundaries?.length)) return {}
   const list = working ? git('ls-files','-z','--cached','--others','--exclude-standard') : index ? git('ls-files','-z','--cached') : git('ls-tree','-rz','--name-only',revision)
   const rules = read('.github/harness-paths').split(/\r?\n/).filter(r => r && !r.startsWith('#'))
@@ -94,12 +95,12 @@ function snapshot(dir, stage) {
   }
   const jobs = []
   for (const [lang,paths] of Object.entries(files)) {
-    if (working && !choices.boundaries.includes(lang)) continue
+    if (boundariesOnly && !choices.boundaries.includes(lang)) continue
     if ((!paths.length || !enabled.length) && !planned[lang]) continue
     if (!planned[lang]) throw Error('Configure '+lang+' for '+enabled.join(', ')+' or review the saved opt-outs.')
-    for (const feature of working ? ['boundaries'] : planned[lang].checks) jobs.push({lang,feature,paths})
+    for (const feature of boundariesOnly ? ['boundaries'] : planned[lang].checks) jobs.push({lang,feature,paths})
   }
-  return {jobs,unsupported:working ? [] : [...unsupported],read,git,revision}
+  return {jobs,unsupported:boundariesOnly ? [] : [...unsupported],read,git,revision}
 }
 class CheckFailed extends Error {}
 const tooLong = error => ['E2BIG','ENAMETOOLONG'].includes(error?.code)
@@ -142,7 +143,7 @@ function check(dir,stage,run) {
     }
     if (feature === 'tests' && paths.length && !files.length) throw Error(label+': add a discoverable test file.')
     const args = revision ? [revision] : []
-    if (stage !== 'boundaries') {
+    if (stage === 'commit' || stage === 'ci') {
       const inputs = [...paths,config,...extras,...manifests]
       for (const batch of batches(inputs)) {
         if (git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...batch))
