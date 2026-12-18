@@ -160,6 +160,25 @@ function checkPair(previous,manifest,lock,run,tool,args) {
   }
 }
 
+// The generated contract accepts concrete edges only. Keep every other setting fixed.
+function pythonBaseline(text) {
+  const lines=text.replaceAll('\r\n','\n').split('\n')
+  const start=lines.findIndex(line=>/^ignore_imports[ \t]*=/.test(line))
+  if (start<=lines.indexOf('ancestors = app')) return false
+  const edges=[]
+  const first=lines[start].slice(lines[start].indexOf('=')+1).trim()
+  if (first) edges.push(first)
+  let end=start+1
+  while (/^[ \t]/.test(lines[end])) edges.push(lines[end++].trim())
+  const edge=/^app(?:\.[A-Za-z_]\w*)+ +-> +app(?:\.[A-Za-z_]\w*)+$/
+  if (!edges.length || !edges.every(item=>edge.test(item))) return false
+  lines.splice(start,end-start)
+  const original=templates['.importlinter']
+  const rest=lines.join('\n').trimEnd()
+  return rest===original.trimEnd() ||
+    rest===original.replace('# ignore_imports =\n#     app.store -> app.ui\n','').trimEnd()
+}
+
 function loadManaged(dir,run) {
   const target = file=>path.join(dir,file)
   function read(file) {
@@ -181,6 +200,11 @@ function loadManaged(dir,run) {
       if (text===null || !hashes[file]) throw Error('Review changed or missing '+file)
       if (hash(text)!==hashes[file]) changed.add(file)
       previous.set(file,text)
+    }
+    if (changed.has('.importlinter')) {
+      if (!pythonBaseline(previous.get('.importlinter')))
+        throw Error('Restore .importlinter and list only explicit app.module -> app.module edges under ignore_imports.')
+      changed.delete('.importlinter')
     }
     if (changed.has('package.json') && changed.has('package-lock.json') &&
         npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages,true)===hashes.npm) {
