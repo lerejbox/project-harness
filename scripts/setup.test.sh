@@ -443,8 +443,35 @@ cmp -s "$work/changed" "$work/current" || fail "read-only verification changed t
 )
 [ "$?" = 0 ] || fail "reviewer choices across release installation and reruns"
 
+# Reject invalid reviewer choices before writing files or publishing a changed plan.
+out=$(new_project badreviewer --agents claude --reviewer codex=session) &&
+  fail "accepted a reviewer for an unselected agent"
+grep -qi 'reviewer' <<< "$out" && [ ! -e "$work/badreviewer/AGENTS.md" ] ||
+  fail "invalid reviewer reached project files or lacked a diagnosis"
+empty_clone changedreviewer
+(
+  set -e
+  cd "$work/changedreviewer"
+  mkdir -p .git/hooks
+  cat > .git/hooks/pre-commit <<'HOOK'
+#!/usr/bin/env bash
+echo codex=session > .github/reviewer-settings && git add .github/reviewer-settings
+HOOK
+  chmod +x .git/hooks/pre-commit
+  : > "$GH_LOG"
+  if bash "$setup" --new --release v9.8.7 --yes --agents codex --reviewer codex=sample:high \
+      --description Demo --pre-commit no --required-checks no >"$work/reviewer-output" 2>&1; then exit 1; fi
+  grep -q 'reviewer-settings' "$work/reviewer-output"
+  git show HEAD:.github/reviewer-settings | grep -qx codex=session
+  if grep -q dispatches "$GH_LOG"; then exit 1; fi
+  refs=$(git ls-remote origin)
+  [ -z "$refs" ]
+)
+[ "$?" = 0 ] || fail "changed reviewer choice reached push or lacked a diagnosis"
+
 for record in .github/harness-version .github/workflows/check.yml scripts/setup \
-    .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh; do
+    .github/door.cjs .github/door-event.cjs .github/door.test.cjs .github/door.test.sh \
+    .github/reviewer.cjs .github/reviewer-settings; do
   clone="missing-${record##*/}"
   empty_clone "$clone"
   mkdir -p "$work/$clone/.git/info" || exit 1
