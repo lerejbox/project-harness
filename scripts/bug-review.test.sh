@@ -49,7 +49,7 @@ case "$STUB" in
   notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
   # It also writes findings as a list with the location in backticks, and a JSON-escaped backslash stays one.
   listed) result "$ran" '- `app.py:1` — nit — open C:\\new.txt, not C:\\n.' ;;
-  report) perl -MJSON::PP -e 'print encode_json({local_command=>"code_review",is_error=>JSON::PP::false,result=>$ENV{REPORT}})' ;;
+  report) perl -MEncode=decode_utf8 -MJSON::PP -e 'print encode_json({local_command=>"code_review",is_error=>JSON::PP::false,result=>decode_utf8($ENV{REPORT})})' ;;
   none) result "$ran" '(none)' ;;
   # What a run looks like when Git Bash turned /code-review into a path: a free-form answer, not the built-in.
   prose) result '' 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
@@ -146,6 +146,35 @@ for agent in claude codex; do
   case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
   REPORT="$docs" expect "$agent" nonzero report 'incomplete review'
   REPORT="$three" expect "$agent" 0 report "$three"$'\n'"bug-review: $label, 3 findings."
+done
+
+# Only an exact changed path can resolve an otherwise ambiguous bare location.
+mkdir -p "$repo/my dir" "$repo/src"
+paths=('my file.ts' 'my long file.ts' 'my dir/app.py' 'src/my long file.ts'
+       'src/My File.ts' 'My File.ts' 'cost $HOME [1].ts')
+report=
+for file in "${paths[@]}"; do
+  printf 'x\n' > "$repo/$file"
+  report+="$file:1 — important — missing guard."$'\n'
+done
+# These names must not turn an incomplete review or contradiction into a finding.
+for file in 'I skipped app.py' 'INCOMPLETE file.ts' 'No findings here.ts'; do
+  printf 'x\n' > "$repo/$file"
+done
+git -C "$repo" add .
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m spaces
+report=${report%$'\n'}
+for agent in claude codex; do
+  case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
+  REPORT="$report" expect "$agent" 0 report "$report"$'\n'"bug-review: $label, 7 findings."
+  REPORT='my long file.ts:1 (nit): wrong key.' expect "$agent" 0 report "$label, 1 finding."
+  REPORT='Perhaps app.py:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
+  REPORT='my long fileXts:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
+  REPORT='I skipped app.py:1 (nit): missing.' expect "$agent" nonzero report 'incomplete review'
+  REPORT='INCOMPLETE file.ts:1 (nit): missing.' expect "$agent" nonzero report 'incomplete review'
+  REPORT='No findings here.ts:1 (nit): missing.' expect "$agent" nonzero report 'contradictory review'
+  REPORT="$report"$'\nNo findings.' expect "$agent" nonzero report 'contradictory review'
+  REPORT="$report"$'\nINCOMPLETE: missing file.' expect "$agent" nonzero report 'incomplete review'
 done
 
 # --- Claude Code: its built-in /code-review ---------------------------------------
