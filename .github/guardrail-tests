@@ -58,6 +58,12 @@ const cases = [
   ['allowed', 'cp helper ../.github/'],
   ['blocked', 'cp guardrail ../.github'],
   ['allowed', 'cp ../scripts/check backup'],
+  ['allowed', 'Copy-Item -Destination notes.txt -Path ../.github/guardrail', 'PowerShell'],
+  ['allowed', 'Copy-Item -LiteralPath ../.github/guardrail -Destination notes.txt', 'PowerShell'],
+  ['blocked', 'Copy-Item -Destination ../.github/guardrail -Path notes.txt', 'PowerShell'],
+  ['blocked', 'Move-Item -Destination notes.txt -Path ../.github/guardrail', 'PowerShell'],
+  ['allowed', "sed -i '' 's/foo/bar/' notes.txt"],
+  ['blocked', "sed -i '' 's/foo/bar/' ../.github/guardrail"],
   ['allowed', 'cp check ../scripts/'],
   ['allowed', 'mv check ../scripts/'],
   ['blocked', 'mv guardrail ../.github/'],
@@ -129,7 +135,6 @@ const cases = [
   ['blocked', 'git branch -df topic'],
   ['blocked', 'git branch -fd topic'],
   ['allowed', 'git branch -d topic'],
-  ['blocked', 'git push origin :'],
   ['blocked', 'git push origin HEAD:$BRANCH'],
   ['blocked', 'git push origin HEAD:refs/heads/*'],
   ['blocked', 'gh api -X PUT repos/o/r/pulls/$PR/merge'],
@@ -172,6 +177,7 @@ function run(command, expected, text, tool = 'Bash', session = repo) {
   if (expected === 'blocked' && text !== 'git status')
     assert.match(result.stderr, /Blocked by the project guardrail:/)
   else if (expected === 'blocked') assert.ok(result.stderr.trim())
+  return result.stderr
 }
 
 try {
@@ -206,6 +212,7 @@ try {
     }
     console.log(agent + ': checked ' + locked.length + ' locked and ' + editable.length + ' editable paths')
     for (const [expected, text, tool] of cases) run(command, expected, text, tool)
+    assert.match(run(command, 'blocked', 'git push origin :'), /matching push destination/)
     run(command, 'blocked', 'git -C ../other push origin trunk')
     run(command, 'allowed', 'git -C ../other push origin HEAD')
     // A tool may target a different repo. Its files must never supply the session hook.
