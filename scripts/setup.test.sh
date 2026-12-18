@@ -1093,6 +1093,21 @@ grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
 )
 [ "$?" = 0 ] || fail "the installed skills and references differ from the selected release"
 
+# Invalid skill selections leave both clone and origin empty.
+(
+  set -e
+  empty_clone badskills
+  cd "$work/badskills"
+  for selection in implement none,retro grill,unknown; do
+    if bash "$setup" --new --release v9.8.7 --yes --skills "$selection" >"$work/skills-output" 2>&1; then exit 1; fi
+    grep -Fq 'grill, retro, maintain or none' "$work/skills-output"
+    files=$(find . -mindepth 1 -maxdepth 1 ! -name .git)
+    refs=$(git ls-remote origin)
+    [ -z "$files$refs" ]
+  done
+)
+[ "$?" = 0 ] || fail "accepted an invalid skill selection or left a partial install"
+
 # A refused ruleset (a private repo on a free plan) fails setup without a write.
 : > "$GH_LOG"
 out=$(GH_STUB_RULESET=refused new_project freeplan) && fail "reported success after refused ruleset: $out"
