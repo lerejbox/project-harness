@@ -25,12 +25,7 @@ check_reports() {
   local fail=0 docs three one
   # PR #62 and the three findings from PR #63 with inert descriptions.
   docs=$(<.github/bug-review-62.txt) || return 1
-  three=$(cat <<'REPORT'
-- `.github/guardrail:110` (important): The guardrail misses wrapped commands.
-- `.claude/settings.json:43` (important): The hook path depends on the working directory.
-- `.github/guardrail:94` (nit): Nested commands are missed.
-REPORT
-  )
+  three=$(<.github/bug-review-63.txt) || return 1
   check 'PR #62' "$docs" 'no findings' README.md
   check 'PR #62 with code changes' "$docs" incomplete $'README.md\napp.py'
   check 'PR #63' "$three" '3 findings' $'.github/guardrail\n.claude/settings.json'

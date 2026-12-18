@@ -1,0 +1,3 @@
+- `.github/guardrail:110` (important): The guardrail misses wrapped commands.
+- `.claude/settings.json:43` (important): The hook path depends on the working directory.
+- `.github/guardrail:94` (nit): Nested commands are missed.

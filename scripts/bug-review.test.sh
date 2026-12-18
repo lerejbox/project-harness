@@ -133,9 +133,13 @@ expect_report() {
   REPORT="$report" expect "$agent" 0 report "$report"$'\n'"bug-review: $label, $count."
 }
 
-# The same report covers the first diff and misses app.py in the second.
+# Both README reports cover the first diff and miss app.py in the second.
 docs=$(<"${script%/*}/../.github/bug-review-62.txt") || exit 1
-three='- `app.py:1` (important): Missing guard.
+short_docs='(none)
+
+The diff only changes `README.md`. It has no code-level runtime bugs.'
+three=$(<"${script%/*}/../.github/bug-review-63.txt") || exit 1
+same_location='- `app.py:1` (important): Missing guard.
 - `app.py:1` (important): Missing key.
 - `app.py:1` (nit): Unclear name.'
 printf 'docs\n' > "$repo/README.md"
@@ -143,6 +147,7 @@ git -C "$repo" add README.md
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m docs
 for agent in claude codex; do
   expect_report "$agent" "$docs" 'no findings'
+  expect_report "$agent" "$short_docs" 'no findings'
 done
 
 printf 'x = 1\n' > "$repo/app.py"
@@ -150,7 +155,9 @@ git -C "$repo" add app.py
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change
 for agent in claude codex; do
   REPORT="$docs" expect "$agent" nonzero report 'incomplete review'
+  REPORT="$short_docs" expect "$agent" nonzero report 'incomplete review'
   expect_report "$agent" "$three" '3 findings'
+  expect_report "$agent" "$same_location" '3 findings'
 done
 
 # A fetch during the review leaves only README.md ahead of origin/main.
