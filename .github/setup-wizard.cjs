@@ -94,6 +94,7 @@ async function edit(n) {
   }
   if (n === 4) {
     section('4', 'Language and checks')
+    const defaults = cfg.languages && selectedLanguages().length ? cfg.features : [0, 1, 2, 3]
     cfg.languages = await choose('Choose one', languages, cfg.languages ?? [3])
     const lang = cfg.languages[0]
     cfg.boundaries = cfg.boundaries.filter(l => selectedLanguages().includes(l))
@@ -102,8 +103,9 @@ async function edit(n) {
     } else {
       const options = features.map(([name, python, ts]) => [name, lang === 2 ? python + ' and ' + ts : (lang === 0 ? python : ts)])
       line('\n  Choose the checks to run in CI. Only selected tools are installed.')
-      cfg.features = await choose('Pick numbers, all or none', options, cfg.features ?? [0, 1, 2, 3], true)
+      cfg.features = await choose('Pick numbers, all or none', options, defaults, true)
     }
+    if (!cfg.features.length && !cfg.boundaries.length) cfg.commit = false
   }
   if (n === 5) {
     section('5', 'Protections')
