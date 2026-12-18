@@ -310,6 +310,7 @@ add_line_to_section() { # file, heading, line
 remove_line() { grep -vxF -- "$2" "$1" | replace_file "$1"; }
 
 create_label() {
+  recheck_destination
   gh label create "$1" --force >/dev/null 2>&1 ||
     die "Cannot create the $1 label. Check write access to Issues and retry."
 }
@@ -395,6 +396,7 @@ enable_harness_event() {
   case "$visibility" in private|internal) return 0 ;; public) ;; *) return 1 ;; esac
   event_policy && return 0
   [ "$?" = 2 ] || return 1
+  recheck_destination
   actions_api -X POST "repos/{owner}/{repo}/actions/policies" --input - >/dev/null <<'EOF' || return 1
 {"name":"Harness events","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/harness.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}
 EOF
@@ -452,6 +454,7 @@ set_required_checks() {
     say "Existing $ruleset_name is incomplete or inactive on $default_branch. Review it before retrying."
     protection_error
   fi
+  recheck_destination
   gh api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
 {
   "name": "$ruleset_name",
@@ -493,6 +496,7 @@ set_dependabot() {
     return 0
   fi
   for endpoint in vulnerability-alerts automated-security-fixes; do
+    recheck_destination
     gh api -X PUT "repos/{owner}/{repo}/$endpoint" >/dev/null 2>&1 ||
       { say "Dependabot: GitHub refused to change $endpoint. Check admin access and repository settings."; return 0; }
   done
@@ -1267,9 +1271,10 @@ require_origin() {
     die "Unset GH_REPO and use a clone with only origin so Git and GitHub target the same repository."
 }
 
+branch="" origin_url=""
 require_destination() {
   local current url push_url
-  current=$(git symbolic-ref --short HEAD) || die "Choose the initial branch first."
+  current=$(git symbolic-ref --short HEAD) || die "Choose a branch before running setup."
   require_origin
   url=$(git remote get-url origin) && push_url=$(git remote get-url --push --all origin) &&
     [ "$url" = "$push_url" ] || die "Use one origin for fetching and pushing."
@@ -1280,6 +1285,11 @@ require_destination() {
     branch=$current
     origin_url=$url
   fi
+}
+
+# Release installs and reruns pin a destination before prompting or provisioning.
+recheck_destination() {
+  [ -z "$branch" ] || require_destination
 }
 
 require_empty_clone() {
@@ -1412,6 +1422,7 @@ stage_installation() {
 
 first_check() {
   local sha=$1 id endpoint row expected jobs deadline link
+  require_destination
   # A lost POST response is ambiguous. Never dispatch again or guess from a run list.
   id=$(actions_api 'repos/{owner}/{repo}/actions/workflows/check.yml/dispatches' \
     -X POST -f "ref=$branch" --jq .workflow_run_id 2>/dev/null) &&
@@ -1443,7 +1454,6 @@ first_check() {
 }
 
 start_new_project() {
-  local branch="" origin_url=""
   local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
   require_empty_clone
   require_empty_origin
@@ -1745,7 +1755,7 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     if [ "$mode" = verify ] && [ -n "$pre_commit$required_checks$dependabot$agents$skills$auto_merge" ]; then
       die "Verification reads saved choices. Change options on a setup rerun."
     fi
-    require_origin
+    if [ "$mode" = reconfigure ]; then require_destination; else require_origin; fi
     [ "$(saved_choice source)" = "$template_repo" ] || die "The saved release source differs."
     [ -z "$release" ] || [ "$release" = "$(saved_choice release)" ] || die "Cannot switch releases during a rerun."
     release=$(saved_choice release)
