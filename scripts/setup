@@ -1513,12 +1513,31 @@ reconfigure() {
   fi
   after=$(worktree_tree)
   verify
-  # Without both snapshots, say it anyway: a needless reminder beats a missed review.
   if [ -z "$before" ] || [ "$after" != "$before" ]; then
-    say ""
-    say "Changed files are left for you to review: git status. Commit them on a branch and open a pull request."
+    explain_setup_changes "$before" "$after"
   fi
   finish
+}
+
+explain_setup_changes() {
+  local changed base registry file other=""
+  say ""
+  say "Changed files are left for you to review. Run git status."
+  say "Keep harness and application changes in separate pull requests."
+  # Only these top-level paths can move between the two groups. A registry
+  # entry on either branch puts the path in the harness pull request.
+  [ -n "$1" ] && [ -n "$2" ] || return 0
+  changed=$(git diff --name-only --no-renames "$1" "$2" -- .gitignore package.json package-lock.json pyproject.toml uv.lock) || return 0
+  # Git Bash treats the slash and colon in origin/HEAD:path as a path list.
+  base=$(git rev-parse --verify --quiet origin/HEAD) || return 0
+  registry=$(git show "$base:.github/harness-paths" 2>/dev/null && cat .github/harness-paths) || return 0
+  for file in $changed; do
+    grep -Fxq "$file" <<< "$registry" || other="$other $file"
+  done
+  if [ -n "$other" ]; then
+    say "Review these files in the application pull request —$other"
+    say "Merge new dependencies and ignore rules before enabling checks. Remove unused dependencies after disabling checks."
+  fi
 }
 
 # The tree of every file in the working tree that git does not ignore, committed or not.
