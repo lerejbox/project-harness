@@ -61,13 +61,12 @@ format_review() {
     line ~ /^no (issues|findings|bugs)( found)?[.]?$/ { summary = 1; next }
     line ~ /^(\(none\)|no (findings|bugs|issues)[:., ])/ { conflict = 1; next }
 
-    # Resolve other ambiguous bare names only by exact membership in the diff.
+    # A bare name with spaces can be prose. Require the literal changed path.
     # The refusal and contradiction checks above take precedence.
     function location(path) {
       if (path ~ /^`[^`]+:[0-9]+`$/) return 1
       if (!sub(/:[0-9]+$/, "", path) || path ~ /[`:]/ || !length(path)) return 0
-      return path !~ /[[:space:]]/ || path ~ /^[^[:space:]]+\/[^[:space:]]+ [^[:space:]]+$/ ||
-        path ~ /^[[:upper:]][[:alnum:]_-]+ [[:upper:]][^[:space:]]+$/ || (path in changed)
+      return path !~ /[[:space:]]/ || (path in changed)
     }
     match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) .+$/) {
       if (location(substr($0, 1, RSTART - 1))) findings++
