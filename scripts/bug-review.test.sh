@@ -119,7 +119,7 @@ case "$STUB" in
   empty) exit 0 ;;
   edit) echo 'y = 2' >> app.py ;;
   commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review || exit 1 ;;
-  error) echo 'API error' >&2; exit 1 ;;
+  error) echo '{"type":"result","is_error":true,"result":"Review unavailable"}'; echo 'API error' >&2; exit 1 ;;
   slow) "$REAL_SLEEP" 3 ;;
 esac
 node - claude < "$REPLY"
@@ -159,7 +159,7 @@ case "$STUB" in
   stdout) echo 'Review stopped. No declaration was written.' ;;
   cutoff) printf '%s' '{"status":"complete","reason":"Reviewed all","reviewed_files":["app.py"],"findings":[{"file":' > "$answer" ;;
   edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
-  error) echo 'Error: Not logged in.' >&2; exit 1 ;;
+  error) echo '{"status":"incomplete","reason":"Output interrupted' > "$answer"; echo 'Error: Not logged in.' >&2; exit 1 ;;
   *) node - < "$REPLY" > "$answer" ;;
 esac
 STUB
@@ -233,6 +233,7 @@ expect claude nonzero edit 'changed files'
 expect claude nonzero commit 'changed files or HEAD'
 git -C "$repo" reset -q --keep HEAD~1
 expect claude nonzero error 'claude exited 1'
+expect claude nonzero error '{"type":"result","is_error":true,"result":"Review unavailable"}'
 
 base=$(git -C "$repo" rev-parse main) || exit 1
 tip=$(git -C "$repo" rev-parse HEAD) || exit 1
@@ -273,6 +274,7 @@ expect codex nonzero cutoff 'format error'
 expect codex nonzero cutoff '"findings":[{"file":'
 expect codex nonzero edit 'changed files'
 expect codex nonzero error 'codex exited 1'
+expect codex nonzero error '{"status":"incomplete","reason":"Output interrupted'
 
 # A fresh, read-only session with no user config, connectors, sub-agents, memories or browser, and nothing asked.
 rm -f "$work/args.codex"
