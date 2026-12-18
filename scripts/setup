@@ -330,9 +330,14 @@ set_auto_merge() {
 }
 
 set_one_way_doors() {
-  local file=docs/agents/one-way-doors.md door
+  local file=$doors_file door
+  if [ "$mode" != existing ]; then
+    [ "$(selection_version "$file")" = "$doors_before" ] ||
+      die "$file changed during setup. Review your edits before retrying."
+  fi
   if [ "$one_way_doors" = none ]; then
-    rm -f "$file"
+    [ "$mode" != existing ] && [ "$doors_before" = absent ] && return 0
+    rm -f "$file" || die "Cannot remove $file."
     return 0
   fi
   {
@@ -348,8 +353,8 @@ set_one_way_doors() {
 }
 
 current_one_way_doors() {
-  ! $before_repo && [ -f docs/agents/one-way-doors.md ] || { say none; return; }
-  sed -n 's/^- //p' docs/agents/one-way-doors.md | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }'
+  ! $before_repo && [ -f "$doors_file" ] || { say none; return; }
+  sed -n 's/^- //p' "$doors_file" | awk 'NR > 1 { printf "; " } { printf "%s", $0 } END { print "" }'
 }
 
 # List responses omit conditions and rules. Read each active policy before
@@ -1172,7 +1177,8 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 
 choices_file=.github/harness-choices
 reviewer_file=.github/reviewer-settings
-choices_before=absent reviewer_before=absent
+doors_file=docs/agents/one-way-doors.md
+choices_before=absent reviewer_before=absent doors_before=absent
 reviewer_previous=- reviewer_saved=-
 reviewer_claude=session reviewer_codex=session
 reviewer_changes=()
@@ -1362,7 +1368,7 @@ install_release() {
 stage_installation() {
   local file_mode hash stage file
   local generated=(.github/harness-version "$choices_file" "$reviewer_file")
-  [ "$one_way_doors" = none ] || generated+=(docs/agents/one-way-doors.md)
+  [ "$one_way_doors" = none ] || generated+=("$doors_file")
   [ "$language" = other ] || generated+=(.github/harness-configured)
   case "$language" in
     catalogue)
@@ -1727,6 +1733,9 @@ if [ -n "$requested_policy" ]; then
 fi
 if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
   cd "${top:?run setup inside the project}" || exit 1
+  if [ "$mode" = reconfigure ]; then
+    doors_before=$(selection_version "$doors_file") || die "Cannot read $doors_file."
+  fi
   if [ ! -f "$choices_file" ] && git cat-file -e "HEAD:$choices_file" 2>/dev/null; then
     die "Restore $choices_file before rerunning setup."
   fi
