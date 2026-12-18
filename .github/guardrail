@@ -17,9 +17,15 @@ function block(reason) {
 // in /** and a single * matches within one path component.
 const root = path.dirname(__dirname)
 const settings = JSON.parse(fs.readFileSync(path.join(root, '.claude/settings.json'), 'utf8'))
+const parents = new Set()
 const rules = settings.permissions.deny.flatMap(rule => {
   const match = /^Edit\(\*\*\/([a-zA-Z0-9_./*-]+)\)$/.exec(rule)
   if (!match) return []
+  const parts = match[1].toLowerCase().split('/')
+  while (parts.length > 1) {
+    parts.pop()
+    parents.add('/' + parts.join('/'))
+  }
   const pattern = match[1].replace(/\/\*\*$/, '').replaceAll('.', '\\.').replaceAll('*', '[^/]*')
   return [new RegExp('/' + pattern + (match[1].endsWith('/**') ? '(?:/|$)' : '$'), 'i')]
 })
@@ -35,9 +41,37 @@ function checkPath(file, dir, tree = false) {
   for (const target of new Set([absolute, resolved])) {
     const name = target.replaceAll('\\', '/')
     if (rules.some(rule => rule.test(name))) block('enforcement file ' + file)
-    if (tree && (target === root || /\/(?:\.github|\.claude|\.codex|scripts)$/i.test(name)))
+    if (tree && (target === root || [...parents].some(parent => name.toLowerCase().endsWith(parent))))
       block('enforcement directory ' + file)
   }
+}
+
+function checkFiles(name, args, dir) {
+  const files = args.filter(arg => !arg.startsWith('-'))
+  // PowerShell content operands can themselves look like protected paths.
+  if (/^(?:(?:set|add)-content|sc|ac|out-file)$/.test(name)) {
+    const index = args.findIndex(arg => /^-(?:literalpath|path|filepath)$/i.test(arg))
+    if (index !== -1) return checkPath(args[index + 1], dir)
+    const values = ['-value', '-encoding', '-inputobject']
+    const file = args.find((arg, i) => !arg.startsWith('-') && !values.includes(args[i - 1]?.toLowerCase()))
+    return checkPath(file, dir)
+  }
+
+  const move = /^(?:mv|move|mi|move-item)$/.test(name)
+  if ((move || /^(?:cp|copy|copy-item|install)$/.test(name)) && files.length >= 2) {
+    const destination = files.pop()
+    const target = path.resolve(dir, destination.replaceAll('\\', '/'))
+    const directory = fs.statSync(target, {throwIfNoEntry: false})?.isDirectory()
+    for (const source of files) {
+      if (move) checkPath(source, dir, true)
+      const basename = path.posix.basename(source.replaceAll('\\', '/'))
+      checkPath(directory ? path.join(target, basename) : target, dir, true)
+    }
+    return
+  }
+
+  const tree = /^(?:rm|rmdir|del|erase|rd|ri|remove-item|ren|rename|rename-item|restore|checkout)$/.test(name)
+  for (const file of files) checkPath(file, dir, tree)
 }
 
 function checkPatch(text, dir) {
@@ -75,7 +109,7 @@ function checkGit(args, dir) {
   const refs = args.slice(i + 1)
   if (['rm', 'mv', 'restore', 'checkout'].includes(action) &&
       !(action === 'restore' && refs.includes('--staged') && !refs.some(a => ['-W', '--worktree'].includes(a)))) {
-    for (const file of refs.filter(arg => !arg.startsWith('-'))) checkPath(file, dir, true)
+    checkFiles(action, refs, dir)
   }
   if (action === 'branch') {
     const flags = refs.filter(arg => /^-[a-z]+$/i.test(arg)).join('')
@@ -83,6 +117,8 @@ function checkGit(args, dir) {
       block('forced branch deletion')
   }
   if (action !== 'push') return
+  if (refs.some(ref => ref.startsWith(':') || ref === '--delete' || /^-[a-z]*d[a-z]*$/i.test(ref)))
+    block('remote branch deletion')
   if (refs.some(ref => ref === ':' || /[$%*]/.test(ref))) block('unresolved or matching push destination')
   if (refs.some(arg => /^(?:\+|--(?:force(?:-with-lease)?|mirror|all)(?:=|$)|-[a-z]*f[a-z]*$)/.test(arg)))
     block('force or multi-branch push')
@@ -97,6 +133,27 @@ function checkGit(args, dir) {
     block('implicit push from default branch')
 }
 
+function checkRepository(args) {
+  const line = args.join(' ')
+  const commands = args.filter((arg, i) => !['-R', '--repo', '--hostname'].includes(args[i - 1]) && !arg.startsWith('-'))
+  const [group, action, subcommand] = commands
+  if (group === 'repo' && ['edit', 'delete', 'rename', 'archive', 'unarchive'].includes(action))
+    block('repository settings')
+  if (group === 'repo' && action === 'deploy-key' && ['add', 'delete'].includes(subcommand) ||
+      ['secret', 'variable'].includes(group) && ['set', 'delete'].includes(action))
+    block('repository permissions')
+  if (group !== 'api') return
+  const method = line.match(/(?:^|\s)(?:-X|--method[ =])\s*([a-z]+)\b/i)?.[1].toUpperCase()
+  const write = method ? !['GET', 'HEAD'].includes(method) : args.some(arg => /^(-[fF]|--(?:raw-field|field|input)\b)/.test(arg))
+  if (!write) return
+  const endpoint = args.find(arg => /^\/?repos\/[^/]+\/[^/]+/.test(arg))
+  if (!endpoint) return
+  const route = endpoint.split('?')[0].replace(/^\/?repos\/[^/]+\/[^/]+\/?/, '')
+  if (/^(?:$|(?:rulesets|collaborators|keys|hooks|invitations|environments)\b|branches\/.*\/protection\b|(?:actions|dependabot|codespaces)\/(?:permissions|policies|secrets|variables)\b|vulnerability-alerts\b|automated-security-fixes\b)/.test(route))
+    block('repository settings')
+  if (method === 'DELETE' && /^git\/refs\/heads\//.test(route)) block('remote branch deletion')
+}
+
 function shell(text, base = start) {
   // Shell substitutions execute even in double quotes. Ignore single-quoted literals.
   const executable = text.replace(/'[^']*'/g, '')
@@ -109,9 +166,10 @@ function shell(text, base = start) {
   let redirect = false
   for (const token of [...tokens, ';']) {
     if (/^>&[0-9]+$/.test(token)) continue
+    const value = token.replace(/["']/g, '')
     if (redirect) {
       if (/^[;&|\n]$/.test(token)) block('missing redirection target')
-      checkPath(token.replace(/["']/g, ''), dir)
+      checkPath(value, dir)
       redirect = false
       continue
     }
@@ -120,7 +178,7 @@ function shell(text, base = start) {
       continue
     }
     if (!/^[;&|\n]$/.test(token)) {
-      words.push(token.replace(/["']/g, ''))
+      words.push(value)
       continue
     }
     const args = words
@@ -145,9 +203,10 @@ function shell(text, base = start) {
       if (name === 'apply_patch') checkPatch(text, dir)
       if (/^(?:rm|rmdir|del|erase|rd|mv|move|ren|rename|cp|copy|touch|tee|truncate|install|out-file|sc|ac|ni|ri|mi|(?:remove|rename|move|copy|new|set|add|clear)-(?:item|content))$/.test(name) ||
           (name === 'sed' && rest.some(arg => /^-[a-z]*i/.test(arg)))) {
-        for (const file of rest.filter(arg => !arg.startsWith('-'))) checkPath(file, dir, true)
+        checkFiles(name, rest, dir)
       }
       if (name === 'gh') {
+        checkRepository(rest)
         const line = rest.join(' ')
         if (/\bpr\b.*\bmerge\b/.test(line) && rest.includes('merge') ||
             rest.includes('api') && (/mergePullRequest|\/merges\b/.test(line) ||
