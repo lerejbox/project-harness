@@ -284,7 +284,21 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       throw Error('Move the existing '+folder+' environment before preparing tools.')
     environments.push({folder,marker,identity})
   }
-  for (const file of managed(selected))
+  const next=managed(selected)
+  const paused={}
+  for (const file of ['.importlinter',knownCycles]) {
+    const prior=saved.paused?.[file]
+    if (!next.has(file)) {
+      if (previous.has(file) && previous.get(file)!==templates[file])
+        paused[file]={owner:name,digest:hash(previous.get(file))}
+      else if (!previous.has(file) && prior) paused[file]=prior
+    } else if (!previous.has(file) && prior?.owner===name) {
+      const text=read(file)
+      if (text===null || hash(text)!==prior.digest) throw Error('Review changed or missing '+file)
+      previous.set(file,text)
+    }
+  }
+  for (const file of next)
     if (!previous.has(file) && read(file)!==null) throw Error('Preserve existing '+file+' before configuring tooling.')
   const restore = []
   function command(cwd,tool,...args) {
@@ -360,6 +374,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
     for (const file of ['.importlinter',knownCycles])
       if (file in files && previous.has(file)) files[file]=previous.get(file)
     Object.assign(hashes,retained)
+    if (Object.keys(paused).length) hashes.paused=paused
     if (Object.keys(inactive).length) hashes.inactive=inactive
     if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)
     if (selected.python) hashes.uv=uvTools(files['pyproject.toml'],files['uv.lock'],selected.python.packages)
@@ -381,7 +396,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
         if (!fs.lstatSync(target(folder),{throwIfNoEntry:false})?.isDirectory()) continue
         if (read(marker)===null) fs.writeFileSync(target(marker),identity,{flag:'wx'})
       }
-      for (const file of previous.keys()) if (!(file in files)) replace(file,null)
+      for (const file of previous.keys()) if (!(file in files) && !(file in paused)) replace(file,null)
       replace(policy,files[policy])
       replace(receipt,files[receipt])
     } catch (error) {
