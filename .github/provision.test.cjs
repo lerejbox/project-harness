@@ -20,12 +20,145 @@ function fixture(t) {
       fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "ruff"\n')
     if (cmd==='npm' && args[0]==='install') {
       const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
-      fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages:{'':root}}))
+      const packages={'':root}
+      for (const name of Object.keys({...root.dependencies,...root.devDependencies}))
+        packages['node_modules/'+name]={version:'1.0.0'}
+      fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({lockfileVersion:3,packages}))
     }
     return 0
   }
-  return {dir,read,calls,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
+  return {dir,read,calls,run,apply:(choices,runner=run)=>provision(dir,'demo',choices,runner)}
 }
+function verify(dir) {
+  return require('node:child_process').spawnSync(process.execPath,
+    [path.join(__dirname,'provision.cjs'),'--verify'],{cwd:dir,encoding:'utf8'})
+}
+
+test('npm application dependencies survive verification and tool changes',t=>{
+  const {dir,apply,read,run,calls}=fixture(t)
+  const initial=policy(['typescript'],'format')
+  apply(initial)
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'^1.0.0'}
+  pkg.devDependencies.helper='1.0.0'
+  const write=(file,obj)=>fs.writeFileSync(path.join(dir,file),JSON.stringify(obj))
+  write('package.json',pkg)
+  assert.equal(verify(dir).status,1)
+  run(dir,'npm',['install'])
+  const lock=JSON.parse(read('package-lock.json'))
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  lock.packages['node_modules/prettier'].version='2.0.0'
+  write('package-lock.json',lock)
+  assert.equal(verify(dir).status,1)
+  run(dir,'npm',['install'])
+  calls.length=0
+  apply({...initial,commit:true})
+  assert.deepEqual(calls.map(c=>c[1]),['ci'])
+  apply(policy(['typescript'],'types'))
+  assert.deepEqual(JSON.parse(read('package.json')),{...pkg,devDependencies:{helper:'1.0.0',typescript:'*'}})
+  assert.equal(verify(dir).status,0)
+})
+
+test('npm rejects an application addition missing its locked package',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  apply(policy(['typescript'],'types'))
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'1.0.0'}
+  fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+  run(dir,'npm',['install'])
+  const lock=JSON.parse(read('package-lock.json'))
+  delete lock.packages['node_modules/app']
+  fs.writeFileSync(path.join(dir,'package-lock.json'),JSON.stringify(lock))
+  assert.equal(verify(dir).status,1)
+})
+
+function withUvLock(run) {
+  return function runner(cwd,cmd,args) {
+    if (args[0]!=='lock') return run(cwd,cmd,args)
+    const manifest=fs.readFileSync(path.join(cwd,'pyproject.toml'),'utf8')
+    const tools=JSON.parse(manifest.match(/^dev = (.*)$/m)[1])
+    const app=manifest.includes('httpx') ? ['httpx'] : []
+    const refs=names=>names.map(n=>'{ name = "'+n+'" }').join(', ')
+    fs.writeFileSync(path.join(cwd,'uv.lock'),'version = 1\n[[package]]\nname = "demo"\n'+
+      'version = "0.1.0"\nsource = { virtual = "." }\ndependencies = ['+refs(app)+']\n'+
+      '[package.dev-dependencies]\ndev = ['+refs(tools)+']\n'+
+      '[package.metadata]\nrequires-dist = ['+refs(app)+']\n'+
+      [...app,...tools].map(n=>'[[package]]\nname = "'+n+'"\nversion = "1.0.0"\n').join(''))
+    return 0
+  }
+}
+
+test('disabling the last checks retains locked application dependencies without installing tools',t=>{
+  const {dir,apply,read,run,calls}=fixture(t)
+  const runner=withUvLock(run)
+  apply(policy(['python','typescript'],'format'),runner)
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'1.0.0'}
+  fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+  run(dir,'npm',['install'])
+  fs.writeFileSync(path.join(dir,'pyproject.toml'),read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx"]'))
+  runner(dir,'uv',['lock'])
+  calls.length=0
+  apply(policy([]),runner)
+  apply(policy([]),runner)
+  for (const file of ['package.json','package-lock.json','pyproject.toml','uv.lock']) {
+    assert.match(read(file),file.startsWith('package')?/"app"/:/"httpx"/)
+    assert.doesNotMatch(read(file),/prettier|ruff/)
+  }
+  assert.ok(calls.every(args=>args.includes('--package-lock-only')))
+  assert.equal(verify(dir).status,0)
+})
+
+test('uv rejects a changed requirement with stale lock metadata',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  const runner=withUvLock(run)
+  apply(policy(['python'],'tests'),runner)
+  fs.writeFileSync(path.join(dir,'pyproject.toml'),read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx>=2"]'))
+  runner(dir,'uv',['lock'])
+  assert.equal(verify(dir).status,1)
+})
+
+test('uv application dependencies survive verification and tool changes',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  const runner=withUvLock(run)
+  const initial=policy(['python'],'tests')
+  apply(initial,runner)
+  const write=(file,text)=>fs.writeFileSync(path.join(dir,file),text)
+  const app=read('pyproject.toml').replace('dependencies = []','dependencies = [\n    "httpx",\n]')
+  write('pyproject.toml',app)
+  assert.equal(verify(dir).status,1)
+  runner(dir,'uv',['lock'])
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  const lock=read('uv.lock')
+  write('uv.lock',lock.replace(/pytest"\nversion = "1/,'pytest"\nversion = "2'))
+  assert.equal(verify(dir).status,1)
+  write('uv.lock',lock)
+  write('pyproject.toml',app.replace('"-q"','"-x"'))
+  assert.equal(verify(dir).status,1)
+  write('pyproject.toml',app)
+  apply(policy(['python'],'lint'),runner)
+  assert.match(read('pyproject.toml'),/"httpx"/)
+  assert.doesNotMatch(read('pyproject.toml'),/pytest/)
+  assert.match(read('uv.lock'),/"httpx"/)
+  assert.equal(verify(dir).status,0)
+})
+
+test('failed installation preserves concurrent edits to new and replaced manifests',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  apply(policy(['python'],'format'))
+  const before=read('uv.lock')
+  assert.throws(()=>apply(policy(['python','typescript'],'tests'),(cwd,cmd,args)=>{
+    if (args[0]!=='ci') return run(cwd,cmd,args)
+    for (const file of ['package.json','pyproject.toml'])
+      fs.writeFileSync(path.join(dir,file),'concurrent edit')
+    return 1
+  }),/npm ci/)
+  for (const file of ['package.json','pyproject.toml']) assert.equal(read(file),'concurrent edit')
+  assert.equal(read('uv.lock'),before)
+  assert.equal(fs.existsSync(path.join(dir,'package-lock.json')),false)
+})
 test('a cold cache needs explicit permission for selected dependencies only',t=>{
   const {dir,read}=fixture(t)
   const stub=path.join(dir,'packages.cjs')
