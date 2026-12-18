@@ -503,6 +503,34 @@ test('boundaries install only selected settings and retire unchanged files on op
   assert.deepEqual(fs.readdirSync(dir),before)
 })
 
+function reviewedCycles(t) {
+  const project=fixture(t)
+  const {dir,apply,read}=project
+  const languages=['python','typescript']
+  const selected={...policy(languages),boundaries:languages}
+  apply(selected)
+  const original=read('.importlinter')
+  const edits={
+    '.importlinter':original+'ignore_imports =\n    app.store -> app.ui\n',
+    '.dependency-cruiser-known-violations.json':
+      '[\n  {"from":"a.ts","to":"b.ts","rule":{"name":"no-cycles"}}\n]\n'
+  }
+  for (const [file,text] of Object.entries(edits)) fs.writeFileSync(path.join(dir,file),text)
+  return {...project,selected,original,edits}
+}
+
+test('repeat provisioning preserves reviewed cycles until the operator clears them',t=>{
+  const {dir,apply,read,selected,original,edits}=reviewedCycles(t)
+  for (const choice of [selected,{...selected,commit:true}]) {
+    apply(choice)
+    for (const [file,text] of Object.entries(edits)) assert.equal(read(file),text)
+    assert.equal(verify(dir).status,0)
+  }
+  fs.writeFileSync(path.join(dir,'.importlinter'),original)
+  fs.writeFileSync(path.join(dir,'.dependency-cruiser-known-violations.json'),'[]\n')
+  assert.equal(verify(dir).status,0)
+})
+
 test('verification accepts TypeScript known cycles without trusting edited JavaScript',t=>{
   const {dir,apply,read}=fixture(t)
   const file='.dependency-cruiser-known-violations.json'
