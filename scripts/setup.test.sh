@@ -755,7 +755,7 @@ JS
   fi
   grep -Fq 'cannot prove the cycle rule' "$work/ts-output"
   git diff --exit-code HEAD
-  for file in package.json package-lock.json .dependency-cruiser.cjs .dependency-cruiser-known-violations.json; do
+  for file in package.json package-lock.json .dependency-cruiser.cjs .dependency-cruiser-known-violations.json .dependency-cruiser-rules.json; do
     [ ! -e "$file" ]
   done
   bash scripts/setup --yes >"$work/ts-output"
@@ -1741,6 +1741,25 @@ else
   grep -q "^pr create" "$GH_LOG" || fail "existing: setup did not open the pull request"
   grep -q "^api -X POST" "$GH_LOG" && fail "existing: setup added the ruleset before the Harness workflow is on the default branch"
   echo "$out" | grep -q "after the pull request merges" || fail "existing: setup did not say when to add the required checks"
+
+  # Adoption still supports its optional workflow. Release installations stay manual.
+  (
+    set -e
+    existing_project legacy
+    : > "$GH_LOG"
+    adopt legacy --auto-merge yes --required-checks no --push no >"$work/legacy-log"
+    cd "$work/legacy"
+    template_workflow="$template/.github/optional/auto-merge.yml"
+    cmp "$template_workflow" .github/workflows/auto-merge.yml
+    test ! -e .github/optional/auto-merge.yml
+    grep -Fq 'two-way-door' docs/agents/issue-tracker.md
+    for label in one-way-door two-way-door; do grep -Fxq "label create $label --force" "$GH_LOG"; done
+    bash scripts/setup --yes --auto-merge no --required-checks no --dependabot no >"$work/legacy-log"
+    cmp "$template_workflow" .github/optional/auto-merge.yml
+    test ! -e .github/workflows/auto-merge.yml
+    if grep -Fq 'two-way-door' docs/agents/issue-tracker.md; then exit 1; fi
+  )
+  [ "$?" = 0 ] || fail "adoption did not activate and restore the original optional workflow"
 
   existing_project unknown
   : > "$GH_LOG"
