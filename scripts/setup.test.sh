@@ -1032,6 +1032,28 @@ has_tool_set "$work/pyproj" python "pyproject.toml ruff.toml pyrightconfig.json"
 out=$(new_project tsproj --language typescript) || fail "setup --language typescript exited non-zero: $out"
 has_tool_set "$work/tsproj" typescript "package.json eslint.config.js tsconfig.json .prettierrc.json" \
   "npx --no -- eslint ." "npm ci" "prettier --write" "node_modules/"
+(
+  set -e
+  cd "$work/tsproj"
+  # Record the actual client arguments, including globs after shell expansion.
+  mkdir "$work/record"
+  cat > "$work/record/npx" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$GH_LOG.npx"
+STUB
+  chmod +x "$work/record/npx"
+  export PATH="$work/record:$PATH"
+  bash scripts/check
+  grep -Fxq -- '--no -- prettier --check **/*.{js,jsx,mjs,cjs,ts,tsx} !.github/*.cjs' "$GH_LOG.npx"
+  grep -Fxq -- '--no -- eslint . --ignore-pattern .github/*.cjs' "$GH_LOG.npx"
+  grep -Fxq -- '--no -- vitest run --passWithNoTests --exclude .github/*.cjs' "$GH_LOG.npx"
+  echo '// staged' >> .github/door.cjs
+  echo 'export {};' > app.cjs
+  git add .github/door.cjs app.cjs
+  bash .githooks/pre-commit
+  grep -Fxq -- '--no -- prettier --write --log-level warn -- app.cjs' "$GH_LOG.npx"
+)
+[ "$?" = 0 ] || fail "typescript: project checks must skip harness CommonJS files and keep application files"
 
 # --- Existing projects ------------------------------------------------------------------
 
