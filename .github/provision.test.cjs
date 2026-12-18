@@ -60,9 +60,8 @@ test('npm application dependencies survive verification and tool changes',t=>{
   assert.equal(verify(dir).status,0)
 })
 
-test('uv application dependencies survive verification and tool changes',t=>{
-  const {dir,apply,read,run}=fixture(t)
-  function runner(cwd,cmd,args) {
+function withUvLock(run) {
+  return function runner(cwd,cmd,args) {
     if (args[0]!=='lock') return run(cwd,cmd,args)
     const manifest=fs.readFileSync(path.join(cwd,'pyproject.toml'),'utf8')
     const tools=JSON.parse(manifest.match(/^dev = (.*)$/m)[1])
@@ -75,6 +74,32 @@ test('uv application dependencies survive verification and tool changes',t=>{
       [...app,...tools].map(n=>'[[package]]\nname = "'+n+'"\nversion = "1.0.0"\n').join(''))
     return 0
   }
+}
+
+test('disabling the last checks retains locked application dependencies without installing tools',t=>{
+  const {dir,apply,read,run,calls}=fixture(t)
+  const runner=withUvLock(run)
+  apply(policy(['python','typescript'],'format'),runner)
+  const pkg=JSON.parse(read('package.json'))
+  pkg.dependencies={app:'1.0.0'}
+  fs.writeFileSync(path.join(dir,'package.json'),JSON.stringify(pkg))
+  run(dir,'npm',['install'])
+  fs.writeFileSync(path.join(dir,'pyproject.toml'),read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx"]'))
+  runner(dir,'uv',['lock'])
+  calls.length=0
+  apply(policy([]),runner)
+  apply(policy([]),runner)
+  for (const file of ['package.json','package-lock.json','pyproject.toml','uv.lock']) {
+    assert.match(read(file),file.startsWith('package')?/"app"/:/"httpx"/)
+    assert.doesNotMatch(read(file),/prettier|ruff/)
+  }
+  assert.ok(calls.every(args=>args.includes('--package-lock-only')))
+  assert.equal(verify(dir).status,0)
+})
+
+test('uv application dependencies survive verification and tool changes',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  const runner=withUvLock(run)
   const initial=policy(['python'],'tests')
   apply(initial,runner)
   const write=(file,text)=>fs.writeFileSync(path.join(dir,file),text)
