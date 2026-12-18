@@ -270,6 +270,7 @@ ask_one_way_doors() {
       [ "$?" = 1 ] || die "Cannot compare $doors_file with the saved choices."
       die "Changing the doors would discard custom text. Edit $doors_file directly, then accept the saved choices."
     }
+    [ -w "$doors_file" ] || die "Cannot change the read-only file $doors_file."
   fi
   change_doors=true
 }
@@ -280,11 +281,15 @@ set_one_way_doors() {
   if [ "$one_way_doors" = none ]; then
     rm -f "$doors_file" || die "Cannot remove $doors_file."
   else
-    tmp=$(mktemp "$doors_file.XXXXXX") || die "Cannot prepare $doors_file."
-    printf '%s\n' "$requested_doors" > "$tmp" && mv "$tmp" "$doors_file" || {
-      rm -f "$tmp"
+    tmp=$(mktemp -d "$doors_file.XXXXXX") || die "Cannot prepare $doors_file."
+    # Keep existing permissions. New files use the project's normal creation mode.
+    { [ ! -f "$doors_file" ] || cp -p "$doors_file" "$tmp/doors"; } &&
+      printf '%s\n' "$requested_doors" > "$tmp/doors" && mv "$tmp/doors" "$doors_file" || {
+      rm -f "$tmp/doors"
+      rmdir "$tmp"
       die "Cannot write $doors_file."
     }
+    rmdir "$tmp" || die "Cannot remove temporary directory $tmp."
   fi
 }
 
