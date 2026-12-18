@@ -112,6 +112,9 @@ case "$1" in
   repo) exit 99 ;;
   label)
     if [ "${GH_STUB_CHANGE:-}" = late ]; then echo mine > .github/private.txt; fi
+    case "${GH_STUB_EDIT:-}" in
+      .github/harness-choices|.github/reviewer-settings) echo '# local edit' >> "$GH_STUB_EDIT" || exit 1 ;;
+    esac
     if [ -n "${GH_STUB_LABEL_ERROR:-}" ]; then echo "$GH_STUB_LABEL_ERROR" >&2; exit 1; fi
     [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
@@ -248,6 +251,24 @@ git -C "$work/changed-ignored" check-ignore -q AGENTS.md &&
   git --git-dir="$GH_REMOTES/late.git" cat-file -e main:.github/harness-version
 )
 [ "$?" = 0 ] || fail "setup did not leave unrelated files created after extraction untracked"
+
+# A rerun must not overwrite choices edited after confirmation.
+(
+  set -e
+  new_project savededit --agents both --pre-commit no --required-checks no --dependabot no >"$work/saved-log"
+  cd "$work/savededit"
+  for file in .github/harness-choices .github/reviewer-settings; do
+    if GH_STUB_EDIT="$file" bash scripts/setup --yes --reviewer codex=sample:high >"$work/saved-log" 2>&1; then
+      echo "Overwrote concurrent edits to $file" >&2
+      exit 1
+    fi
+    grep -Fq "$file" "$work/saved-log"
+    grep -Fxq '# local edit' "$file"
+    git show "HEAD:$file" > "$file"
+    git diff --quiet -- .github/harness-choices .github/reviewer-settings
+  done
+)
+[ "$?" = 0 ] || fail "setup did not preserve the edited selection and its companion file"
 
 cp "$setup" "$work/different"
 echo '# another installer revision' >> "$work/different"
