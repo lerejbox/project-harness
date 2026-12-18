@@ -64,7 +64,7 @@ printf '#!/usr/bin/env bash\necho selected\n' > "$root/selected/gh"
 chmod +x "$root/selected/gh"
 (
   export PATH="$root/selected:$PATH"
-  offline_gh "$root/selected"
+  offline_tools "$root/selected" gh
   selected=$(bash -c 'gh --version')
   [[ "$selected" == selected && ! -e "$called" ]]
 )

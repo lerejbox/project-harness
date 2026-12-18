@@ -13,10 +13,14 @@ export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
 export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false GIT_ALLOW_PROTOCOL=file
 
 # Check in the directory and PATH used by the suite.
-offline_gh() {
-  local expected="$1/gh"
-  if [[ ! -f "$expected" || ! -x "$expected" || "$(command -v gh)" != "$expected" ]]; then
-    echo "offline: expected gh at $expected. Put the executable stub first on PATH." >&2
-    return 1
-  fi
+offline_tools() {
+  local dir=$1 tool expected
+  shift
+  for tool; do
+    expected="$dir/$tool"
+    if [[ ! -f "$expected" || ! -s "$expected" || ! -x "$expected" || "$(command -v "$tool")" != "$expected" ]]; then
+      echo "offline: expected $tool at $expected. Put the executable stub first on PATH." >&2
+      return 1
+    fi
+  done
 }

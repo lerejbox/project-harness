@@ -63,7 +63,7 @@ export HARNESS_TEMPLATE_DIR="$template" HARNESS_SETUP_NO_INSTALL=1
 bin="$work/bin"
 mkdir -p "$bin" "$work/remotes"
 export GH_LOG="$work/gh.log" GH_REMOTES="$work/remotes"
-cat > "$bin/gh" <<'STUB'
+cat > "$bin/gh" <<'STUB' || exit 1
 #!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$1" in
@@ -134,11 +134,12 @@ JSON
 esac
 exit 0
 STUB
-for tool in gitleaks semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
-printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude"
+tools=(gitleaks semgrep uv npm npx)
+for tool in "${tools[@]}"; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool" || exit 1; done
+printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude" || exit 1
 chmod +x "$bin"/* || exit 1
 export PATH="$bin:$PATH"
-(cd "$work" && offline_gh "$bin") || exit 1
+(cd "$work" && offline_tools "$bin" gh "${tools[@]}" claude) || exit 1
 
 # A new project, every answer given as a flag. Prints setup's output; returns its exit code.
 new_project() { # name, then any extra flags
@@ -286,11 +287,11 @@ bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   for name in claude claude.exe codex codex.exe; do [ -e "$dir/$name" ] && continue 2; done
   printf '%s:' "$dir"
 done)
-mkdir -p "$work/no-agent" "$work/codex"
-cp "$bin"/{gh,gitleaks,semgrep,uv,npm,npx} "$work/no-agent/" || exit 1
-(cd "$work" && PATH="$work/no-agent:$bare_path" offline_gh "$work/no-agent") || exit 1
-printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/codex/codex"
-chmod +x "$work/codex/codex"
+mkdir -p "$work/no-agent" "$work/codex" || exit 1
+for tool in gh "${tools[@]}"; do cp "$bin/$tool" "$work/no-agent/" || exit 1; done
+(cd "$work" && PATH="$work/no-agent:$bare_path" offline_tools "$work/no-agent" gh "${tools[@]}") || exit 1
+printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/codex/codex" || exit 1
+chmod +x "$work/codex/codex" || exit 1
 out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project codexonly) || fail "setup refused Codex without Claude Code: $out"
 out=$(PATH="$work/no-agent:$bare_path" new_project noagent) && fail "setup went ahead with neither Claude Code nor Codex"
 echo "$out" | grep -q "Claude Code 2.1.333 or later, or Codex" || fail "setup did not name both agents when neither is installed: $out"

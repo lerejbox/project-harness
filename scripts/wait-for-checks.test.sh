@@ -13,7 +13,7 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 # gh pr checks: --json prints STUB_CHECKS (bucket, name, link, workflow per line, tab-separated, as the
 # script's --jq asks); --watch exits with STUB_WATCH_EXIT.
 # The head commit's workflow runs print STUB_RUNS (workflow id, created at, conclusion, name, link, path, event per line).
-cat > "$stub/gh" <<'STUB'
+cat > "$stub/gh" <<'STUB' || exit 1
 #!/usr/bin/env bash
 case "$*" in
   "pr checks 5 --watch"*)
@@ -34,10 +34,10 @@ case "$*" in
   *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/sleep"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/sleep" || exit 1
 chmod +x "$stub/gh" "$stub/sleep" || exit 1
 export PATH="$stub:$PATH"
-offline_gh "$stub" || exit 1
+offline_tools "$stub" gh sleep || exit 1
 
 run() { bash "$wait_for_checks" 5 2>&1; }
 

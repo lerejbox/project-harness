@@ -9,7 +9,7 @@ trap 'rm -rf "$stub"' EXIT
 # Read from a pull request: a path it adds to harness-paths counts as harness for it, and a path it
 # removes still counts until the removal merges. gh is stubbed: pull request 7 adds foo.sh to the
 # list, removes scripts/check from it, and changes foo.sh, scripts/check, the list and src/app.py.
-cat > "$stub/gh" <<'STUB'
+cat > "$stub/gh" <<'STUB' || exit 1
 #!/usr/bin/env bash
 case "$*" in
   *"pulls/7 --jq .changed_files"*) echo 4 ;;
@@ -24,7 +24,7 @@ esac
 STUB
 chmod +x "$stub/gh" || exit 1
 export PATH="$stub:$PATH"
-offline_gh "$stub" || exit 1
+offline_tools "$stub" gh || exit 1
 fail=0
 
 # expect <harness|other> <path>
