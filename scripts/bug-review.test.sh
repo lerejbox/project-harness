@@ -32,6 +32,32 @@ done)
 
 # Each stub logs its arguments, one per line; STUB says what it returns.
 mkdir -p "$work/claude" "$work/codex" "$work/timer"
+export REPLY="$work/reply.cjs"
+cat > "$REPLY" <<'JS' || exit 1
+const { STUB } = process.env
+const review = {status:'complete', reason:'Reviewed app.py. No findings.', reviewed_files:['app.py'], findings:[]}
+function finding(description, severity='important', file='app.py') {
+  review.reason = 'Reviewed app.py.'
+  review.findings.push({file, line:1, severity, description})
+}
+switch (STUB) {
+  case 'missing': review.reviewed_files = ['App.py']; break
+  case 'findings': finding('x is never "read".'); finding('name x better.', 'nit'); break
+  case 'spaced': finding('missing guard.', 'important', 'src/My File.ts'); break
+  case 'blank': finding(' '); break
+  case 'partial':
+    finding('bug.')
+    review.status = 'incomplete'
+    review.reason = 'Could not inspect remaining files.'
+    break
+  case 'refused':
+    review.status = 'incomplete'
+    review.reason = 'I could not read the diff, so there are no findings.'
+    review.reviewed_files = []
+    break
+}
+process.stdout.write(JSON.stringify(review) + '\r\n')
+JS
 cat > "$work/claude/claude" <<'STUB'
 #!/usr/bin/env bash
 : > "$STUB_LOG.started" || exit 1
@@ -95,19 +121,12 @@ cat > "$STUB_LOG.stdin"
 # Codex writes its last message to the file after -o.
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
-  findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
-  # Codex on Windows can end its lines with CRLF.
-  none|notices|unexpected|response|truncated|unclosed)
-    printf '%s\r\n' '{"status":"complete","reason":"Reviewed app.py. No findings.","reviewed_files":["app.py"],"findings":[]}' > "$answer" ;;
   legacy) printf '(none)\r\n' > "$answer" ;;
-  partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
-  blank) printf 'app.py:1 — important — \n' > "$answer" ;;
-  spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
-  refused) printf 'I could not read the diff, so there are no findings.\n' > "$answer" ;;
   empty) : > "$answer" ;;
   edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
   error) echo 'Error: Not logged in.' >&2; exit 1 ;;
+  *) node "$REPLY" > "$answer" ;;
 esac
 STUB
 # The 15-minute timer's sleep logs its process ID, so the tests can check it ends with the review.
@@ -177,10 +196,11 @@ expect codex 0 findings 'app.py:1 — important — x is never "read".'
 expect codex 0 findings 'bug-review: Codex 0.177.4, 2 findings.'
 expect codex 0 none $'Reviewed app.py. No findings.\nbug-review: Codex 0.177.4, no findings.'
 expect codex nonzero legacy 'format error'
-expect codex nonzero refused 'neither findings nor "(none)"'
-expect codex nonzero contradictory 'neither findings nor "(none)"'
+expect codex nonzero missing 'missing changed file: app.py'
+expect codex nonzero refused 'I could not read the diff, so there are no findings.'
+expect codex nonzero contradictory 'format error'
 expect codex nonzero partial 'incomplete'
-expect codex nonzero blank 'neither findings'
+expect codex nonzero blank 'format error'
 expect codex 0 spaced '1 finding.'
 echo dirty >> "$repo/app.py"
 expect codex nonzero edit 'clean working tree'
