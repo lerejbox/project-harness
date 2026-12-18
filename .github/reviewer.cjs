@@ -56,6 +56,22 @@ function select(saved, agents, provider, axis, explicit) {
 const confirm = {
   saved(planned, actual) {
     if (!planned || planned !== actual) throw Error('Saved choices differ from the plan.')
+  },
+  launch(saved, agents, request, session, observed) {
+    const { provider, axis, id, explicit } = request
+    const choice = select(saved, agents, provider, axis, explicit)
+    const { model, effort } = choice.model ? choice : session ?? {}
+    let status = 'verified'
+    for (const [key, expected] of Object.entries({ provider, axis, id, model, effort })) {
+      const actual = observed?.[key]
+      if (expected == null || actual == null) {
+        if (choice.model) throw Error('Missing reviewer launch evidence.')
+        status = 'unverified'
+      } else if (typeof expected !== 'string' || !expected.trim() || actual !== expected) {
+        throw Error('Reviewer launch mismatch for ' + key + '.')
+      }
+    }
+    return status
   }
 }
 
