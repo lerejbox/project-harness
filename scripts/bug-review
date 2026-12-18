@@ -65,7 +65,8 @@ format_review() {
     # The refusal and contradiction checks above take precedence.
     function location(path) {
       if (path ~ /^`[^`]+:[0-9]+`$/) return 1
-      if (!sub(/:[0-9]+$/, "", path) || path ~ /[`:]/ || !length(path)) return 0
+      if (!sub(/:[0-9]+$/, "", path) || path ~ /`/ || !length(path)) return 0
+      if (path ~ /:/) return path ~ /^[A-Za-z]:[\\\/][^:[:space:]]+$/
       return path !~ /[[:space:]]/ || (path in changed)
     }
     match($0, / (— (important|pre_existing|nit) —|\((important|pre_existing|nit)\):) .+$/) {
