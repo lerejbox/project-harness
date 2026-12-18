@@ -10,6 +10,36 @@ function choose(input, args = ['new','v9.8.7','field-notes','','main']) {
   })
 }
 
+function terminalAnswer(term, input) {
+  // Give readline terminal input through a pipe so the test works in CI.
+  const tty = `
+    process.stdin.isTTY = process.stderr.isTTY = true
+    process.stdin.setRawMode = raw => {
+      if (raw && process.env.TERM === 'dumb') throw Error('No raw line editing')
+    }
+    process.stderr.columns = 80
+    require(process.argv[1])
+  `
+  return spawnSync(process.execPath, ['-e', tty, file, 'new', 'v9.8.7', 'notes', '', 'main'], {
+    input, encoding: 'utf8', timeout: 5000,
+    env: {...process.env, TERM: term, NO_COLOR: '1'}
+  })
+}
+
+test('a basic terminal can send edited lines and cancel without raw input', () => {
+  const r = terminalAnswer('dumb', 'Notes\n/quit\n')
+  assert.equal(r.status, 2, r.stderr)
+  assert.match(r.stderr, /What does it do\?/)
+  assert.equal(r.stdout, '')
+})
+
+test('editing a terminal answer keeps the question on the line', () => {
+  const r = terminalAnswer('xterm', 'Notess\x7f\r/quit\r')
+  assert.equal(r.status, 2, r.stderr)
+  assert.match(r.stderr, /Name \[notes\]  > Notes(?!s)/)
+  assert.equal(r.stdout, '')
+})
+
 test('one approval produces an explicit, editable plan for a new project', () => {
   const r = choose(['', 'Keep field notes.', '2', '', '4', '', '3', '2', 'yes'])
   assert.equal(r.status, 0, r.stderr)

@@ -7,7 +7,8 @@ const [mode, release, name, description, branch, selected, savedSkills, hook, ru
 const rerun = mode === 'reconfigure'
 const keepHook = rerun && hook === 'yes'
 const editable = rerun ? '1, 2, 4, 5' : '1–5'
-const terminal = Boolean(stdin.isTTY && screen.isTTY)
+// A basic terminal handles Backspace itself. Raw input can leave DEL in the answer.
+const terminal = Boolean(stdin.isTTY && screen.isTTY && process.env.TERM !== 'dumb')
 const color = terminal && !process.env.NO_COLOR
 const paint = (seq, s) => color ? '\x1b[' + seq + 'm' + s + '\x1b[0m' : s
 const title = s => paint('1;36', s)
@@ -22,7 +23,9 @@ let interrupted = false
 rl.on('SIGINT', () => { interrupted = true; rl.close() })
 
 async function ask(question, fallback = '') {
-  screen.write('  ' + bold(question) + (fallback ? ' [' + fallback + ']' : '') + '  ' + title('> '))
+  const prompt = '  ' + bold(question) + (fallback ? ' [' + fallback + ']' : '') + '  ' + title('> ')
+  rl.setPrompt(prompt)
+  rl.prompt()
   const answer = (await iterator.next()).value
   if (!terminal) line()
   if (interrupted) throw cancel
