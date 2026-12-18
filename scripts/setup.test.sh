@@ -40,7 +40,7 @@ if git -C "$work" rev-parse --show-toplevel >/dev/null 2>&1; then
   echo "offline: choose a TMPDIR outside any Git worktree." >&2
   exit 1
 fi
-git config --file "$work/gitconfig" init.defaultBranch main
+git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main || exit 1
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 
 # The template: the harness as it is in this checkout, committed in a repo of its own.

@@ -1,25 +1,33 @@
 #!/usr/bin/env bash
-# Exercise suite startup in a tiny checkout with no real setup or watcher.
+# Exercise suite startup with a harmless fallback and stop at the process boundary.
 set -eu
 [ -z "${HARNESS_SETUP_TESTING:-}" ] || exit 0
 cd "$(dirname "$0")/.."
 root=$(mktemp -d)
 trap 'rm -rf "$root"' EXIT
 root=$(cd "$root" && pwd)
-[[ "$root" == /* && "$root" != *:* ]]
-for name in "${!GIT_@}"; do unset "$name"; done
-export TMPDIR="$root" GH_CONFIG_DIR="$root/config" GH_TOKEN=dummy
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file
-export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=
+export TMPDIR="$root" GH_CONFIG_DIR="$root/inherited" GH_TOKEN=example GITHUB_TOKEN=example
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=example
+. .github/offline.sh "$root"
+[[ "$GH_TOKEN" == dummy && -z "${GITHUB_TOKEN:-}" && "$GH_CONFIG_DIR" != "$root/inherited" ]]
+[[ -d "$GH_CONFIG_DIR" && -z "$(ls -A "$GH_CONFIG_DIR")" ]]
+[[ "$GIT_ALLOW_PROTOCOL" == file && "$GIT_TERMINAL_PROMPT" == 0 ]]
+helper=$(git config --get credential.helper)
+[[ -z "$helper" ]]
 repo="$root/source"
 git init -q "$repo"
-mkdir "$GH_CONFIG_DIR" "$root/bin" "$repo/scripts" "$repo/.github"
+mkdir "$root/bin" "$repo/scripts" "$repo/.github"
 cp scripts/{setup,wait-for-checks}.test.sh "$repo/scripts/"
-if [ -f .github/offline.sh ]; then cp .github/offline.sh "$repo/.github/"; fi
+cp .github/offline.sh "$repo/.github/"
 export called="$root/called"
-for tool in setup wait-for-checks; do
-  printf 'echo "started $0" >> "$called"\ngh --version\nexit 1\n' > "$repo/scripts/$tool"
-done
+# Observe an attempted launch even when the command would fail before calling gh.
+bash() {
+  case "${1:-}" in
+    */scripts/setup|*/scripts/wait-for-checks) echo "started $1" >> "$called"; return 1 ;;
+    *) command bash "$@" ;;
+  esac
+}
+export -f bash
 printf '#!/usr/bin/env bash\necho fallback >> "$called"\nexit 1\n' > "$root/bin/gh"
 # Remove gh after the suite makes its stubs executable.
 cat > "$root/bin/chmod" <<'STUB'
@@ -47,7 +55,7 @@ for suite in setup wait-for-checks; do reject "$suite" "missing gh" "offline: ex
 rm "$root/bin/chmod"
 # A child Bash can reload a profile that puts a different gh ahead of the stub.
 printf 'export PATH="%s/bin:$PATH"\n' "$root" > "$root/profile"
-if ! BASH_ENV="$root/profile" bash scripts/wait-for-checks.test.sh > "$root/watcher.log" 2>&1 || [ -e "$called" ]; then
+if ! (unset -f bash; BASH_ENV="$root/profile" bash scripts/wait-for-checks.test.sh) > "$root/watcher.log" 2>&1 || [ -e "$called" ]; then
   echo "FAIL: child shell did not keep the watcher's gh stub" >&2
   head -2 "$root/watcher.log" >&2
   if [ -e "$called" ]; then head -2 "$called" >&2; rm "$called"; fi
