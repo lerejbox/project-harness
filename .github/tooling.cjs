@@ -114,9 +114,21 @@ function local({lang,feature,packages,config,files}) {
   const venv = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
   const json = file => JSON.parse(fs.readFileSync(file,'utf8'))
   const installed = packages.filter(pkg => {
-    if (py) return spawnSync(venv,['-I','-c','import importlib.metadata as m,sys; m.version(sys.argv[1])',pkg],
-      {stdio:'ignore'}).status === 0
     try {
+      if (py) {
+        const query = [
+          'import importlib.metadata as m, json, sys, tomllib, re',
+          'name = sys.argv[1]',
+          'with open("pyproject.toml","rb") as f: dev = tomllib.load(f)["dependency-groups"]["dev"]',
+          'if not any(re.match(r"[a-zA-Z0-9_.-]+",d)[0].lower()==name for d in dev if isinstance(d,str)): sys.exit(1)',
+          'with open("uv.lock","rb") as f: entries = tomllib.load(f)["package"]',
+          'print(json.dumps([m.version(name),[p["version"] for p in entries if p["name"]==name]]))'
+        ].join('\n')
+        const result = spawnSync(venv,['-I','-c',query,pkg],{encoding:'utf8',timeout:30000})
+        if (result.status!==0) return false
+        const [version,locked] = JSON.parse(result.stdout)
+        return Array.isArray(locked) && locked.includes(version)
+      }
       const root = 'node_modules/'+pkg
       const entry = json(root+'/package.json')
       const locked = json('package-lock.json').packages?.[root]?.version
