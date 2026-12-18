@@ -267,6 +267,23 @@ grep -Fxq '# local edit' "$work/planedit/scripts/check" && grep -Fq 'Nothing was
   [ -z "$(git -C "$work/planedit" ls-remote origin)" ] && ! grep -q dispatches "$GH_LOG" ||
   fail "a late edit to scripts/check reached the first push or lacked a diagnosis"
 
+# Installation, adoption and verification are mutually exclusive, regardless of order.
+for first in --verify --existing --new; do
+  for last in --new --existing --verify; do
+    [ "$first" != "$last" ] || continue
+    clone="conflict$first$last"
+    empty_clone "$clone"
+    : > "$GH_LOG"
+    out=$(cd "$work/$clone" && bash "$setup" "$first" "$last" --yes --release v9.8.7 \
+      --name Demo --description Project --required-checks no --dependabot no 2>&1) &&
+      fail "$first $last succeeded"
+    grep -Fq 'Choose one of --new, --existing or --verify' <<< "$out" &&
+      [ ! -s "$GH_LOG" ] && [ ! -e "$work/$clone/AGENTS.md" ] &&
+      [ -z "$(git -C "$work/$clone" ls-remote origin)" ] ||
+      fail "$first $last did not stop before setup"
+  done
+done
+
 # Failed reconfiguration must leave an ordinary retry possible without forcing hooks on.
 (
   set -e
