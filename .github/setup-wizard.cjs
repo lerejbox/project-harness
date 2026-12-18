@@ -240,7 +240,7 @@ async function main() {
     display('5  Protections', list(protections, cfg.protections))
     display('A  Advanced', 'Boundaries ' + (cfg.boundaries.map(l => labels[l]).join(', ') || 'off'))
     display('   Reviewers', selectedAgents().map(agent => labels[agent] + ' ' + cfg.reviewers[agent]).join(', '))
-    display('   One-way doors', cfg.doors)
+    display('   One-way doors', cfg.doors || 'Keep docs/agents/one-way-doors.md')
     if (cfg.features.length || cfg.boundaries.length) {
       display('   Run checks', cfg.commit ? 'Before commits and in CI' : 'In CI')
       if (selectedLanguages().length) line('  Setup will download the selected tools and their dependencies.')
