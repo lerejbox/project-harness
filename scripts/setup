@@ -1220,6 +1220,9 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     die "Restore $choices_file before rerunning setup."
   fi
   if [ -f "$choices_file" ]; then
+    if [ "$mode" = verify ] && [ -n "$pre_commit$required_checks$dependabot$agents$skills$auto_merge" ]; then
+      die "Verification reads saved choices. Change options on a setup rerun."
+    fi
     require_origin
     [ "$(saved_choice source)" = "$template_repo" ] || die "The saved release source differs."
     [ -z "$release" ] || [ "$release" = "$(saved_choice release)" ] || die "Cannot switch releases during a rerun."
