@@ -307,9 +307,17 @@ function local({lang,feature,packages,config,files}) {
       const noun = batch.length === 1 ? 'file' : 'files'
       if (summary !== batch.length+' '+noun+' already formatted') covered = []
     }
-  } else if (py) {
-    covered = reported(invoke('check','--config',config,'--show-files',...inputs).split(/\r?\n/))
-    invoke('check','--config',config,...inputs)
+  } else if (feature === 'lint') {
+    covered = []
+    for (const batch of batches(inputs)) {
+      if (py) {
+        covered.push(...reported(invoke('check','--config',config,'--show-files',...batch).split(/\r?\n/)))
+        invoke('check','--config',config,...batch)
+      } else {
+        const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...batch))
+        covered.push(...reported(rows.map(row => row.filePath)))
+      }
+    }
   } else if (feature === 'types') {
     // Preserve compiler options but give tsc only the roots from this Git snapshot.
     const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'check-ts-'))
@@ -322,9 +330,6 @@ function local({lang,feature,packages,config,files}) {
     } finally {
       fs.rmSync(tmp,{recursive:true,force:true})
     }
-  } else if (feature === 'lint') {
-    const rows = JSON.parse(invoke('--config',config,'--format','json','--max-warnings','0',...inputs))
-    covered = reported(rows.map(row => row.filePath))
   } else if (feature === 'format') {
     // The CLI checks a batch but silently skips ignored files. Query the same
     // local package with both CLI ignore paths before accepting its result.
