@@ -71,6 +71,7 @@ function snapshot(dir, stage) {
   }
   return {jobs,unsupported:[...unsupported],read,git,revision}
 }
+class CheckFailed extends Error {}
 function check(dir,stage,run) {
   const {jobs=[],unsupported=[],read,git,revision} = snapshot(dir,stage)
   for (const {lang,feature,paths} of jobs) {
@@ -94,7 +95,10 @@ function check(dir,stage,run) {
       throw Error(label+': resolve unstaged or mismatched inputs before checking.')
     let result
     try { result = run({lang,feature,packages,config,files}) }
-    catch { throw Error(label+': execution unavailable. Check local dependencies and settings.') }
+    catch (error) {
+      if (!(error instanceof CheckFailed)) throw Error(label+': execution unavailable. Check local dependencies and settings.')
+      result = {packages,exit:1}
+    }
     if (!Array.isArray(result?.packages) || packages.some(p => !result.packages.includes(p)))
       throw Error(label+': missing or mismatched dependency. Restore the locked environment.')
     if (result.exit !== 0) throw Error(label+': execution failed. Run the selected check locally.')
@@ -146,7 +150,8 @@ function local({lang,feature,packages,config,files}) {
   }
   function invoke(...args) {
     const p = spawnSync(cmd[0],[...cmd.slice(1),...args],{encoding:'utf8',timeout:120000,maxBuffer:16*1024*1024})
-    if (p.status !== 0 || p.error) throw Error()
+    if (p.error || p.status === null) throw Error()
+    if (p.status !== 0) throw new CheckFailed()
     return p.stdout
   }
   if (!files.length) {
