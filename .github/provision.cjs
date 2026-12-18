@@ -239,36 +239,41 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       else if (!/^version = [1-9]\d*$/m.test(files[file]) || !/^\[\[package\]\]$/m.test(files[file])) throw Error()
     } catch { throw Error('Check '+tool+' output. Missing or inconsistent '+file+'.') }
   }
+  function preparePython() {
+    const {packages,checks}=selected.python??{packages:[],checks:[]}
+    const before=previous.get('pyproject.toml')
+    const {extra,dependencies}=before ? pythonParts(before,old.python.packages) : {extra:[],dependencies:[]}
+    if (!selected.python && !extra.length && !dependencies.length) return
+    const dev=JSON.stringify([...packages,...extra])
+    files['pyproject.toml']='[project]\nname = "'+name+'"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n\n[dependency-groups]\ndev = '+dev+'\n'
+    if (checks.includes('tests')) files['pyproject.toml']+='\n[tool.pytest.ini_options]\naddopts = "-q"\npythonpath = ["."]\n'
+    if (before) {
+      const deps=before.match(requirements)[0]
+      files['pyproject.toml']=files['pyproject.toml'].replace('dependencies = []',()=>deps)
+      if (equal(old.python.packages,packages)) files['pyproject.toml']=before
+    }
+    lock('pyproject.toml','uv.lock','uv','lock',...offline)
+    if (selected.python) restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
+  }
+  function prepareTypescript() {
+    const before=previous.get('package.json')
+    const pkg=before ? JSON.parse(before) : {name,private:true,type:'module',devDependencies:{}}
+    for (const tool of old.typescript?.packages??[]) delete pkg.devDependencies[tool]
+    if (!selected.typescript && !Object.keys({...pkg.dependencies,...pkg.devDependencies}).length) return
+    for (const tool of selected.typescript?.packages??[]) {
+      if (Object.hasOwn(pkg.devDependencies,tool) || Object.hasOwn(pkg.dependencies??{},tool))
+        throw Error('Review existing dependency '+tool+' in package.json.')
+      pkg.devDependencies[tool]='*'
+    }
+    if (!Object.keys(pkg.devDependencies).length) delete pkg.devDependencies
+    files['package.json']=before && equal(pkg,JSON.parse(before)) ? before : json(pkg)
+    const flags=[...offline,'--ignore-scripts','--no-audit','--no-fund']
+    lock('package.json','package-lock.json','npm','install','--package-lock-only',...flags)
+    if (selected.typescript) restore.push(['npm','ci',...flags])
+  }
   try {
-    if (selected.python) {
-      const {packages,checks}=selected.python
-      const before=previous.get('pyproject.toml')
-      const {extra}=before ? pythonParts(before,old.python.packages) : {extra:[]}
-      const dev=JSON.stringify([...packages,...extra])
-      files['pyproject.toml']='[project]\nname = "'+name+'"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = []\n\n[dependency-groups]\ndev = '+dev+'\n'
-      if (checks.includes('tests')) files['pyproject.toml']+='\n[tool.pytest.ini_options]\naddopts = "-q"\npythonpath = ["."]\n'
-      if (before) {
-        const deps=before.match(requirements)[0]
-        files['pyproject.toml']=files['pyproject.toml'].replace('dependencies = []',()=>deps)
-        if (equal(old.python.packages,packages)) files['pyproject.toml']=before
-      }
-      lock('pyproject.toml','uv.lock','uv','lock',...offline)
-      restore.push(['uv','sync',...offline,'--locked','--no-install-project'])
-    }
-    if (selected.typescript) {
-      const before=previous.get('package.json')
-      const pkg=before ? JSON.parse(before) : {name,private:true,type:'module',devDependencies:{}}
-      for (const tool of old.typescript?.packages??[]) delete pkg.devDependencies[tool]
-      for (const tool of selected.typescript.packages) {
-        if (Object.hasOwn(pkg.devDependencies,tool) || Object.hasOwn(pkg.dependencies??{},tool))
-          throw Error('Review existing dependency '+tool+' in package.json.')
-        pkg.devDependencies[tool]='*'
-      }
-      files['package.json']=before && equal(pkg,JSON.parse(before)) ? before : json(pkg)
-      const flags=[...offline,'--ignore-scripts','--no-audit','--no-fund']
-      lock('package.json','package-lock.json','npm','install','--package-lock-only',...flags)
-      restore.push(['npm','ci',...flags])
-    }
+    preparePython()
+    prepareTypescript()
     for (const {configs,checks} of Object.values(selected)) {
       for (const config of configs) {
         if (config in files) continue
