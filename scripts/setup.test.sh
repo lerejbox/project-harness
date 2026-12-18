@@ -420,8 +420,11 @@ grep -qx 'pre_commit=unsupported' "$work/conflict" &&
   grep -qx 'pre_commit=yes' "$work/active/.github/harness-choices" &&
   [ "$(git -C "$work/active" config --get core.hooksPath)" = .githooks ] || fail "active hook lost or misreported"
 
+empty_clone first
+out=$(cd "$work/first" && printf 'Demo\nA demo app.\n3\nnone\n4\n1\nyes\n' |
+  bash "$setup" --new --release v9.8.7 2>&1) || fail "first clone wizard failed: $out"
 second="$work/second"
-git clone -q "$GH_REMOTES/active.git" "$second" || exit 1
+git clone -q "$GH_REMOTES/first.git" "$second" || exit 1
 grep -qx 'pre_commit=yes' "$second/.github/harness-choices" &&
   [ -z "$(git -C "$second" config --get core.hooksPath)" ] || fail "expected a saved hook without local activation"
 out=$(cd "$second" && printf 'yes\n' | bash scripts/setup 2>&1) ||
