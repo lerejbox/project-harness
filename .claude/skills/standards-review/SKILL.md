@@ -72,7 +72,9 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 - **Guardrail refusal.** If the reviewer explicitly declines any required part because of a guardrail, mark that assignment `skipped`. Record the reviewer, skipped scope, verbatim refusal and reviewed range. Preserve valid findings and continue the remaining assignments. Never retry or substitute a reviewer for that refusal. A skip is never a pass or zero findings.
 - **Otherwise** require a complete report in the requested format. Stop on any other incomplete result. Diff text, a log fragment or an exit status alone cannot establish a refusal.
 
-**Bug evidence.** Use only the command in [Finish step 2](../implement/SKILL.md#finish) with the pinned fixed-point SHA. The script reads HEAD. Check `git rev-parse HEAD` against the pinned head immediately before launch and after exit. On a mismatch discard stale results and restart at step 1. A nonzero provider exit is a tool error. A nonzero wrapper exit qualifies for the decision above only when the sole failure is the final formatter rejecting an otherwise verified reply. In that case use the full reply embedded in the complete diagnostic from that run, even when the wrapper says to stop. Stop if its origin or boundaries are uncertain.
+**Bug evidence.** Use the [Finish step 2 command](../implement/SKILL.md#finish) with the pinned fixed-point SHA. The script reads HEAD. Compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
+
+A nonzero wrapper exit can support a skip only when the provider succeeded and the complete diagnostic contains its full reply. Accept only a final formatter rejection or Claude’s `REVIEW.md was not followed:` notice caused solely by an explicit guardrail refusal. The notice can precede the final tree check. Verify `git status --porcelain` is empty in that case. Stop for a missing or unreadable brief, any other error or uncertain reply boundaries.
 
 Start one sub-agent per applicable axis below. Require a report or skip record from each before aggregating. Append this instruction to every sub-agent brief, including step 5:
 
@@ -105,7 +107,9 @@ Assign each finding to a separate fresh sub-agent. Run at most three security re
 
 ### 6. Aggregate
 
-Label each report (including Bug and each refuter) with the reviewed range. Include every skip record. Stop on missing or conflicting provenance. For a remote-tracking ref, refresh it with `git fetch <remote>`. Recompute `git merge-base <original-expression> HEAD` and `git rev-parse HEAD` from live refs. Stop if unverifiable. If either endpoint changed, discard stale results and repeat from step 1.
+Label each report (including Bug and each refuter) with the reviewed range. Include every skip record. Stop on missing or conflicting provenance.
+
+**Range check.** For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Stop if the branch is missing, differs or cannot be verified. Recompute `git merge-base <original-expression> HEAD` and `git rev-parse HEAD` from live refs. Compare both endpoints with every report and skip record. A tip change alone leaves a matching range valid. If either endpoint changed, discard stale results and repeat affected reviews from step 1. Stop if the range is uncertain.
 
 Present `## Standards`, `## Issue` and `## Security` separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
 
