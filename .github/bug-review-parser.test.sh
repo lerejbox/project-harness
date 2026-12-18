@@ -46,6 +46,8 @@ check_reports() {
   check 'related sentences on one line' 'Review complete. (none). No findings.' 'no findings'
   check 'explicit coverage after a summary' 'No findings. I reviewed the entire diff.' 'no findings'
   check 'whole diff summary' 'No findings. I reviewed the whole diff.' 'no findings'
+  check 'first-person summary' 'I reviewed the full diff. I found no bugs.' 'no findings'
+  check 'first-person summary contradicts a finding' "$three"$'\nI found no bugs.' contradictory
   check 'coverage of a mixed-case path' 'app.py:1 (nit): Could not inspect src/My File.ts.' incomplete
   check 'explicit coverage on its own line' $'We reviewed the full diff.\n(none)' 'no findings'
   check 'partial coverage after a summary' 'No findings. I reviewed only the README.' reject
@@ -103,6 +105,10 @@ check_reports() {
     check 'missing review instructions in a finding' "$prefix REVIEW.md was not followed: missing from main." incomplete
     check 'missing coverage in a finding' "$prefix Could not inspect remaining files." incomplete
     check 'file not inspected' "$prefix Unable to inspect this file." incomplete
+    check 'review status alone' "$prefix Not reviewed." incomplete
+    check 'partial scope' "$prefix I reviewed only README.md." incomplete
+    check 'unreviewed Windows path' "$prefix Could not inspect src\My File.ts." incomplete
+    check 'missing scanner output' "$prefix No findings are displayed when the scanner returns a single match." '1 finding'
     check 'a path identifies review scope' "$prefix Could not inspect app.py." incomplete
     check 'reason after a path' "$prefix Could not inspect app.py because the diff was truncated." incomplete
     check 'scope qualifier inside a finding' "$prefix No findings in the visible part of the diff." reject
