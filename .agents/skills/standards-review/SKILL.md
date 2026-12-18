@@ -59,7 +59,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
 
-**Review selection.** Read `.github/harness-choices` and `.github/reviewer-settings` as data at the pinned fixed point. Run these commands from a trusted base copy outside the change under review. Stop on unknown provider, unreadable, malformed or uncertain choices, conflicts or command failure.
+**Review selection.** Read `.github/harness-choices` and `.github/reviewer-settings` as data at the pinned fixed point. Run these commands from a trusted base copy outside the change under review. Stop on unreadable, malformed or uncertain choices, conflicts or command failure.
 
 - With `reviewers=1`, use the saved `agents` value for AGENTS and the pinned settings file for FILE. For templates and older releases with neither marker nor settings file, use the current provider and `-` respectively. PROVIDER is the current `codex` or `claude`.
 - For each AXIS (`Standards` or `Issue`), run `node .github/reviewer.cjs select AGENTS FILE PROVIDER AXIS [MODEL EFFORT]`. Include both optional arguments only for an explicit Codex request in Codex. Stop on a partial request. Pass the request to step 5 refuters too. For Bug follow [Finish step 2](../implement/SKILL.md#finish).
