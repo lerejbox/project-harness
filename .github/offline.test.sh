@@ -33,12 +33,13 @@ bash() {
 }
 export -f bash
 printf '#!/usr/bin/env bash\necho fallback >> "$called"\nexit 1\n' > "$root/bin/gh"
-# Remove gh after the suite makes its stubs executable.
+# Remove a selected stub after the suite makes it executable.
+export missing=gh
 cat > "$root/bin/chmod" <<'STUB'
 #!/usr/bin/env bash
 command -p chmod "$@" || exit 1
 for file; do
-  case "$file" in */gh) rm -f "$file" || exit 1 ;; esac
+  case "$file" in */"$missing") rm -f "$file" || exit 1 ;; esac
 done
 STUB
 chmod +x "$root/bin/"*
@@ -56,6 +57,7 @@ reject() {
 }
 
 for suite in setup wait-for-checks; do reject "$suite" "missing gh" "offline: expected gh"; done
+missing=semgrep reject setup "missing scanner" "offline: expected semgrep"
 rm "$root/bin/chmod"
 mkdir "$root/selected"
 printf '#!/usr/bin/env bash\necho selected\n' > "$root/selected/gh"
