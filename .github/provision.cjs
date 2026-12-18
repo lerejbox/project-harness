@@ -2,6 +2,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const {plan} = require('./tooling.cjs')
+const {managedFiles} = require('./managed-files.cjs')
 const policy = '.github/tooling.json'
 const json = obj => JSON.stringify(obj,null,2)+'\n'
 
@@ -194,13 +195,8 @@ function typescriptBaseline(text) {
 }
 
 function loadManaged(dir,run) {
-  const target = file=>path.join(dir,file)
-  function read(file) {
-    const info=fs.lstatSync(target(file),{throwIfNoEntry:false})
-    if (!info) return null
-    if (!info.isFile() || info.nlink!==1) throw Error('Expected a regular file at '+file)
-    return fs.readFileSync(target(file),'utf8')
-  }
+  const files=managedFiles(dir)
+  const {target,read}=files
   if (!fs.lstatSync(target('.github')).isDirectory()) throw Error('Restore the .github directory.')
   const previous = new Map()
   let old={}
@@ -242,14 +238,14 @@ function loadManaged(dir,run) {
     if (changed.size) throw Error('Review changed or missing '+[...changed].join(', '))
     previous.set(receipt,saved)
   }
-  return {previous,target,read,old}
+  return {previous,...files,old}
 }
 
 function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) {
   const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
   const files = {[policy]:json(choices)}
-  const {previous,target,read,old}=loadManaged(dir,run)
+  const {previous,target,read,replace,rollback,old}=loadManaged(dir,run)
   const expected=new Map(wiring.map(file=>[file,read(file)]))
   const saved=JSON.parse(previous.get(receipt)??'{}')
   // Package names and environment ownership outlive edits to the display name.
@@ -385,18 +381,9 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) 
     if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)
     if (selected.python) hashes.uv=uvTools(files['pyproject.toml'],files['uv.lock'],selected.python.packages)
     files[receipt]=json(hashes)
-    const updated=[]
-    function replace(file,text) {
-      const old=previous.get(file)??null
-      if (old===text) return
-      if (read(file)!==old) throw Error('Review concurrent changes to '+file)
-      if (text===null) fs.unlinkSync(target(file))
-      else fs.writeFileSync(target(file),text,{flag:old===null?'wx':'w'})
-      updated.push([file,text])
-    }
     try {
       for (const [file,text] of Object.entries(files))
-        if (file!==policy && file!==receipt) replace(file,text)
+        if (file!==policy && file!==receipt) replace(file,previous.get(file)??null,text)
       // Each restore owns its directory even when a later command fails and
       // the new policy and manifests roll back.
       if (mode!=='--prepare') for (const [environment,...args] of restore) {
@@ -426,26 +413,17 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) 
             {cwd:dir,input:files[policy],stdio:['pipe','inherit','inherit']})
         } catch { throw Error('Check the selected tools and settings before retrying.') }
       }
-      for (const file of previous.keys()) if (!(file in files) && !(file in paused)) replace(file,null)
+      for (const [file,text] of previous) if (!(file in files) && !(file in paused)) replace(file,text,null)
       for (const file of new Set([...Object.keys(files),...previous.keys()])) {
         const pending=file===policy || file===receipt || file in paused
         expected.set(file,(pending ? previous.get(file) : files[file])??null)
       }
       for (const [file,text] of expected)
         if (read(file)!==text) throw Error('Review concurrent changes to '+file)
-      replace(policy,files[policy])
-      replace(receipt,files[receipt])
+      replace(policy,previous.get(policy)??null,files[policy])
+      replace(receipt,previous.get(receipt)??null,files[receipt])
     } catch (error) {
-      const skipped=[]
-      for (const [file,written] of updated.reverse()) {
-        try {
-          if (read(file)!==written) skipped.push(file)
-          else if (previous.has(file)) fs.writeFileSync(target(file),previous.get(file),{flag:written===null?'wx':'w'})
-          else fs.unlinkSync(target(file))
-        } catch { skipped.push(file) }
-      }
-      if (skipped.length) throw Error(error.message+' Review files left in place after rollback: '+skipped.join(', '))
-      throw error
+      rollback(error)
     }
   } finally {
     fs.rmSync(work,{recursive:true,force:true})
