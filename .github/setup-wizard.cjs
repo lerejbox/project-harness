@@ -15,6 +15,7 @@ const bold = s => paint('1', s)
 const line = (s = '') => screen.write(s + '\n')
 const section = (number, text) => line('\n' + title(number + '  ' + text))
 const cancel = Symbol('cancel')
+const control = /[\x00-\x1f\x7f]/
 const rl = readline.createInterface({ input: stdin, output: screen, terminal, crlfDelay: Infinity })
 const iterator = rl[Symbol.asyncIterator]()
 let interrupted = false
@@ -25,7 +26,7 @@ async function ask(question, fallback = '') {
   const answer = (await iterator.next()).value
   if (!terminal) line()
   if (interrupted) throw cancel
-  if (answer && /[\x00-\x1f\x7f]/.test(answer)) throw Error('Enter plain text on one line.')
+  if (answer && control.test(answer)) throw Error('Enter plain text on one line.')
   if (answer === undefined || answer.trim() === '/quit') throw cancel
   return answer.trim() || fallback
 }
@@ -208,11 +209,16 @@ async function reviewAction() {
 }
 
 async function main() {
+  const fields = [release, name, description, branch, doors, claude, codex]
+  if ((!rerun && mode !== 'new') || !release || !name || !branch ||
+      fields.some(value => control.test(value))) throw Error('Invalid setup arguments')
+  if (rerun) restore()
   line(title('Project Harness') + '    ' + release)
   line('  ' + name + '   ' + branch + (rerun ? '   saved choices' : '   empty clone'))
   line('  Enter keeps a bracketed answer. Type /quit to cancel.')
-  if (rerun) restore()
-  else for (let i = 1; i <= 5; i++) await edit(i)
+  if (!rerun) {
+    for (let i = 1; i <= 5; i++) await edit(i)
+  }
   for (;;) {
     section('6', 'Review your choices')
     display('1  Project', cfg.name)
