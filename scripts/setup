@@ -1067,6 +1067,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 # --- Modes -----------------------------------------------------------------------------
 
 choices_file=.github/harness-choices
+reviewer_file=.github/reviewer-settings
 saved_choice() { sed -n "s/^$1=//p" "$choices_file"; }
 
 selected_skill() {
@@ -1082,9 +1083,18 @@ validate_selection() {
     die "Choose grill, retro, maintain or none. The implementation and review skills are required."
 }
 
+plan_reviewers() {
+  reviewer_plan="$template_dir/.git/reviewer-plan"
+  node "$template_dir/.github/reviewer.cjs" plan "$agents" - - > "$reviewer_plan" ||
+    die "Review the reviewer choices before retrying."
+}
+
 save_selection() {
-  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\n' \
-    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" > "$choices_file" ||
+  local hash
+  hash=$(git hash-object --no-filters "$reviewer_plan") && cp "$reviewer_plan" "$reviewer_file" ||
+    die "Cannot save $reviewer_file."
+  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\nreviewers=1\nreviewer_hash=%s\n' \
+    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" "$hash" > "$choices_file" ||
     die "Cannot save the setup choices."
 }
 
@@ -1142,6 +1152,7 @@ install_release() {
   [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
     die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
   [ -z "$requested_policy" ] || validate_policy
+  plan_reviewers
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   (set -o pipefail
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
@@ -1238,6 +1249,7 @@ reconfigure() {
   local before after
   ask_choices
   check_language_prerequisites
+  [ -z "$release" ] || plan_reviewers
   before=$(worktree_tree)
   apply_choices
   set_required_checks
