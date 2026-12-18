@@ -1709,8 +1709,6 @@ check_hook_path() {
 }
 
 wizard=no scripted=no
-no_args=false
-[ "$#" -eq 0 ] && no_args=true
 agents="" skills="" pre_commit="" requested_policy=""
 mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
@@ -1772,7 +1770,10 @@ top=$(git rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$mode" ]; then
   if [ -n "$top" ] && [ -f "$top/.github/harness-version" ]; then
     mode=reconfigure
-  elif { $no_args || [ -n "$push" ]; } && [ -n "$top" ] && git rev-parse --verify --quiet HEAD >/dev/null; then
+  # An interactive choice can include project details. Never infer adoption
+  # from --yes alone, which would also accept the default push.
+  elif [ -z "$release" ] && [ -n "$top" ] && { ! $assume_yes || [ -n "$push" ]; } &&
+       git rev-parse --verify --quiet HEAD >/dev/null; then
     choose mode "Start a new project, or add the harness to this one ($top)?" existing new existing
   else
     mode=new
