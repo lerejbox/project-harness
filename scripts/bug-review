@@ -2,7 +2,7 @@
 # Reviews the commits since a fixed point for bugs, in a fresh headless session that changes nothing, and checks the run.
 # Example: bash scripts/bug-review --agent codex --model gpt-6.3-astra --effort medium origin/main
 # Each run is one attempt, stopped after 15 minutes.
-# Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or "(none)".
+# Prints the review. Exits 0 only when the review ran, changed nothing and returned findings or a clear no-findings answer.
 # The last line names the reviewer, its version and the finding count, for the pull request body.
 stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report it rather than carry on unreviewed.\n' "$1" >&2; exit 1; }
 
@@ -93,7 +93,7 @@ format_review() {
     END {
       if (incomplete) print "incomplete"
       else if (conflict || clean > 1 || ((clean || summary) && findings)) print "contradictory"
-      else if (unknown || (findings && document) || !(clean || findings)) print "format"
+      else if (unknown || (findings && document) || !(clean || summary || findings)) print "format"
       else if (document) print "document " substr(document, 2, length(document) - 2)
       else print findings + 0
     }
