@@ -42,6 +42,14 @@ test('new setup limits verification to reported facts and keeps Codex supervised
   assert.doesNotMatch(text, /https:|\/hooks/)
 })
 
+test('Codex supervision requires hook trust and both action checks in each worktree', () => {
+  for (const agents of ['codex', 'both']) {
+    assert.match(summary(success, 'new', agents),
+      /Keep Codex supervised until you confirm hook trust and verify in each worktree that an allowed action succeeds and the hook blocks a prohibited action\./)
+  }
+  assert.doesNotMatch(summary(success, 'new', 'claude'), /Codex/)
+})
+
 test('rerun and existing distinguish disabled management from observed settings', () => {
   const disabled = rerun.replaceAll('=verified', '=disabled').replace('installation=disabled', 'installation=verified')
     .replace('required_checks_observed=on', 'required_checks_observed=unknown')

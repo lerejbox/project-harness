@@ -27,7 +27,10 @@ function summary(status, agents) {
     observed.push('Dependabot ' + (state === 'alerts' ? 'alerts only' : state))
   }
   if (observed.length) lines.push('Observed — ' + observed.join(', ') + '.')
-  if (agents !== 'claude') lines.push('Keep Codex supervised until hook trust is confirmed.')
+  if (agents !== 'claude') {
+    lines.push('Keep Codex supervised until you confirm hook trust and verify in each worktree ' +
+      'that an allowed action succeeds and the hook blocks a prohibited action.')
+  }
   return lines.join('\n')
 }
 
