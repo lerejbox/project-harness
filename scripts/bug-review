@@ -128,6 +128,15 @@ run_limited() {
   local status=$?
   kill "$timer" 2>/dev/null
   wait "$timer"
+  if [ "$status" -ne 0 ] || [ -f "$work/expired" ]; then
+    # A failed client can leave a reply outside its error log.
+    local reply=$raw
+    [ ! -s "$last_message" ] || reply=$last_message
+    if [ -s "$reply" ]; then
+      cat "$reply" >&2
+      printf '\n' >&2
+    fi
+  fi
   [ ! -f "$work/expired" ] || stop "$1 timed out after $limit seconds."
   [ "$status" -eq 0 ] || stop "$1 exited $status:
 $(tail -n 20 "$errors")"
