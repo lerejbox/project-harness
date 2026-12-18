@@ -280,7 +280,7 @@ function provision(dir,name,choices,run,allowDownloads=false,prepareOnly=false) 
       }
     }
     const info=fs.lstatSync(target(folder),{throwIfNoEntry:false})
-    if (info && (!info.isDirectory() || (!old[lang] && (owner!==name || read(marker)!==identity))))
+    if (info && (!info.isDirectory() || read(marker)!==identity || (!old[lang] && owner!==name)))
       throw Error('Move the existing '+folder+' environment before preparing tools.')
     environments.push({folder,marker,identity})
   }
