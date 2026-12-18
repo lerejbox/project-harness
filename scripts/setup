@@ -176,6 +176,7 @@ template_dir=""
 fetched_dir=""
 # The caller owns descriptor 3. Only fixed keys and enum values leave this channel.
 capabilities=no
+protection_option=no
 installation_status=pending
 first_status=pending
 hook_status=pending
@@ -1172,6 +1173,7 @@ while [ $# -gt 0 ]; do
     --new) mode=new ;;
     --capabilities) : >&3 || die "Open descriptor 3 for setup results."; capabilities=yes ;;
     --command-guardrails|--protected-files)
+      protection_option=yes
       case "${2:-}" in
         yes) ;;
         no)
@@ -1252,6 +1254,10 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
     [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
       die "The recorded commit disagrees with $release."
   fi
+fi
+if [ "$mode" != new ] && { [ -z "$release" ] || [ "$mode" = existing ]; } &&
+   { [ -n "$pre_commit" ] || [ "$protection_option" = yes ] || [ "$capabilities" = yes ]; }; then
+  die "These options apply only to release installations."
 fi
 pre_commit=${pre_commit:-yes}
 if [ "$mode" = new ] || [ -n "$release" ]; then
