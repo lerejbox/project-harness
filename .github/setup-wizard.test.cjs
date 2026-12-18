@@ -66,3 +66,20 @@ test('edit saved choices without starting a second install', () => {
   assert.match(r.stdout, /^description=Keep notes\.$/m)
   assert.equal(JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1]).features.lint,true)
 })
+
+test('reruns keep installed skills and an active hook when GitHub protections are cleared', () => {
+  const args = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex',
+    'maintain,retro', 'yes', 'yes', 'yes', 'none',
+    JSON.stringify({languages: ['python'], features: {format: true, lint: false, types: false, tests: false}, commit: true}),
+    '', 'session']
+  const r = choose(['3', '5', 'none', 'yes'], args)
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /^pre_commit=yes$/m)
+  assert.match(r.stdout, /^required_checks=no$/m)
+  assert.match(r.stdout, /^dependabot=no$/m)
+  assert.match(r.stdout, /^skills=maintain,retro$/m)
+  assert.equal(JSON.parse(r.stdout.match(/^requested_policy=(.*)$/m)[1]).commit, true)
+  assert.doesNotMatch(r.stderr, /\[.\] Pre-commit|Optional skills|1–5/)
+  assert.match(r.stderr, /core\.hooksPath/)
+  assert.match(r.stderr, /Review skill changes separately/)
+})
