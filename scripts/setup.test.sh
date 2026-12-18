@@ -23,11 +23,15 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
 check_edit_rules() {
   local settings="$1/.claude/settings.json"
+  shift
   node -e '
     const {deny, ask = [], allow = []} = require(process.argv[1]).permissions
-    if (!deny.includes("Edit(**/.github/guardrail)") || deny.includes("Edit(**/AGENTS.md)") ||
-        [...ask, ...allow].some(rule => rule.startsWith("Edit("))) process.exit(1)
-  ' "$settings" || fail "expected enforcement denials without edit prompts in $settings"
+    if (!deny.includes("Edit(**/.github/guardrail)")) throw Error("Missing guard denial")
+    for (const file of ["AGENTS.md", "scripts/setup", "scripts/check", ...process.argv.slice(2)]) {
+      if (deny.includes("Edit(**/" + file + ")")) throw Error("Unexpected edit denial for " + file)
+    }
+    if ([...ask, ...allow].some(rule => /^(Edit|Write)(\(|$)/.test(rule))) process.exit(1)
+  ' "$settings" "$@" || fail "expected enforcement denials without edit prompts in $settings"
 }
 
 # Git with no user or system config, so results do not depend on this machine.
@@ -377,15 +381,16 @@ rm -r "$repo/packages"
 # has_tool_set REPO LANGUAGE "settings files" "line in scripts/check" "line in check.yml" "line in pre-commit" "line in .gitignore"
 has_tool_set() {
   local repo=$1 language=$2 file
+  local -a configs=()
   for file in $3; do
     [ -f "$repo/$file" ] || fail "$language: setup did not write $file"
   done
   for file in $3; do
     case "$file" in package.json | pyproject.toml) continue ;; esac
     grep -qxF "$file" "$repo/.github/harness-paths" || fail "$language: $file is not in .github/harness-paths"
-    grep -qF "Edit(**/$file)" "$repo/.claude/settings.json" || fail "$language: missing deny for $file"
+    configs+=("$file")
   done
-  check_edit_rules "$repo"
+  check_edit_rules "$repo" "${configs[@]}"
   grep -qF -- "$4" "$repo/scripts/check" || fail "$language: scripts/check does not run: $4"
   grep -qF -- "$5" "$repo/.github/workflows/check.yml" || fail "$language: check.yml does not run: $5"
   grep -qF -- "$6" "$repo/.githooks/pre-commit" || fail "$language: the commit hook does not run: $6"
@@ -455,7 +460,8 @@ else
   [ "$(sed -n 1p "$repo/AGENTS.md")" = "# Proj" ] || fail "existing: AGENTS.md title is not the project name"
   [ "$(cat "$repo/README.md")" = "# proj" ] || fail "existing: setup changed the project's README.md"
   jq -e '.permissions | .allow == ["Bash(npm test)"] and .ask == ["Edit(private/**)"] and
-    (.deny | contains(["Edit(**/scripts/check)", "Edit(**/ruff.toml)"]))' "$repo/.claude/settings.json" >/dev/null 2>&1 \
+    (.deny | index("Edit(**/.github/guardrail)")) and
+    (.deny | index("Edit(**/scripts/check)") == null and index("Edit(**/ruff.toml)") == null)' "$repo/.claude/settings.json" >/dev/null 2>&1 \
     || fail "existing: setup changed the project's permissions"
   grep -q "git-guardrail.sh" "$repo/.claude/settings.json" || fail "existing: .claude/settings.json did not gain the git guardrail hook"
   [ "$(grep -cx "node_modules/" "$repo/.gitignore")" -eq 1 ] && grep -qx '\*.pem' "$repo/.gitignore" \

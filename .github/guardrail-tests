@@ -6,29 +6,67 @@ const { spawnSync, execFileSync } = require('node:child_process')
 const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard test '))
 const cwd = path.join(repo, 'src')
 const locked = [
-  '.github/guardrail', '.github/run-hook', '.github/package.json', '.github/guardrail-tests',
-  '.github/harness-paths', '.github/harness-files.sh', '.github/harness-files.test.sh',
+  '.github/guardrail', '.github/run-hook', '.github/package.json',
+  '.github/harness-paths', '.github/harness-files.sh',
   '.github/workflows/check.yml', '.github/workflows/harness.yml', '.github/workflows/auto-merge.yml',
   '.github/optional/auto-merge.yml', '.claude/settings.json', '.claude/settings.local.json',
-  '.claude/hooks/git-guardrail.sh', '.claude/hooks/git-guardrail.test.sh', '.codex/hooks.json',
-  '.codex/config.toml', '.githooks/pre-commit', '.githooks/pre-push', 'scripts/check',
-  'scripts/scan-base.sh', 'scripts/scan-code', 'scripts/scan-secrets', 'scripts/scan-fixture.sh',
-  'scripts/setup', 'scripts/setup.test.sh', 'scripts/scan-code.test.sh', 'scripts/scan-secrets.test.sh',
-  'scripts/bug-review.test.sh', 'scripts/wait-for-checks.test.sh', 'scripts/new.test.sh',
+  '.claude/hooks/git-guardrail.sh', '.codex/hooks.json',
+  '.codex/config.toml', '.githooks/pre-commit', '.githooks/pre-push',
   '.gitleaks.toml', '.gitleaksignore', '.semgrepignore', '.lycheeignore', 'lychee.toml'
 ]
 const editable = [
+  '.github/guardrail-tests', '.github/harness-files.test.sh', '.claude/hooks/git-guardrail.test.sh',
+  'scripts/check', 'scripts/scan-base.sh', 'scripts/scan-code', 'scripts/scan-secrets', 'scripts/scan-fixture.sh',
+  'scripts/setup', 'scripts/setup.test.sh', 'scripts/scan-code.test.sh', 'scripts/scan-secrets.test.sh',
+  'scripts/bug-review.test.sh', 'scripts/wait-for-checks.test.sh', 'scripts/new.test.sh',
   'AGENTS.md', '.agents/skills/implement/SKILL.md', '.claude/skills/implement/SKILL.md',
   '.github/ISSUE_TEMPLATE/bug.md', 'scripts/wait-for-checks', 'scripts/bug-review', 'scripts/check-links'
 ]
 const cases = [
+  ['blocked', 'git push origin --delete topic'],
+  ['blocked', 'git push -d origin topic'],
+  ['blocked', 'git push origin :refs/heads/topic'],
+  ['allowed', 'gh pr create --title "repo edit" --body ok'],
+  ['blocked', 'gh secret set EXAMPLE'],
+  ['allowed', 'gh secret list'],
+  ['blocked', 'gh variable set EXAMPLE'],
+  ['allowed', 'gh variable list'],
+  ['blocked', 'gh repo deploy-key add example.pub'],
+  ['allowed', 'gh repo deploy-key list'],
+  ['blocked', 'gh repo edit --enable-auto-merge'],
+  ['allowed', 'gh repo view --json name'],
+  ['blocked', 'gh api -X PATCH repos/o/r -f allow_auto_merge=true'],
+  ['blocked', 'gh api repos/o/r/rulesets -X POST'],
+  ['blocked', 'gh api --method DELETE repos/o/r/git/refs/heads/topic'],
+  ['allowed', 'gh api repos/o/r/rulesets'],
+  ...['collaborators/member', 'keys', 'hooks', 'actions/secrets/EXAMPLE', 'actions/variables/EXAMPLE']
+    .flatMap(route => [
+      ['blocked', 'gh api -X PUT repos/o/r/' + route],
+      ['allowed', 'gh api repos/o/r/' + route]
+    ]),
+  ['allowed', 'gh api repos/o/r/issues/3 -X PATCH -f title=Updated'],
+  ['allowed', 'gh api -X GET repos/o/r -f page=1'],
   ['blocked', 'echo ">" > ../.github/guardrail'],
   ['blocked', 'echo text >'],
   ['blocked', '*** Update File: ok\n*** Move to: ../.github/guardrail', 'apply_patch'],
   ['blocked', '*** Update File: ok\n*** Delete File: ../.github/harness-paths', 'apply_patch'],
   ['blocked', 'mv ../.claude/hooks backup'],
+  ['blocked', 'rm -rf ../.github/optional'],
+  ['blocked', 'git rm -r ../.github/optional'],
+  ['allowed', 'cd .. && cp notes.txt .'],
+  ['allowed', 'cp helper ../scripts/'],
+  ['allowed', 'cp helper ../.github/'],
+  ['blocked', 'cp guardrail ../.github'],
+  ['allowed', 'cp ../scripts/check backup'],
+  ['allowed', 'cp check ../scripts/'],
+  ['allowed', 'mv check ../scripts/'],
+  ['blocked', 'mv guardrail ../.github/'],
+  ['allowed', 'mv ../scripts backup'],
+  ['allowed', "Set-Content notes.txt '.github/guardrail'", 'PowerShell'],
+  ['allowed', "Add-Content -Value '.github/guardrail' -Path notes.txt", 'PowerShell'],
+  ['blocked', "Set-Content -Value ok -LiteralPath ../.github/guardrail", 'PowerShell'],
   ['blocked', 'git restore ../.github/workflows'],
-  ['blocked', 'python -c "open(\'../scripts/check\', \'w\').close()"'],
+  ['blocked', 'python -c "open(\'../.github/guardrail\', \'w\').close()"'],
   ['allowed', 'git restore --staged ../scripts/check'],
   ['allowed', 'cat ../scripts/check'],
   ['allowed', 'echo ok >> ../scripts/wait-for-checks'],
@@ -86,7 +124,7 @@ const cases = [
   ['blocked', "sh -lc 'git push origin main'"],
   ['allowed', 'bash -c "git status"'],
   ['allowed', 'env FOO=x rm AGENTS.md'],
-  ['blocked', 'FOO=x tee ../scripts/setup'],
+  ['blocked', 'FOO=x tee ../.github/guardrail'],
   ['allowed', 'env FOO=x rm notes.txt'],
   ['blocked', 'git branch -df topic'],
   ['blocked', 'git branch -fd topic'],
@@ -97,9 +135,9 @@ const cases = [
   ['blocked', 'gh api -X PUT repos/o/r/pulls/$PR/merge'],
   ['allowed', 'gh api repos/o/r/pulls/$PR/merge'],
   ['allowed', 'git rm ../AGENTS.md'],
-  ['blocked', 'git -C .. rm scripts/check'],
+  ['blocked', 'git -C .. rm .github/guardrail'],
   ['allowed', 'git -c x=y mv AGENTS.md old'],
-  ['blocked', 'git --work-tree=.. restore scripts/check'],
+  ['blocked', 'git --work-tree=.. restore .github/guardrail'],
   ['allowed', 'git -C .. rm notes.txt'],
   ['allowed', "python -c \"open('../AGENTS.md', 'w').close()\""],
   ['allowed', 'Set-Content ../AGENTS.md x', 'PowerShell'],
@@ -112,14 +150,14 @@ const cases = [
   ['allowed', 'cat ../AGENTS.md'],
   ['allowed', 'echo hi > notes.txt'],
   ['allowed', 'mv a b && rm b'],
-  ['blocked', 'mv ../scripts/check backup'],
+  ['blocked', 'mv ../.github/guardrail backup'],
   ['allowed', 'mv notes "../.agents/skills/new file"'],
   ['blocked', 'rm -rf ../.github'],
-  ['blocked', 'cd .. && echo x >> scripts/check'],
+  ['blocked', 'cd .. && echo x >> .github/guardrail'],
   ['blocked', 'Set-Content ..\\.codex\\hooks.json x'],
   ['allowed', 'Remove-Item ../AGENTS.md'],
   ['allowed', '*** Update File: normal\n*** Move to: ../CLAUDE.md', 'apply_patch'],
-  ['blocked', '*** Delete File: ../scripts/setup', 'apply_patch'],
+  ['blocked', '*** Delete File: ../.github/guardrail', 'apply_patch'],
   ['allowed', '*** Add File: ../.github/a', 'apply_patch'],
   ['allowed', '*** Update File: normal\n+AGENTS.md', 'apply_patch']
 ]
@@ -138,6 +176,7 @@ function run(command, expected, text, tool = 'Bash', session = repo) {
 
 try {
   fs.mkdirSync(cwd)
+  fs.mkdirSync(path.join(repo, 'scripts'))
   fs.writeFileSync(path.join(repo, 'package.json'), '{"type":"module"}')
   const git = (...args) => execFileSync('git', args, {cwd: repo})
   git('init', '-q', '-b', 'main')
@@ -156,7 +195,7 @@ try {
     fs.copyFileSync('.github/guardrail', policy)
     if (agent === 'claude') {
       assert.ok(matcher.test('Edit') && matcher.test('Write'))
-      for (const rule of ['.github/guardrail', '.githooks/**', '.claude/hooks/**', '.github/workflows/**'])
+      for (const rule of ['.github/guardrail', '.githooks/**', '.claude/hooks/git-guardrail.sh', '.github/workflows/**'])
         assert.ok(config.permissions.deny.includes('Edit(**/' + rule + ')'), rule)
     }
     for (const file of [...locked, ...editable]) {
