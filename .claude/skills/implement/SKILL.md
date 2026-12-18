@@ -26,8 +26,7 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 ## Finish
 
 1. Record the intended PR base branch as `<base>`. Use the default branch unless the PR targets a parent branch. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
-2. Prepare both reviews before launching any reviewer. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the issue as its issue. Include the bug review in [step 4](../standards-review/SKILL.md#4-run-the-independent-reviews).
-   - Start a fresh Bug review in the background. Use the full commit IDs from standards-review step 1 in `BUG_REVIEW_HEAD=<head> bash scripts/bug-review --agent <agent> <fixed-point>`. Use `codex` in Codex and `claude` in Claude Code. For an explicit Codex selection, pass both settings as shown in the usage line in `scripts/bug-review`. Stop and report an unknown agent.
+2. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the originating issue. Include Bug. As implementer, [choose the review level](../standards-review/SKILL.md#choose-the-review-level) and run its local checks on each revision before launching reviewers. Both levels require the same approvals and CI.
 
    Require a complete report or skip record for every assignment under standards-review step 4 on the current range before pushing. If that process stops, report the reason to the user.
 
