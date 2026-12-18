@@ -451,6 +451,19 @@ test('boundaries also prove empty projects and require a registered config',t=>{
   assert.match(empty('commit',"return {status:2,stdout:''}").stderr,/boundaries/)
 })
 
+test('Python boundaries cover the app alongside a separate pytest suite',t=>{
+  const files=['app/__init__.py','app/a.py','app/test_internal.py','tests/test_app.py']
+  const lint=`
+    const exists=f=>require('node:fs').existsSync(require('node:path').join(opts.cwd,f))
+    if(!exe.includes('lint-imports') || !exists('app/a.py') || !exists('app/test_internal.py') ||
+       exists('tests/test_app.py')) throw Error()
+    return {status:0,stdout:'No sibling cycles KEPT'}`
+  const result=boundaryCLI(t,'python',files)('commit',lint)
+  assert.equal(result.status,0,result.stderr)
+  const extra=boundaryCLI(t,'python',[...files,'tests/unrelated.py'])
+  assert.match(extra('commit',lint).stderr,/python boundaries: incomplete file coverage/)
+})
+
 test('boundaries reject an unrelated Python root even when a contract passes',t=>{
   const run=boundaryCLI(t,'python',['app/__init__.py','app/a.py'])
   const stub=`return {status:0,stdout:'No sibling cycles KEPT'}`
