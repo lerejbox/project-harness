@@ -178,12 +178,18 @@ for file in 'I skipped app.py' 'INCOMPLETE file.ts' 'No findings here.ts'; do
 done
 git -C "$repo" add .
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m spaces
+# A case-insensitive filesystem can collapse distinct names into one entry.
+changed=$(git -C "$repo" diff --name-only origin/main...HEAD) || exit 1
+for file in "${paths[@]}"; do
+  grep -Fxq -- "$file" <<< "$changed" || { echo "FAIL: missing changed path $file" >&2; exit 1; }
+done
 report=${report%$'\n'}
 for agent in claude codex; do
   expect_report "$agent" "$report" '7 findings'
   expect_report "$agent" 'my long file.ts:1 (nit): wrong key.' '1 finding'
   REPORT='Perhaps app.py:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
   REPORT='my long fileXts:1 (nit): missing.' expect "$agent" nonzero report 'unrecognized report format'
+  REPORT='MY FILE.ts:1 (nit): wrong case.' expect "$agent" nonzero report 'unrecognized report format'
   REPORT='I skipped app.py:1 (nit): missing.' expect "$agent" nonzero report 'incomplete review'
   REPORT='INCOMPLETE file.ts:1 (nit): missing.' expect "$agent" nonzero report 'incomplete review'
   REPORT='No findings here.ts:1 (nit): missing.' expect "$agent" nonzero report 'contradictory review'
