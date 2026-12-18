@@ -1073,6 +1073,26 @@ grep -qx 'agents=codex' "$selected/.github/harness-choices" &&
   fail "rerun dispatched Check again or lost the protection opt-out"
 grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
   fail "wrong trust guidance for Codex"
+
+# Required skills and their references come from the same source for both agents.
+(
+  set -e
+  for selection in none grill,maintain; do
+    clone="skills-$selection"
+    new_project "$clone" --agents both --skills "$selection" --required-checks no --dependabot no >"$work/skills-output"
+    cd "$work/$clone"
+    expected=(implement standards-review writing-for-agents)
+    [ "$selection" = none ] || expected+=(grill maintain)
+    for root in .agents/skills .claude/skills; do
+      git ls-tree --name-only HEAD:"$root" | diff -u <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) -
+      for skill in "${expected[@]}"; do
+        diff -qr "$template/.agents/skills/$skill" "$root/$skill"
+      done
+    done
+  done
+)
+[ "$?" = 0 ] || fail "the installed skills and references differ from the selected release"
+
 # A refused ruleset (a private repo on a free plan) fails setup without a write.
 : > "$GH_LOG"
 out=$(GH_STUB_RULESET=refused new_project freeplan) && fail "reported success after refused ruleset: $out"
