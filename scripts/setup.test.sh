@@ -190,6 +190,15 @@ case "$OSTYPE" in
     fail "setup does not identify the Git Bash executable" ;;
 esac
 
+cp "$setup" "$work/different"
+echo '# another installer revision' >> "$work/different"
+out=$(setup="$work/different" new_project mismatched) && fail "accepted a different installer"
+grep -q 'installer differs' <<< "$out" && [ ! -e "$work/mismatched/AGENTS.md" ] ||
+  fail "installer mismatch reached project files or lacked a diagnosis"
+out=$(new_project unavailable --release v9.8.6) && fail "accepted unavailable tag"
+grep -q 'could not fetch' <<< "$out" && [ ! -e "$work/unavailable/AGENTS.md" ] ||
+  fail "missing release reached project files or lacked a diagnosis"
+
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
