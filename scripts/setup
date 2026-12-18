@@ -575,6 +575,25 @@ append_missing_lines() { # file, line...
   for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
 }
 
+python_ignores=(".venv/" "__pycache__/")
+typescript_ignores=("node_modules/")
+
+# Projects extend .gitignore. Check only the release and active tool rules.
+check_ignore_rules() {
+  local source=$1 active=$2 line
+  local rules=()
+  [ -f "$source" ] && [ ! -L "$source" ] || die "Restore .gitignore."
+  while IFS= read -r line; do rules+=("$line"); done < "$template_dir/.gitignore" || die "Cannot read the release .gitignore."
+  if [ "$active" = catalogue ]; then
+    active=$(node "$template_dir/.github/tooling.cjs" plan < .github/tooling.json) || die "Review the saved tooling choices."
+  fi
+  case "$active" in python|*'"python":'*) rules+=("${python_ignores[@]}") ;; esac
+  case "$active" in typescript|*'"typescript":'*) rules+=("${typescript_ignores[@]}") ;; esac
+  for line in "${rules[@]}"; do
+    grep -Fxq -- "$line" "$source" || die "Restore the $line rule in .gitignore before retrying."
+  done
+}
+
 # Check settings change in a harness PR. They remain editable on work branches.
 register_check_settings() {
   append_missing_lines .github/harness-paths "$@" || die "Could not register check settings."
@@ -640,7 +659,7 @@ EOF
 EOF
   printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
   formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" | insert_after .githooks/pre-commit "$hook_marker"
-  append_missing_lines .gitignore ".venv/" "__pycache__/"
+  append_missing_lines .gitignore "${python_ignores[@]}"
   register_check_settings ruff.toml pyrightconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing ruff, basedpyright and pytest with uv..."
@@ -704,7 +723,7 @@ EOF
   printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
   formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' ':(exclude,glob).github/*.cjs'" |
     insert_after .githooks/pre-commit "$hook_marker"
-  append_missing_lines .gitignore "node_modules/"
+  append_missing_lines .gitignore "${typescript_ignores[@]}"
   register_check_settings .prettierrc.json eslint.config.js tsconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing prettier, eslint, typescript and vitest with npm..."
@@ -733,11 +752,12 @@ wire_catalogue() {
   [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
   local receipt=.github/harness-configured before="$template_dir/.git/before-tooling"
   mkdir "$before" || die "Cannot save the current check settings."
-  for file in $language_files "$receipt"; do
+  for file in $language_files .gitignore "$receipt"; do
     if [ "$file" = "$receipt" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
     [ -f "$file" ] && [ ! -L "$file" ] && cp "$file" "$before/${file##*/}" ||
       die "Review $file before configuring tooling."
   done
+  check_ignore_rules "$before/.gitignore" "$1"
   case "$1" in
     catalogue)
       [ -s .github/tooling-files.json ] && [ -s .github/tooling.json ] ||
@@ -777,7 +797,7 @@ else
   node .github/provision.cjs --verify >/dev/null || die "Review the prepared tooling files before retrying."
   # Provisioning and boundary proof can take minutes. Check even an unchanged
   # policy before apply_choices records the files as configured.
-  for file in $language_files "$receipt"; do
+  for file in $language_files .gitignore "$receipt"; do
     if [ "$file" = "$receipt" ] && [ ! -e "$before/harness-configured" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
     [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$before/${file##*/}" "$file" ||
       die "$file changed during tooling setup. Save your edits separately, restore the previous file and retry the same choices. For a new installation, retry in an empty clone."
@@ -803,11 +823,11 @@ else
     register_check_settings "$file"
   done <<< "$settings"
   case "$plan" in *'"python":'*)
-    append_missing_lines .gitignore ".venv/" "__pycache__/" || die "Cannot ignore the Python environment."
+    append_missing_lines .gitignore "${python_ignores[@]}" || die "Cannot ignore the Python environment."
     ci="$uv_ci_step" ;;
   esac
   case "$plan" in *'"typescript":'*)
-    append_missing_lines .gitignore "node_modules/" || die "Cannot ignore npm dependencies."
+    append_missing_lines .gitignore "${typescript_ignores[@]}" || die "Cannot ignore npm dependencies."
     ci="${ci:+$ci
 }$npm_ci_step --ignore-scripts --no-audit --no-fund" ;;
   esac
@@ -1033,7 +1053,7 @@ ask_choices() {
     "$enable_dependabot" yes no
 }
 
-language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .gitignore .github/harness-paths .claude/settings.json"
+language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .github/harness-paths .claude/settings.json"
 
 apply_choices() {
   write_agents_md
@@ -1094,6 +1114,7 @@ verify() {
     fi
     if [ -n "$release" ]; then
       case "$file" in
+        .gitignore) check_ignore_rules "$target" "$(current_language)"; continue ;;
         AGENTS.md|docs/agents/issue-tracker.md) ;; # Project description and door labels.
         *)
           if [[ " $language_files " = *" $file "* ]] && [ -n "$(current_language)" ]; then
