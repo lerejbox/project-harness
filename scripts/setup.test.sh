@@ -88,7 +88,9 @@ case "$1" in
   --version) echo "gh version ${GH_STUB_VERSION:-2.94.0} (2026-01-01)" ;;
   auth) exit "${GH_STUB_AUTH:-0}" ;;
   repo) exit 99 ;;
-  label) [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
+  label)
+    if [ -n "${GH_STUB_LABEL_ERROR:-}" ]; then echo "$GH_STUB_LABEL_ERROR" >&2; exit 1; fi
+    [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
     # Dependabot's settings: one file per protection. GH_STUB_DEPENDABOT=refused is a user without admin rights;
     # GH_STUB_DEPENDABOT=unreadable refuses only reads, as a network error would.
@@ -199,6 +201,10 @@ out=$(new_project unavailable --release v9.8.6) && fail "accepted unavailable ta
 grep -q 'could not fetch' <<< "$out" && [ ! -e "$work/unavailable/AGENTS.md" ] ||
   fail "missing release reached project files or lacked a diagnosis"
 
+out=$(GH_STUB_LABEL_ERROR=private-diagnostic new_project labelerror) && fail "ignored label creation failure"
+if [[ "$out" = *private-diagnostic* ]] || ! grep -q 'label.*write access' <<< "$out"; then
+  fail "label failure leaked diagnostics or lacked permission guidance"
+fi
 # --- Refusals -------------------------------------------------------------------
 empty_clone occupied
 echo keep > "$work/occupied/.draft"
