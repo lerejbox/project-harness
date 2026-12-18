@@ -20,9 +20,6 @@ git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m base
 git -C "$repo" update-ref refs/remotes/origin/main main
 git -C "$repo" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 git -C "$repo" switch -q -c feature
-printf 'x = 1\n' > "$repo/app.py"
-git -C "$repo" add app.py
-git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change
 
 # This PATH without any real claude or codex, so each case sees only the stubs it is given.
 bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
@@ -52,6 +49,7 @@ case "$STUB" in
   notice) result "$ran" 'REVIEW.md was not followed: it is not on the default branch.\n\napp.py:1 — important — x is never read.' ;;
   # It also writes findings as a list with the location in backticks, and a JSON-escaped backslash stays one.
   listed) result "$ran" '- `app.py:1` — nit — open C:\\new.txt, not C:\\n.' ;;
+  report) perl -MJSON::PP -e 'print encode_json({local_command=>"code_review",is_error=>JSON::PP::false,result=>$ENV{REPORT}})' ;;
   none) result "$ran" '(none)' ;;
   # What a run looks like when Git Bash turned /code-review into a path: a free-form answer, not the built-in.
   prose) result '' 'I found one bug: **app.py:1** assigns x and never reads it.' ;;
@@ -97,6 +95,7 @@ case "$STUB" in
   findings) printf 'app.py:1 — important — x is never "read".\napp.py:1 — nit — name x better.\n' > "$answer" ;;
   # Codex on Windows can end its lines with CRLF.
   none|notices|unexpected|response|truncated|unclosed) printf '(none)\r\n' > "$answer" ;;
+  report) printf '%s\n' "$REPORT" > "$answer" ;;
   partial) printf 'app.py:1 — important — bug.\nCould not inspect remaining files.\n' > "$answer" ;;
   blank) printf 'app.py:1 — important — \n' > "$answer" ;;
   spaced) printf 'src/My File.ts:12 — important — missing guard.\n' > "$answer" ;;
@@ -124,6 +123,30 @@ expect() {
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
   git -C "$repo" checkout -q -- . # undo the edit case's change for the cases after it
 }
+
+# The same report covers the first diff and misses app.py in the second.
+docs='(none)
+
+The diff only changes `README.md`. It has no code-level runtime bugs.'
+three='- `app.py:1` (important): Missing guard.
+- `app.py:1` (important): Missing key.
+- `app.py:1` (nit): Unclear name.'
+printf 'docs\n' > "$repo/README.md"
+git -C "$repo" add README.md
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m docs
+for agent in claude codex; do
+  case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
+  REPORT="$docs" expect "$agent" 0 report "$docs"$'\n'"bug-review: $label, no findings."
+done
+
+printf 'x = 1\n' > "$repo/app.py"
+git -C "$repo" add app.py
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q -m change
+for agent in claude codex; do
+  case $agent in claude) label='Claude Code 2.1.345' ;; codex) label='Codex 0.177.4' ;; esac
+  REPORT="$docs" expect "$agent" nonzero report 'incomplete review'
+  REPORT="$three" expect "$agent" 0 report "$three"$'\n'"bug-review: $label, 3 findings."
+done
 
 # --- Claude Code: its built-in /code-review ---------------------------------------
 
