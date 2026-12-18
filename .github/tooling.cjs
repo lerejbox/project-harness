@@ -59,8 +59,9 @@ function snapshot(dir, stage) {
       if (rule.endsWith('/')) return ('/'+file).includes('/'+rule)
       const star = rule.indexOf('/*.')
       if (star < 0) return ('/'+file).endsWith('/'+rule)
+      const suffix = rule.slice(star+2)
       return ('/'+path.posix.dirname(file)).endsWith('/'+rule.slice(0,star)) &&
-        file.endsWith(rule.slice(star+2))
+        path.posix.basename(file).length > suffix.length && file.endsWith(suffix)
     })) continue
     if (/(^|\/)(vendor|vendored|third_party|node_modules|dist|coverage|generated|__generated__|\.venv)\/|\.generated\./i.test(file)) continue
     const lang = Object.keys(catalogue).find(l => catalogue[l].source.test(file))
