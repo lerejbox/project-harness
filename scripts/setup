@@ -174,7 +174,29 @@ check_language_prerequisites() {
 
 template_dir=""
 fetched_dir=""
-trap '[ -z "$fetched_dir" ] || rm -rf "$fetched_dir"' EXIT
+# The caller owns descriptor 3. Only fixed keys and enum values leave this channel.
+capabilities=no
+installation_status=pending
+first_status=pending
+hook_status=pending
+rules_status=pending
+dependabot_status=pending
+command_status=pending
+files_status=pending
+
+report_setup() {
+  local status=$1 result=failed
+  if [ "$capabilities" = yes ]; then
+    [ "$status" != 0 ] || result=success
+    printf '%s\n' schema=1 "installation=$installation_status" "first_check=$first_status" \
+      "pre_commit=$hook_status" "command_guardrails=$command_status" "protected_files=$files_status" \
+      "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported "result=$result" >&3 ||
+      status=1
+  fi
+  [ -z "$fetched_dir" ] || rm -rf "$fetched_dir"
+  exit "$status"
+}
+trap 'report_setup $?' EXIT
 
 # Fetches the template at a ref (branch, tag or commit) into template_dir.
 fetch_template() {
@@ -928,6 +950,14 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
   else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   [ -z "$problems" ] || die "the harness check found problems:$problems"
+  installation_status=verified
+  if [ "$pre_commit" = no ]; then
+    hook_status=disabled
+  elif [ "$(git config --get core.hooksPath)" = .githooks ] && [ -x .githooks/pre-commit ]; then
+    hook_status=verified
+  fi
+  [ "$required_checks" != no ] || rules_status=disabled
+  [ "$dependabot" != no ] || dependabot_status=disabled
   say "Verified: the harness is installed intact, and bash scripts/check passes."
 }
 
@@ -1030,6 +1060,7 @@ first_check() {
   done
   jobs=$(actions_api "$endpoint/attempts/1/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | join(" ")' 2>/dev/null) &&
     [ "$jobs" = "Check success" ] || die "Check run $id has no confirmed successful Check job."
+  first_status=verified
   say "Check run $id passed on $sha."
 }
 
@@ -1137,6 +1168,7 @@ mode="" repo="" release="" name="" description="" language="" auto_merge="" one_
 while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new ;;
+    --capabilities) : >&3 || die "Open descriptor 3 for setup results."; capabilities=yes ;;
     --pre-commit)
       case "${2:-}" in yes|no) pre_commit=$2 ;; *) die "Choose yes or no for --pre-commit." ;; esac
       shift ;;
