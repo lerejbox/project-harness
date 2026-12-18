@@ -23,6 +23,8 @@ Usage: bash scripts/setup [options]
 Asks each choice in the terminal. A flag answers its question; --yes takes the default for the rest.
 
   --new --release TAG     install the README release in the current empty clone
+  --agents claude|codex|both   select installed agents (default: detect)
+  --skills LIST           comma-separated grill, retro, maintain (default: none)
   --existing              add the harness to the git repo in the current directory
   --name TEXT             project name, the title of AGENTS.md
   --description TEXT      one sentence: what the project is
@@ -114,19 +116,32 @@ check_prerequisites() { # extra required commands, each as "command|install hint
     missing="$missing
   - GitHub CLI $gh_minimum or later: https://cli.github.com/"
   fi
-  if command -v claude >/dev/null 2>&1; then
+  if [ "$agents" = codex ]; then
+    command -v codex >/dev/null 2>&1 || missing="$missing
+  - Install Codex for --agents codex."
+  elif command -v claude >/dev/null 2>&1; then
     version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
     if ! version_at_least "${version:-0.0.0}" "$claude_minimum"; then
-      if command -v codex >/dev/null 2>&1; then
+      if [ -z "$agents" ] && command -v codex >/dev/null 2>&1; then
+        agents=codex
         say "Use Codex until you update Claude Code to $claude_minimum or later with claude update."
       else
         missing="$missing
   - Claude Code $claude_minimum or later (you have ${version:-unknown}): run claude update"
       fi
     fi
-  elif ! command -v codex >/dev/null 2>&1; then
+  elif [ -n "$agents" ] || ! command -v codex >/dev/null 2>&1; then
     missing="$missing
   - Claude Code $claude_minimum or later, or Codex: https://claude.com/claude-code or https://github.com/openai/codex"
+  fi
+  if [ "$agents" = both ] && ! command -v codex >/dev/null 2>&1; then
+    missing="$missing
+  - Install Codex for --agents both."
+  fi
+  if [ -z "$agents" ] && [ "$mode" = new ]; then
+    if ! command -v claude >/dev/null 2>&1; then agents=codex
+    elif command -v codex >/dev/null 2>&1; then agents=both
+    else agents=claude; fi
   fi
   command -v gitleaks >/dev/null 2>&1 || missing="$missing
   - gitleaks (the commit hook scans for secrets with it): https://github.com/gitleaks/gitleaks#installing"
@@ -842,6 +857,13 @@ verify() {
     fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   fi
   for file in $(template_files); do
+    if [ -n "$release" ]; then
+      case "$file" in
+        .agents/skills/*|.claude/skills/*)
+          local skill=${file#*/skills/}
+          selected_skill "${skill%%/*}" || continue ;;
+      esac
+    fi
     target=$file
     [ "$file" = .github/optional/auto-merge.yml ] && [ -f .github/workflows/auto-merge.yml ] && target=.github/workflows/auto-merge.yml
     if [ ! -f "$target" ]; then
@@ -886,6 +908,25 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 choices_file=.github/harness-choices
 saved_choice() { sed -n "s/^$1=//p" "$choices_file"; }
 
+selected_skill() {
+  case "$1" in
+    grill|retro|maintain) [[ ",$skills," = *",$1,"* ]] ;;
+    *) return 0 ;;
+  esac
+}
+
+validate_selection() {
+  case "$agents" in ""|codex|claude|both) ;; *) die "Choose claude, codex or both." ;; esac
+  [ "$skills" = none ] || [[ "$skills" =~ ^(grill|retro|maintain)(,(grill|retro|maintain))*$ ]] ||
+    die "Choose grill, retro, maintain or none. The implementation and review skills are required."
+}
+
+save_selection() {
+  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\n' \
+    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" > "$choices_file" ||
+    die "Cannot save the setup choices."
+}
+
 load_release() {
   [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Give the README tag with --release vX.Y.Z."
   fetch_template "refs/tags/$release"
@@ -911,19 +952,22 @@ require_empty_clone() {
 }
 
 install_release() {
-  local commit
+  local commit skill
+  local exclude=(':(exclude)README.md')
+  for skill in grill retro maintain; do
+    selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
+  done
   load_release
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   (set -o pipefail
-   git -C "$template_dir" archive "$commit" -- . ':(exclude)README.md' | tar -xf -) &&
+   git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
     git add -A || die "Could not install $release in the empty clone."
   # Preserve hook modes on filesystems where Git cannot infer them.
   while read -r mode hash stage file; do
     [ "$mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable."
   done < <(git -C "$template_dir" ls-files -s)
-  printf '%s\n' "$commit" > .github/harness-version &&
-    printf 'source=%s\nrelease=%s\n' "$template_repo" "$release" > "$choices_file" ||
-    die "Cannot record the release."
+  printf '%s\n' "$commit" > .github/harness-version || die "Cannot record the release."
+  save_selection
 }
 
 first_check() {
@@ -955,6 +999,8 @@ first_check() {
 
 start_new_project() {
   require_empty_clone
+  skills=${skills:-none}
+  validate_selection
   repo=$(basename "$PWD")
   before_repo=true
   ask_choices
@@ -984,6 +1030,7 @@ reconfigure() {
   apply_choices
   set_required_checks
   # Taken before verify, whose scripts/check run can leave files of its own.
+  [ -z "$release" ] || save_selection
   after=$(worktree_tree)
   verify
   # Without both snapshots, say it anyway: a needless reminder beats a missed review.
@@ -1007,7 +1054,8 @@ worktree_tree() {
 agent_trust() {
   say "Manual configuration for every worktree and account:"
   say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
-  say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
+  [ "$agents" = codex ] || say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
+  [ "$agents" != claude ] || return 0
   cat <<'EOF'
 Codex skips untrusted hooks. Orca dispatch and project trust alone do not enable them.
 On each machine, approval applies to the project, account home and hook definition hash.
@@ -1036,17 +1084,18 @@ EOF
 finish() {
   say ""
   say "Done. Next:"
-  say "  - Optional: schedule /maintain with Claude Code's /schedule. It files issues; add \"settle\" to the"
-  say "    scheduled prompt to also let it fix up to 5 findings per run, each in its own pull request."
   say "  - To change a choice, run: bash scripts/setup"
 }
 
 # --- Main ------------------------------------------------------------------------------
 
+agents="" skills=""
 mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --new) mode=new ;;
+    --agents) agents=${2:?select agents}; shift ;;
+    --skills) skills=${2:?select skills}; shift ;;
     --existing) mode=existing ;;
     --release) release=${2:?give a release tag}; shift ;;
     --name) name=${2:-}; shift ;;
@@ -1077,7 +1126,15 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
   cd "${top:?run setup inside the project}" || exit 1
   if [ -f "$choices_file" ]; then
     [ "$(saved_choice source)" = "$template_repo" ] || die "The saved release source differs."
+    [ -z "$release" ] || [ "$release" = "$(saved_choice release)" ] || die "Cannot switch releases during a rerun."
     release=$(saved_choice release)
+    agents=${agents:-$(saved_choice agents)}
+    skills=${skills:-$(saved_choice skills)}
+    [ -n "$agents" ] && [ "$skills" = "$(saved_choice skills)" ] ||
+      die "Keep the recorded skills on a rerun. Review skill changes separately."
+    validate_selection
+    required_checks=${required_checks:-$(saved_choice required_checks)}
+    dependabot=${dependabot:-$(saved_choice dependabot)}
     load_release
     [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
       die "The recorded commit disagrees with $release."

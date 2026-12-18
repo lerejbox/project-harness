@@ -144,6 +144,11 @@ require_stubs() {
   done
 }
 require_stubs claude
+mkdir "$work/both" || exit 1
+printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/both/codex" || exit 1
+chmod +x "$work/both/codex" || exit 1
+export PATH="$work/both:$PATH"
+[ "$(command -v codex)" = "$work/both/codex" ] || exit 1
 
 empty_clone() {
   git init -q --bare "$GH_REMOTES/$1.git" &&
