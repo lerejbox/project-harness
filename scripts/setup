@@ -551,7 +551,10 @@ hook_marker="# Formatter: add the project's formatter here, fixing staged files 
 
 current_language() { ! $before_repo && [ -f scripts/check ] && sed -n 's/^# setup: \([a-z]*\).*/\1/p' scripts/check | head -1; }
 
-slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//'; }
+slug() {
+  local -x LC_ALL=C
+  printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//; s/^$/project/'
+}
 
 # Adds stdin's lines after the marker line, which must be in the file.
 insert_after() { # file, marker
