@@ -1,5 +1,30 @@
 const { createHash } = require('node:crypto')
+const fs = require('node:fs')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
 const { scopeOf } = require('./door.cjs')
+
+function harnessMatches(git, run, mergeBase, head, paths) {
+  const input = paths.join('\n') + '\n'
+  const registry = '.github/harness-paths'
+  if (!paths.includes(registry)) return run('bash', ['.github/harness-files.sh'], input)
+
+  // Mark additions separately from the +++ header. Keep every trusted base entry.
+  const patch = git('diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-color',
+    '--unified=0', '--output-indicator-new=>', mergeBase, head, '--', registry)
+  if (/[\0\ufffd]/.test(patch) || /^Binary files /m.test(patch)) throw Error('invalid harness registry')
+  const added = patch.split('\n').filter(line => line.startsWith('>')).map(line => line.slice(1))
+  const dir = fs.mkdtempSync(join(tmpdir(), 'door-'))
+  try {
+    const script = join(dir, 'harness-files.sh')
+    fs.copyFileSync(join(__dirname, 'harness-files.sh'), script)
+    fs.copyFileSync(join(__dirname, 'harness-paths'), join(dir, 'harness-paths'))
+    fs.appendFileSync(join(dir, 'harness-paths'), '\n' + added.join('\n') + '\n')
+    return run('bash', [script], input)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 function changedScope(git, run, mergeBase, head) {
   // Disabling rename detection exposes the deletion and addition separately.
@@ -10,7 +35,7 @@ function changedScope(git, run, mergeBase, head) {
     throw Error('ambiguous changed paths')
   }
   const remaining = new Set(paths)
-  const matches = run('bash', ['.github/harness-files.sh'], paths.join('\n') + '\n').split('\n')
+  const matches = harnessMatches(git, run, mergeBase, head, paths).split('\n')
   if (remaining.size !== paths.length || matches.pop() !== '' || matches.some(p => !remaining.delete(p))) {
     throw Error('inconsistent harness paths')
   }
