@@ -287,6 +287,37 @@ test('uv application dependencies survive verification and tool changes',t=>{
   assert.equal(verify(dir).status,0)
 })
 
+test('a short write during installation or rollback never leaves a truncated managed file',t=>{
+  const {apply,read,dir,run}=fixture(t)
+  const before=policy(['python'],'format')
+  const change=policy(['python'],'lint')
+  apply(before)
+  const original=read('ruff.toml')
+  const control=fixture(t)
+  control.apply(change)
+  const proposed=control.read('ruff.toml')
+  const write=fs.writeFileSync
+  let interrupted,edits=0
+  t.mock.method(fs,'writeFileSync',(file,data,options)=>{
+    if (data===interrupted) {
+      edits++
+      write(file,data.slice(0,4),options)
+      throw Object.assign(Error('Disk full'),{code:'ENOSPC'})
+    }
+    write(file,data,options)
+  })
+  interrupted=proposed
+  assert.throws(()=>apply(change),/Disk full/)
+  assert.equal(edits,1)
+  assert.equal(read('ruff.toml'),original)
+  assert.equal(verify(dir).status,0)
+  interrupted=original
+  assert.throws(()=>apply(change,(cwd,cmd,args)=>args[0]==='sync'?1:run(cwd,cmd,args)),/rollback.*ruff\.toml/)
+  assert.equal(edits,2)
+  assert.equal(read('ruff.toml'),proposed)
+  assert.deepEqual(JSON.parse(read('.github/tooling.json')),before)
+})
+
 test('failed installation preserves concurrent edits to new and replaced manifests',t=>{
   const {dir,apply,read,run}=fixture(t)
   apply(policy(['python'],'format'))
