@@ -182,6 +182,8 @@ codex_review() {
     ' < "$errors" || stop "could not verify Codex model $model and effort $effort."
     selection=" ($model, $effort)"
   fi
+  # Keep stdout for diagnostics if Codex omitted the separate final answer.
+  [ -s "$last_message" ] || return 0
   local version
   input=/dev/null
   run_limited codex --version
@@ -223,6 +225,12 @@ SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."
 [ "$after" = "$before" ] || stop "the review changed files or HEAD. See git status."
-[ -s "$last_message" ] || stop "format error. The review returned nothing."
+if [ ! -s "$last_message" ]; then
+  if [ -s "$raw" ]; then
+    cat "$raw" >&2
+    stop "format error. Missing final answer file."
+  fi
+  stop "format error. The review returned nothing."
+fi
 node "$checks/review-declaration" "$last_message" "$reviewer" "$work/paths" "$agent" ||
   stop "review declaration rejected."
