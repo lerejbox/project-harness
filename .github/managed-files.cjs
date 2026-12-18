@@ -19,6 +19,7 @@ function managedFiles(dir) {
     try {
       if (after!==null && after!==before) {
         const mode=before===null ? undefined : fs.lstatSync(dest).mode
+        if (mode!==undefined && !(mode&0o222)) throw Error('Cannot update read-only '+file+'.')
         try {
           fs.writeFileSync(tmp,after,{flag:'wx',mode})
           staged=true
@@ -53,3 +54,28 @@ function managedFiles(dir) {
   return {target,read,replace,rollback}
 }
 module.exports = {managedFiles}
+
+// Setup records both versions before prompting. Check those versions again when
+// preparing the pair, then compare the actual bytes before and after each edit.
+if (require.main===module) {
+  const {read,replace,rollback}=managedFiles(process.cwd())
+  const {execFileSync}=require('node:child_process')
+  function edit(file,version,plan) {
+    const before=read(file)
+    const current=before===null ? 'absent' :
+      execFileSync('git',['hash-object','--no-filters','--stdin'],{input:before,encoding:'utf8'}).trim()
+    if (current!==version) throw Error(file+' changed during setup. Review your edits before retrying.')
+    return {file,before,after:fs.readFileSync(plan,'utf8')}
+  }
+  try {
+    const pair=[edit(...process.argv.slice(2,5)),edit(...process.argv.slice(5,8))]
+    try {
+      for (const {file,before,after} of pair) replace(file,before,after)
+      for (const {file,after} of pair)
+        if (read(file)!==after) throw Error('Review concurrent changes to '+file)
+    } catch (error) { rollback(error) }
+  } catch (error) {
+    console.error(error.code ? 'Check file access for the saved choices and reviewer settings.' : error.message)
+    process.exitCode=1
+  }
+}

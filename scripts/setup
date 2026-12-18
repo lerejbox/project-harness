@@ -1325,17 +1325,12 @@ plan_reviewers() {
 }
 
 save_selection() {
-  local hash
-  # Validate both halves before replacing either one.
-  [ "$(selection_version "$choices_file")" = "$choices_before" ] ||
-    die "$choices_file changed during setup. Review your edits before retrying."
-  [ "$(selection_version "$reviewer_file")" = "$reviewer_before" ] ||
-    die "$reviewer_file changed during setup. Review your edits before retrying."
-  hash=$(git hash-object --no-filters "$reviewer_plan") && cp "$reviewer_plan" "$reviewer_file" ||
-    die "Cannot save $reviewer_file."
+  local hash choices_plan="$template_dir/.git/choices-plan"
+  hash=$(git hash-object --no-filters "$reviewer_plan") || die "Cannot read the proposed reviewer settings."
   printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\nreviewers=1\nreviewer_hash=%s\n' \
-    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" "$hash" > "$choices_file" ||
-    die "Cannot save the setup choices."
+    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" "$hash" > "$choices_plan" &&
+    node "$template_dir/.github/managed-files.cjs" "$reviewer_file" "$reviewer_before" "$reviewer_plan" \
+      "$choices_file" "$choices_before" "$choices_plan" || die "Cannot save $reviewer_file and $choices_file."
 }
 
 load_release() {
