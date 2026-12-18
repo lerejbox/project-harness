@@ -131,6 +131,10 @@ format_review() {
       gsub(/\\/, "/", path)
       return path !~ /[[:space:]]/ || (path in changed)
     }
+    function only_path(path) {
+      if (path ~ /^`[^`]+`$/) path = substr(path, 2, length(path) - 2)
+      return total == 1 && (path in changed)
+    }
     # A location does not turn a review status into a finding.
     function finding(text, parts, n, i, content, fragment) {
       if (tolower(text) ~ (":[0-9]+`?" separator)) { unknown = 1; return }
@@ -140,7 +144,10 @@ format_review() {
         fragment = parts[i]
         sub(/[.]$/, "", fragment)
         parts[i] = tolower(parts[i])
-        if (location(fragment)) unknown = 1
+        if (match(parts[i], /^the diff only changes /) &&
+            substr(fragment, RLENGTH + 1) ~ /^(`[^`]+`|[^[:space:]]+[.][[:alnum:]]+)$/) {
+          if (!only_path(substr(fragment, RLENGTH + 1))) incomplete = 1
+        } else if (location(fragment)) unknown = 1
         else if (refused(parts[i], 1)) incomplete = 1
         else if (clean_claim(parts[i], 1)) conflict = 1
         else if (!summary_line(parts[i]) && parts[i] ~ /[[:alnum:]]/) content = 1
@@ -180,7 +187,7 @@ format_review() {
       if (incomplete) print "incomplete"
       else if (conflict || clean > 1 || ((clean || summary) && findings)) print "contradictory"
       else if (unknown || (findings && document) || !(clean || summary || findings)) print "format"
-      else if (document && (total != 1 || !(substr(document, 2, length(document) - 2) in changed))) print "scope"
+      else if (document && !only_path(document)) print "scope"
       else print findings + 0
     }
   ' "$paths" -) || stop "could not parse the review."
