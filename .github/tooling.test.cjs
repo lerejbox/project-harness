@@ -626,6 +626,35 @@ test('boundaries prove a clean pair then a specific cycle, never an arbitrary er
   }
 })
 
+test('Python cycle proof excludes project ignores while regular checks keep them',t=>{
+  const {dir,put}=project(t,{...choices(['python']),boundaries:['python']},
+    ['pyproject.toml','uv.lock','app/__init__.py','app/store.py','app/ui.py'])
+  const contract='[importlinter]\r\nroot_package = app\r\n[importlinter:contract:cycles]\r\n'+
+    'name = No sibling cycles\r\ntype = acyclic_siblings\r\nancestors = app\r\n'
+  const original=contract+'ignore_imports =\r\n    app.store -> app.ui\r\n'
+  put('.importlinter',original)
+  put('inert.cjs',`
+    const fs=require('node:fs'),path=require('node:path')
+    require('node:child_process').spawnSync=(_,args,{cwd})=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      const read=file=>fs.readFileSync(path.join(cwd,file),'utf8')
+      const config=read(args[args.indexOf('--config')+1])
+      const proof=fs.existsSync(path.join(cwd,'app/b.py'))
+      if(config!==(proof?${JSON.stringify(contract)}:${JSON.stringify(original)})) throw Error()
+      const broken=proof && read('app/b.py').includes('import')
+      console.log(proof?(broken?'broken':'clean'):'project')
+      return {status:broken?1:0,stdout:'No sibling cycles '+(broken?'BROKEN':'KEPT')}
+    }
+  `)
+  for(const stage of ['prove','boundaries']) {
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],{cwd:dir,encoding:'utf8'})
+    assert.equal(result.status,0,result.stderr)
+    assert.deepEqual(result.stdout.trim().split(/\r?\n/),stage==='prove'?['clean','broken']:['project'])
+    assert.deepEqual(fs.readFileSync(path.join(dir,'.importlinter')),Buffer.from(original))
+  }
+})
+
 test('boundaries run locally with commit checks off and ignore the other language', t=>{
   const c={...choices(['python','typescript'],'lint'),commit:false,boundaries:['python']}
   const {dir}=project(t,c,['app/__init__.py','app/a.py','b.ts','.importlinter','pyproject.toml','uv.lock'])
