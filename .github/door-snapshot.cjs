@@ -1,6 +1,22 @@
 const { createHash } = require('node:crypto')
 const { scopeOf } = require('./door.cjs')
 
+function changedScope(git, run, mergeBase, head) {
+  // Disabling rename detection exposes the deletion and addition separately.
+  const raw = git('diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none',
+    '--no-renames', '--name-only', '-z', mergeBase, head, '--')
+  const paths = raw.split('\0')
+  if (paths.pop() !== '' || !paths.length || paths.some(p => !p || /[\r\n\ufffd]/.test(p))) {
+    throw Error('ambiguous changed paths')
+  }
+  const remaining = new Set(paths)
+  const matches = run('bash', ['.github/harness-files.sh'], paths.join('\n') + '\n').split('\n')
+  if (remaining.size !== paths.length || matches.pop() !== '' || matches.some(p => !remaining.delete(p))) {
+    throw Error('inconsistent harness paths')
+  }
+  return !matches.length ? 'application' : remaining.size ? 'mixed' : 'harness'
+}
+
 function snapshot(pr, implementers, run) {
   if (!Number.isSafeInteger(pr) || pr < 1) throw Error('invalid PR number')
   const gh = (...args) => JSON.parse(run('gh', args))
@@ -22,7 +38,8 @@ function snapshot(pr, implementers, run) {
   if (!/^[a-f0-9]{40}$/.test(mergeBase)) throw Error('expected one merge base')
   const s = {
     repo, pr, author: p.user.login, implementers, head, base, tip, mergeBase,
-    generation, definitions: [], scope: 'application', labels, state, draft, auto: false
+    generation, definitions: [], scope: changedScope(git, run, mergeBase, head),
+    labels, state, draft, auto: false
   }
   scopeOf(s)
   return s
