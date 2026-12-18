@@ -305,6 +305,28 @@ test('empty-settings checks run the selected config even before source exists',t
   }
 })
 
+test('empty TypeScript projects reject malformed ESLint settings',t=>{
+  const {dir,put,git}=project(t,choices(['typescript'],'lint'),[])
+  const deps=['eslint','@eslint/js','typescript-eslint','typescript']
+  put('package.json',JSON.stringify({devDependencies:Object.fromEntries(deps.map(p=>[p,'*']))}))
+  put('package-lock.json',JSON.stringify({packages:Object.fromEntries(deps.map(p=>['node_modules/'+p,{version:'1'}]))}))
+  for(const name of deps) put('node_modules/'+name+'/package.json',JSON.stringify({name,version:'1',bin:'stub.cjs'}))
+  put('node_modules/eslint/stub.cjs',`
+    const args=process.argv.slice(2)
+    if(args.includes('--version')) process.exit(0)
+    if(!args.includes('--config')) process.exit(2)
+    require('node:fs').readFileSync(args[args.indexOf('--config')+1],'utf8').includes('[broken') && process.exit(2)
+  `)
+  for(const bad of [false,true]) {
+    put('eslint.config.js',bad?'export default [broken':'export default [{files:["**/*.ts"]}]')
+    git('add','.')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      [path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+    assert.equal(result.status,bad?1:0,result.stderr)
+    if(bad) assert.match(result.stderr,/typescript lint: execution failed/)
+  }
+})
+
 test('suffix-only filenames remain application files under harness globs',t=>{
   const {dir,put,git}=project(t,choices([],'format'),['checks/.tool.py'])
   put('.github/harness-paths','.github/\nchecks/*.tool.py\n')
