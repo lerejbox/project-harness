@@ -28,6 +28,8 @@ for n in 1 2 3 4; do
   revision
   message="round $n of 4"
   begin 0
+  # Standalone reviews cover committed work even when unrelated edits remain.
+  printf '%s\n' "$n" > pending.txt
   begin 0
 done
 revision
