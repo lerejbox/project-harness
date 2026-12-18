@@ -1100,6 +1100,11 @@ require_empty_clone() {
   [ -z "$refs" ] || die "Origin is not empty. Setup stopped before changing the clone."
 }
 
+validate_policy() {
+  printf '%s' "$requested_policy" | node "$template_dir/.github/tooling.cjs" plan >/dev/null ||
+    die "Supply complete tooling choices."
+}
+
 install_release() {
   local commit skill
   local exclude=(':(exclude)README.md')
@@ -1109,6 +1114,7 @@ install_release() {
   load_release
   [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
     die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
+  [ -z "$requested_policy" ] || validate_policy
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   (set -o pipefail
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
@@ -1266,7 +1272,7 @@ finish() {
 
 # --- Main ------------------------------------------------------------------------------
 
-agents="" skills="" pre_commit=""
+agents="" skills="" pre_commit="" requested_policy=""
 mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -1285,6 +1291,9 @@ while [ $# -gt 0 ]; do
     --pre-commit)
       case "${2:-}" in yes|no) pre_commit=$2 ;; *) die "Choose yes or no for --pre-commit." ;; esac
       shift ;;
+    --tooling-policy)
+      [ -z "$requested_policy" ] && [ -n "${2:-}" ] || die "Supply one complete tooling policy."
+      requested_policy=$2; shift ;;
     --agents) agents=${2:?select agents}; shift ;;
     --skills) skills=${2:?select skills}; shift ;;
     --existing) mode=existing ;;
@@ -1317,6 +1326,10 @@ if [ -z "$mode" ]; then
   else
     mode=new
   fi
+fi
+if [ -n "$requested_policy" ]; then
+  case "$mode" in new|reconfigure) ;; *) die "Supply tooling choices only on installation or reconfiguration." ;; esac
+  [ -z "$language" ] || die "Choose either --tooling-policy or --language."
 fi
 if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
   cd "${top:?run setup inside the project}" || exit 1
@@ -1360,6 +1373,10 @@ if [ "$mode" != new ] && { [ -z "$release" ] || [ "$mode" = existing ]; } &&
   die "These options apply only to release installations."
 fi
 pre_commit=${pre_commit:-yes}
+if [ -n "$requested_policy" ] && [ "$mode" = reconfigure ]; then
+  [ -n "$template_dir" ] || die "Tooling choices require a recorded release."
+  validate_policy
+fi
 if [ "$mode" = new ] || [ -n "$release" ]; then
   hook_path=$(git config --get core.hooksPath) || [ "$?" = 1 ] || die "Cannot inspect core.hooksPath."
   case "$pre_commit:$hook_path" in
@@ -1369,8 +1386,8 @@ if [ "$mode" = new ] || [ -n "$release" ]; then
   esac
 fi
 case "$mode" in
-  new) start_new_project ;;
+  new) start_new_project "$requested_policy" ;;
   verify) cd "${top:?run setup --verify inside the project}" && verify && agent_trust ;;
-  reconfigure) cd "$top" && reconfigure ;;
+  reconfigure) cd "$top" && reconfigure "$requested_policy" ;;
   existing) adopt_existing ;;
 esac
