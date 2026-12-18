@@ -790,6 +790,40 @@ test('repeat provisioning preserves reviewed cycles until the operator clears th
   assert.equal(verify(dir).status,0)
 })
 
+test('project layer and public-entry rules extend the TypeScript cycle rule through reconfiguration',t=>{
+  const {dir,apply,read,selected,edits}=reviewedCycles(t)
+  const file='.dependency-cruiser-rules.json'
+  const rules=[
+    {name:'storage-below-ui',severity:'error',from:{path:'^src/store'},to:{path:'^src/ui'}},
+    {name:'through-api',severity:'error',from:{pathNot:'^src/api[.]ts$'},to:{path:'^src/internal/'}}
+  ]
+  const text=JSON.stringify(rules,null,2)+'\n'
+  const write=data=>fs.writeFileSync(path.join(dir,file),data)
+  write(text)
+  const config=path.join(dir,'.dependency-cruiser.cjs')
+  assert.deepEqual(require(config).forbidden.slice(1),rules)
+  const off=policy(selected.languages)
+  for (const choice of [selected,off,off,selected]) {
+    apply(choice)
+    assert.equal(read(file),text)
+    assert.equal(read('.dependency-cruiser-known-violations.json'),edits['.dependency-cruiser-known-violations.json'])
+    const result=verify(dir)
+    assert.equal(result.status,0,result.stderr)
+    assert.equal(result.stdout.split(/\r?\n/).includes(file),choice===selected)
+  }
+  delete require.cache[config]
+  assert.deepEqual(require(config).forbidden,[{name:'no-cycles',severity:'error',from:{},to:{circular:true}},...rules])
+  for (const bad of ['[', '{}',text.replace('storage-below-ui','no-cycles'),
+    text.replace('error','ignore'),text.replace('^src/ui','[')]) {
+    write(bad)
+    assert.match(verify(dir).stderr,/dependency-cruiser-rules/)
+  }
+  write('[]\n')
+  assert.equal(verify(dir).status,0)
+  fs.appendFileSync(config,'\nmodule.exports.forbidden = []\n')
+  assert.match(verify(dir).stderr,/dependency-cruiser\.cjs/)
+})
+
 test('verification accepts TypeScript known cycles without trusting edited JavaScript',t=>{
   const {dir,apply,read}=fixture(t)
   const file='.dependency-cruiser-known-violations.json'

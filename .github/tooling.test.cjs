@@ -32,8 +32,9 @@ function project(t, config, files) {
   git('init','-q')
   put('.github/tooling.json',JSON.stringify(config))
   put('.github/harness-paths','.github/\n.agents/skills/\nscripts/infra.py\n'+
-    (config.boundaries?.includes('typescript') ? '.dependency-cruiser.cjs\n.dependency-cruiser-known-violations.json\n' : '')+
+    (config.boundaries?.includes('typescript') ? '.dependency-cruiser.cjs\n.dependency-cruiser-known-violations.json\n.dependency-cruiser-rules.json\n' : '')+
     (config.boundaries?.includes('python') ? '.importlinter\n' : ''))
+  if (config.boundaries?.includes('typescript')) put('.dependency-cruiser-rules.json','[]')
   for (const file of files) put(file)
   git('add','.')
   git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','fixture')
@@ -606,6 +607,9 @@ test('boundaries check only opted-in paths and reject missing or dirty native ba
   check(dir,'commit',run)
   assert.deepEqual(calls.map(j=>[j.lang,j.feature,j.files]),[['typescript','boundaries',['src/a.ts']]])
   put(baseline,'[{}]')
+  assert.throws(()=>check(dir,'commit',run),/unstaged/)
+  put(baseline,'[]')
+  put('.dependency-cruiser-rules.json','[{}]')
   assert.throws(()=>check(dir,'commit',run),/unstaged/)
 })
 
