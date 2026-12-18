@@ -53,6 +53,7 @@ switch (STUB) {
     review.reason = process.env.REVIEW_TEXT
     break
   case 'missing': review.reviewed_files = ['App.py']; break
+  case 'scope': review.reviewed_files = ['app.py','REVIEW.md']; break
   case 'quoted': finding('mishandles REVIEW.md was not followed: notices.'); break
   case 'listed': finding('open C:\\new.txt, not C:\\n.', 'nit'); break
   case 'findings': finding('x is never "read".'); finding('name x better.', 'nit'); break
@@ -327,6 +328,12 @@ git -C "$repo" update-ref refs/remotes/origin/main unscoped
 expect claude nonzero none 'origin/HEAD:REVIEW.md'
 git -C "$repo" update-ref refs/remotes/origin/main main
 # REVIEW.md sets the scope of both reviewers, so a review without it stops.
+git -C "$repo" switch -q -c blank || exit 1
+: > "$repo/REVIEW.md" || exit 1
+git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam blank || exit 1
+STUB_LOG="$work/blank" expect claude nonzero scope 'empty'
+[ ! -e "$work/blank.started" ] || problem "Claude Code launched without local scope"
+git -C "$repo" switch -q feature || exit 1
 rm "$repo/REVIEW.md"
 expect claude nonzero none 'REVIEW.md is missing'
 expect codex nonzero none 'claude is not installed' --agent claude
