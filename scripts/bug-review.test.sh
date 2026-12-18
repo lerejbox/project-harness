@@ -135,6 +135,7 @@ case "$STUB" in
   legacy) printf '(none)\r\n' > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   empty) : > "$answer" ;;
+  cutoff) printf '%s' '{"status":"complete","reason":"Reviewed all","reviewed_files":["app.py"],"findings":[{"file":' > "$answer" ;;
   edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
   error) echo 'Error: Not logged in.' >&2; exit 1 ;;
   *) node "$REPLY" > "$answer" ;;
@@ -155,6 +156,9 @@ expect() {
   status=$?
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
+  if [ "$want" = nonzero ] && [[ $out == *'bug-review: Codex '* || $out == *'bug-review: Claude Code '* ]]; then
+    case "$out" in *' finding.'|*' findings.') problem "unexpected receipt for $stub: $out" ;; esac
+  fi
   if [ -n "${receipt:-}" ] && [ "${out##*$'\n'}" != "$receipt" ]; then
     problem "expected final receipt '$receipt', got '$out'"
   fi
@@ -218,7 +222,9 @@ expect codex nonzero blank 'format error'
 expect codex 0 spaced '1 finding.'
 echo dirty >> "$repo/app.py"
 expect codex nonzero edit 'clean working tree'
-expect codex nonzero empty 'returned nothing'
+expect codex nonzero empty 'format error. The review returned nothing.'
+expect codex nonzero cutoff 'format error'
+expect codex nonzero cutoff '"findings":[{"file":'
 expect codex nonzero edit 'changed files'
 expect codex nonzero error 'codex exited 1'
 
