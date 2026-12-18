@@ -230,16 +230,18 @@ set_auto_merge() {
 
 doors_file=docs/agents/one-way-doors.md
 
-render_one_way_doors() {
+render_one_way_doors() (
+  set -o pipefail
   say "# One-way doors"
   say ""
   say "What a revert does not undo in this project. A pull request that does one of these is a one-way door."
   say ""
   printf '%s\n' "$1" | tr ';' '\n' | awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } NF { print "- " $0 }'
-}
+)
 
 current_one_way_doors() {
-  ! $before_repo && [ -f "$doors_file" ] || { say none; return; }
+  ! $before_repo && [ -e "$doors_file" ] || { say none; return; }
+  [ -f "$doors_file" ] || return 1
   awk '/^- / { printf "%s%s", sep, substr($0, 3); sep = "; " }' "$doors_file"
 }
 
@@ -255,18 +257,25 @@ ask_one_way_doors() {
   if ! $before_repo && [ -f "$doors_file" ]; then
     original=$(render_one_way_doors "$saved") || die "Cannot format the saved doors."
     if [ "$one_way_doors" != none ] && [ "$requested_doors" = "$original" ]; then return 0; fi
-    printf '%s\n' "$original" | cmp -s - "$doors_file" ||
+    cmp -s - "$doors_file" <<< "$original" || {
+      [ "$?" = 1 ] || die "Cannot compare $doors_file with the saved choices."
       die "Changing the doors would discard custom text. Edit $doors_file directly, then accept the saved choices."
+    }
   fi
   change_doors=true
 }
 
 set_one_way_doors() {
+  local tmp
   $change_doors || return 0
   if [ "$one_way_doors" = none ]; then
     rm -f "$doors_file" || die "Cannot remove $doors_file."
   else
-    printf '%s\n' "$requested_doors" | replace_file "$doors_file"
+    tmp=$(mktemp "$doors_file.XXXXXX") || die "Cannot prepare $doors_file."
+    printf '%s\n' "$requested_doors" > "$tmp" && mv "$tmp" "$doors_file" || {
+      rm -f "$tmp"
+      die "Cannot write $doors_file."
+    }
   fi
 }
 
