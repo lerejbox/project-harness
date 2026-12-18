@@ -104,6 +104,7 @@ case "$1" in
     exit "${GH_STUB_AUTH:-0}" ;;
   repo) exit 99 ;;
   label)
+    if [ "${GH_STUB_CHANGE:-}" = late ]; then echo mine > .github/private.txt; fi
     if [ -n "${GH_STUB_LABEL_ERROR:-}" ]; then echo "$GH_STUB_LABEL_ERROR" >&2; exit 1; fi
     [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
   api)
@@ -221,6 +222,24 @@ done
 git -C "$work/changed-ignored" check-ignore -q AGENTS.md &&
   grep -qx mine "$work/changed-ignored/AGENTS.md" && grep -qx mine "$work/changed-unrelated/notes.txt" ||
   fail "lost a file created during setup"
+
+(
+  set -e
+  tar() {
+    command tar "$@" || return 1
+    echo mine > notes.txt
+  }
+  export -f tar
+  GH_STUB_CHANGE=late new_project late --required-checks no --dependabot no >"$work/late-output"
+  cd "$work/late"
+  for file in notes.txt .github/private.txt; do
+    grep -qx mine "$file"
+    [ "$(git status --porcelain -- "$file")" = "?? $file" ]
+    if git --git-dir="$GH_REMOTES/late.git" cat-file -e "main:$file" 2>/dev/null; then exit 1; fi
+  done
+  git --git-dir="$GH_REMOTES/late.git" cat-file -e main:.github/harness-version
+)
+[ "$?" = 0 ] || fail "setup did not leave unrelated files created after extraction untracked"
 
 cp "$setup" "$work/different"
 echo '# another installer revision' >> "$work/different"
