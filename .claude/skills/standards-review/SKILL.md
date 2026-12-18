@@ -18,7 +18,7 @@ Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main
 
 Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs. Use those IDs for `<fixed-point>` and `<head>` below. Record the reviewed range as `<merge-base>..<head>` using `git merge-base <fixed-point> <head>`. Stop and report if the range is uncertain.
 
-Capture the diff command once: `git diff <fixed-point>...<head>` (three-dot, so the comparison is against the merge-base). Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
+Use `git diff --no-ext-diff --no-textconv --no-relative --ignore-submodules=none <fixed-point>...<head> --` throughout so local display settings cannot hide part of the change. Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
 Review the committed range on a local branch. If `git status --short` shows uncommitted changes, tell the user they are excluded. Bug requires a clean working tree at either level.
 
