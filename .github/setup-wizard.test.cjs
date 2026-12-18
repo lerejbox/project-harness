@@ -113,3 +113,16 @@ test('invalid answers retry only the current prompt and never imply approval', (
   assert.equal(confirmed.status, 0, confirmed.stderr)
   assert.equal(confirmed.stdout.match(/^agents=codex$/gm).length, 1)
 })
+
+test('invalid launch arguments cannot produce an install plan or extra output lines', () => {
+  for (const args of [
+    ['unknown', 'v9.8.7', 'Notes', 'Keep notes.', 'main'],
+    ['new', 'v9.8.7', 'Notes', 'Keep notes.\nextra=value', 'main'],
+    ['new', 'v9.8.7', 'Notes', 'Keep notes.']
+  ]) {
+    const r = choose(['', '', '1', '', '', '', 'yes'], args)
+    assert.equal(r.status, 1, r.stderr)
+    assert.equal(r.stdout, '')
+    assert.doesNotMatch(r.stderr, /extra=value|Review your choices/)
+  }
+})
