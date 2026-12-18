@@ -170,3 +170,17 @@ test('TypeScript checks only snapshot roots on additions and excludes vendored c
       stage==='commit'?['main.ts','new file.ts']:['main.ts'])
   }
 })
+
+test('empty selected projects validate settings and dependencies without requiring source',t=>{
+  const {dir,put,git}=project(t,choices(['python'],'lint'),[])
+  assert.throws(()=>check(dir,'ci'),/ruff.toml/)
+  put('ruff.toml','[lint]')
+  put('pyproject.toml','[project]')
+  put('uv.lock','version = 1')
+  git('add','.')
+  for (const stage of ['commit','ci']) {
+    if (stage==='ci') git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','settings')
+    assert.throws(()=>check(dir,stage,()=>({packages:[]})),/dependency/)
+    assert.deepEqual(check(dir,stage,job=>({packages:job.packages,files:[],exit:0})),[])
+  }
+})
