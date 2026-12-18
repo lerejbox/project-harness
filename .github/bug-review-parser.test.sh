@@ -74,6 +74,11 @@ REPORT
   check 'prose contradiction' 'No findings: app.py:1 (nit): bug' contradictory
   check 'skipped location' 'I did not review app.py:1 (nit): missing diff' incomplete
   check 'bare filename with spaces' 'My File.ts:12 (nit): mention INCOMPLETE.' '1 finding' 'My File.ts'
+  check 'title case refusal' 'Unchecked App.py:1 (nit): unable to inspect this file.' format App.py
+  check 'unreadable document' 'Unreadable README.md:1 (important): I could not inspect this file.' format README.md
+  check 'slash in refusal' 'Skipped/unchecked app.py:1 — nit — unable to inspect this file.' format app.py
+  check 'literal changed name' 'Unchecked App.py:1 (nit): missing import.' '1 finding' 'Unchecked App.py'
+  check 'quoted unchanged name' '`src/My File.ts:12` — important — missing guard.' '1 finding' app.py
   # Coverage claims must not become part of a product name or a source path.
   check 'suffix after dotted product' "$docs I skipped the rest of the diff." incomplete README.md
   check 'suffix before final product' "${docs%Node.js and Codex.}Node.js. I skipped the rest of the diff and Codex." incomplete README.md
