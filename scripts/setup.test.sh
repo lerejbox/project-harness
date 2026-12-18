@@ -375,6 +375,12 @@ out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail;Publish packag
 cmp -s "$work/notes" "$doors" || fail "repeating the same list changed the hand-written document"
 rm -f "$doors" || exit 1
 
+mkdir "$doors" || exit 1
+out=$(cd "$repo" && bash scripts/setup --one-way-doors "Send mail" --yes 2>&1 </dev/null) &&
+  fail "setup reported success with a directory in place of the door document"
+echo "$out" | grep -Fq 'docs/agents/one-way-doors.md' || fail "missing door file error: $out"
+rmdir "$doors" || exit 1
+
 # --- Verifying the harness ----------------------------------------------------------
 
 (cd "$repo" && bash scripts/setup --verify >/dev/null 2>&1) || fail "setup --verify failed on a freshly set-up project"
