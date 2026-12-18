@@ -202,6 +202,104 @@ out=$(GIT_COMMITTER_NAME='' new_project noidentity --required-checks no --depend
   fail "continued without a committer identity"
 grep -q 'Git identity' <<< "$out" && [ ! -e "$work/noidentity/AGENTS.md" ] ||
   fail "Git identity failure left project files or no guidance"
+# The optional caller passes one complete policy. Intercept Node's package subprocess
+# before Windows can resolve npm outside the suite's Bash stubs.
+(
+  set -e
+  unset CI
+  trap 'echo "Selective setup regression at line $LINENO" >&2' ERR
+  offline_tools "$bin" gh "${tools[@]}" claude
+  offline_tools "$work/both" codex
+  [ "$GIT_ALLOW_PROTOCOL" = file ] && [ "$GH_TOKEN" = dummy ] || exit 1
+  cat > "$work/packages.cjs" <<'JS'
+const fs = require('node:fs')
+const path = require('node:path')
+if (path.basename(process.argv[1] || '') !== 'provision.cjs') return
+require('node:child_process').spawnSync = (cmd,args,{cwd}) => {
+  const [tool,op,...flags] = args.slice(5)
+  if (cmd !== 'bash' || tool !== 'npm' || !['install','ci'].includes(op) ||
+      !['--offline','--ignore-scripts','--no-audit','--no-fund'].every(f=>flags.includes(f))) throw Error('Unexpected command')
+  if (op === 'install') {
+    if (!flags.includes('--package-lock-only')) throw Error('Expected lock only')
+    const root = JSON.parse(fs.readFileSync(path.join(cwd,'package.json')))
+    fs.writeFileSync(path.join(cwd,'package-lock.json'),JSON.stringify({packages:{'':root}}))
+  }
+  fs.appendFileSync(path.join(__dirname,'npm.log'),op+'\n')
+  return {status:0}
+}
+JS
+  preload="$work/packages.cjs"
+  case "$OSTYPE" in msys*) preload=$(cygpath -am "$preload") ;; esac
+  export NODE_OPTIONS="--require=\"$preload\""
+  policy='{"languages":["typescript"],"commit":false,"features":{"format":false,"lint":false,"types":true,"tests":false}}'
+  cp "$setup" "$work/saved-setup"
+  install_ts() {
+    bash "$work/saved-setup" --new --yes --release "$1" --agents both --skills retro \
+      --description Demo --pre-commit no --dependabot no --required-checks no \
+      --tooling-policy "$policy" --capabilities 3>"$work/ts-status"
+  }
+  : > "$GH_LOG"
+  empty_clone tsplan
+  cd "$work/tsplan"
+  install_ts v9.8.7 > "$work/ts-output"
+  remote="$GH_REMOTES/tsplan.git"
+  sha=$(git --git-dir="$remote" rev-parse main)
+  [ "$sha" = "$(git rev-parse HEAD)" ]
+  [ "$(git rev-list --count HEAD)" = 1 ]
+  grep -Fq "Waiting for Check run 155 on $sha" "$work/ts-output"
+  grep -qx first_check=verified "$work/ts-status"
+  for f in .github/{harness-version,harness-choices,harness-configured,tooling.json,tooling-files.json,workflows/check.yml} \
+      scripts/setup package.json package-lock.json tsconfig.json .{agents,claude}/skills/retro/SKILL.md; do
+    git --git-dir="$remote" show "main:$f" | cmp - "$f"
+  done
+  [ "$(cat .github/harness-version)" = "$(git -C "$template" rev-parse 'v9.8.7^{commit}')" ]
+  grep -qx agents=both .github/harness-choices
+  grep -qx skills=retro .github/harness-choices
+  for f in .{agents,claude}/skills/{grill,maintain} .prettierrc.json eslint.config.js; do [ ! -e "$f" ]; done
+  grep -Fxq tsconfig.json .github/harness-paths
+  grep -q 'npm ci' .github/workflows/check.yml
+  if grep -q 'tooling.cjs commit' .githooks/pre-commit || git config --get core.hooksPath; then exit 1; fi
+  node -e '
+    const equal = require("node:assert/strict").deepEqual
+    equal(require("./.github/tooling.json"),JSON.parse(process.argv[1]))
+    equal(Object.keys(require("./package.json").devDependencies),["typescript"])
+  ' "$policy"
+  for mode in --yes --verify; do
+    bash scripts/setup "$mode" --capabilities 3>"$work/ts-status" > "$work/ts-output"
+    grep -qx first_check=pending "$work/ts-status"
+    grep -qx pre_commit=disabled "$work/ts-status"
+    [ -z "$(git status --porcelain)" ]
+    [ "$(git --git-dir="$remote" rev-parse main)" = "$sha" ]
+  done
+  [ "$(cat "$work/npm.log")" = $'install\nci\nci' ]
+  [ "$(grep -c dispatches "$GH_LOG")" = 1 ]
+  mv tsconfig.json "$work/ts-backup"
+  if bash scripts/setup --verify --capabilities 3>"$work/ts-status" >"$work/ts-output" 2>&1; then exit 1; fi
+  grep -Fq tsconfig.json "$work/ts-output"
+  grep -qx result=failed "$work/ts-status"
+  mv "$work/ts-backup" tsconfig.json
+  for project in tsmissing tsignored tsrefused; do
+    empty_clone "$project"
+    cd "$work/$project"
+    : > "$GH_LOG"
+    tag=v9.8.7
+    case "$project" in
+      tsmissing) tag=v9.8.6; expected='could not fetch' ;;
+      tsignored) mkdir -p .git/info; echo tsconfig.json >> .git/info/exclude; expected=tsconfig.json ;;
+      tsrefused) git config remote.origin.receivepack false; expected='Push unconfirmed' ;;
+    esac
+    if install_ts "$tag" >"$work/ts-output" 2>&1; then exit 1; fi
+    grep -Fq "$expected" "$work/ts-output"
+    grep -qx result=failed "$work/ts-status"
+    refs=$(git ls-remote origin)
+    [ -z "$refs" ]
+    if grep -q dispatches "$GH_LOG"; then exit 1; fi
+    if [ "$project" = tsmissing ]; then [ ! -e AGENTS.md ]; else git rev-parse --verify HEAD >/dev/null; fi
+  done
+)
+[ "$?" = 0 ] || fail "selective TypeScript install, rerun or failure handling"
+
+
 empty_clone unavailable
 out=$(cd "$work/unavailable" && bash "$setup" --new --release v9.8.6 --yes 2>&1) && fail "accepted unavailable tag"
 grep -q 'could not fetch' <<< "$out" && [ ! -e "$work/unavailable/AGENTS.md" ] ||
