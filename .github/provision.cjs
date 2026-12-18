@@ -204,7 +204,7 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       if (read(file)!==old) throw Error('Review concurrent changes to '+file)
       if (text===null) fs.unlinkSync(target(file))
       else fs.writeFileSync(target(file),text,{flag:old===null?'wx':'w'})
-      updated.push(file)
+      updated.push([file,text])
     }
     try {
       for (const [file,text] of Object.entries(files))
@@ -214,10 +214,15 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       replace(policy,files[policy])
       replace(receipt,files[receipt])
     } catch (error) {
-      for (const file of updated.reverse()) {
-        if (previous.has(file)) fs.writeFileSync(target(file),previous.get(file))
-        else fs.unlinkSync(target(file))
+      const skipped=[]
+      for (const [file,written] of updated.reverse()) {
+        try {
+          if (read(file)!==written) skipped.push(file)
+          else if (previous.has(file)) fs.writeFileSync(target(file),previous.get(file),{flag:written===null?'wx':'w'})
+          else fs.unlinkSync(target(file))
+        } catch { skipped.push(file) }
       }
+      if (skipped.length) throw Error(error.message+' Review files left in place after rollback: '+skipped.join(', '))
       throw error
     }
   } finally {
