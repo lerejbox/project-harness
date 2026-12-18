@@ -685,6 +685,14 @@ done
 grep -q "^repo create" "$GH_LOG" && fail "typed setup tried to create a repository"
 [ "$(sed -n 1p "$work/typed/AGENTS.md")" = "# Typed Project" ] || fail "typed project name did not reach AGENTS.md"
 
+# A saved installation opens on the summary. Accepting it keeps the project untouched.
+out=$(cd "$work/typed" && printf 'yes\n' | bash scripts/setup 2>&1) ||
+  fail "wizard did not accept saved choices: $out"
+grep -q 'saved choices' <<< "$out" && grep -q 'Typed at the prompt.' <<< "$out" &&
+  grep -q 'yes to apply' <<< "$out" || fail "saved wizard did not open on the summary"
+[ -z "$(git -C "$work/typed" status --porcelain)" ] || fail "accepting saved choices changed files"
+[ "$(grep -c 'check.yml/dispatches' "$GH_LOG")" = 1 ] || fail "saved wizard dispatched again"
+
 # --- Rerunning setup to change a choice -------------------------------------------
 
 # Nothing to change: no files to review, and the ruleset setup added is not asked for again.
