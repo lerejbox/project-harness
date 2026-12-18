@@ -29,6 +29,7 @@ bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   printf '%s:' "$dir"
 done)
 [ -z "$(PATH=$bare_path command -v claude codex)" ] || { echo "FAIL: could not hide this machine's claude and codex from the tests." >&2; exit 1; }
+PATH=$bare_path node --version >/dev/null || { echo "FAIL: the isolated review clients need Node." >&2; exit 1; }
 
 # Each stub logs its arguments, one per line; STUB says what it returns.
 mkdir -p "$work/claude" "$work/codex" "$work/timer"
