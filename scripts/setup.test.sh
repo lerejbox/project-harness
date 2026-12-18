@@ -65,7 +65,12 @@ export HARNESS_TEMPLATE_DIR="$template" HARNESS_SETUP_NO_INSTALL=1
 git -C "$template" tag v9.8.7 || exit 1
 echo newer > "$template/only-on-main"
 git -C "$template" add only-on-main && git -C "$template" commit -qm newer || exit 1
-git config --file "$work/gitconfig" url."file://$template".insteadOf https://github.com/lerejbox/project-harness.git || exit 1
+template_url="file://$template"
+case "$OSTYPE" in
+  msys*) path=$(cygpath -am "$template") || exit 1
+         template_url="file:///$path" ;;
+esac
+git config --file "$work/gitconfig" url."$template_url".insteadOf https://github.com/lerejbox/project-harness.git || exit 1
 [ "$(git ls-remote https://github.com/lerejbox/project-harness.git refs/tags/v9.8.7 | cut -f1)" = "$(git -C "$template" rev-parse refs/tags/v9.8.7)" ] ||
   { echo "offline: the release tag did not resolve to the local template." >&2; exit 1; }
 export GIT_ALLOW_PROTOCOL=file
