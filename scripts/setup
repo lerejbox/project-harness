@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Sets up project-harness in a new or existing project, asking each choice in the terminal.
-# Inside an empty clone, use --new --release TAG with the tag from the onboarding command.
-# Change a choice later, from inside the project: bash scripts/setup
-# Every question has a flag (bash scripts/setup --help), so it also runs without prompts.
+# Run the saved release installer from an empty clone, then use the installed
+# scripts/setup to reconfigure or verify. See --help for flags and adoption.
 # Written for bash 3.2 (macOS) and Git Bash (Windows): no mapfile, no sed -i.
 set -u
 
@@ -18,24 +16,63 @@ ruleset_name="project-harness checks"
 
 usage() {
   cat <<'EOF'
-Usage: bash scripts/setup [options]
+New project
+  bash /path/to/setup --new --release TAG
 
-Asks each choice in the terminal. A flag answers its question; --yes takes the default for the rest.
+  Use the required README tag (vX.Y.Z) for TAG. Save that tag's scripts/setup
+  outside the empty GitHub clone. Run the saved file from the clone root
+  with only origin configured. Setup fetches the release and checks the
+  file matches before opening the wizard.
 
-  --new --release TAG     install the README release in the current empty clone
-  --agents claude|codex|both   select installed agents (default: detect)
-  --skills LIST           comma-separated grill, retro, maintain (default: none)
-  --existing              add the harness to the git repo in the current directory
-  --name TEXT             project name, the title of AGENTS.md
-  --description TEXT      one sentence: what the project is
-  --language python|typescript|other   installs and wires a formatter, linter, type checker and tests
-  --auto-merge yes|no     merge two-way-door pull requests once checks pass (default: no)
-  --one-way-doors TEXT    what a revert can't undo here, separated by ";" (or "none")
-  --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
-  --dependabot yes|no     enable alerts and security updates (default yes on first setup if both are off, no keeps current settings)
-  --push yes|no           existing project: push the branch and open the pull request (default: yes)
-  --yes                   take the default for every question not answered by a flag
-  --verify                only check that the harness is installed intact and working
+  Choose Claude Code, Codex or both. Optional skills start unchecked.
+  Choose Python, TypeScript, both or Decide later (default). Pre-commit
+  and required checks start on. Dependabot starts off.
+  At review, enter A for Advanced. Module boundary checks and running
+  language checks before commits start off. Reviewers inherit your session
+  model and effort unless you override them here.
+  Type yes to install, push one commit and wait for Check. Enter cancels.
+
+Installed project
+  bash scripts/setup           Review saved choices and apply with yes.
+                               Review file changes before committing.
+  bash scripts/setup --verify  Check the installation using saved settings.
+  Both fetch the recorded release. Reruns keep the tag and skills.
+  Fixed language presets use individual prompts instead of the wizard.
+
+Scripted setup
+  Any choice flag below or --yes skips the wizard and final confirmation.
+  Setup asks remaining questions unless you use --yes to accept defaults.
+  New installs still push. Scripted defaults for a new release follow.
+
+  --name TEXT                  Project name (clone directory name)
+  --description TEXT           What the project does in one sentence
+  --agents claude|codex|both   Detect installed agents by default
+  --skills LIST                Comma-separated grill,retro,maintain or none (default)
+  --reviewer provider=session  Inherit session settings (default)
+  --reviewer provider=model:effort  Set once per selected provider (claude or codex)
+  --language python|typescript|other  Fixed preset or skip tools (other, default)
+  --tooling-policy JSON        Complete policy instead of --language. See
+                               .github/tooling.json in a wizard installation.
+                               Commit checks require --pre-commit yes.
+  --pre-commit yes|no          Activate hooks (yes). Active hooks stay on.
+  --required-checks yes|no     Require a PR, Check and Harness (yes)
+  --dependabot yes|no          Enable alerts and security updates (yes)
+                               For both GitHub options, no keeps current settings.
+  --one-way-doors TEXT         Quote irreversible changes separated by ";"
+                               or use none (default).
+  --auto-merge no              Automatic merging is unsupported for releases.
+  --command-guardrails yes     Required for releases
+  --protected-files yes        Required for releases
+
+Release reports
+  --capabilities or --capabilities=2  Open file descriptor 3 for results
+  (e.g. 3>report.txt). Reporting alone does not skip the wizard.
+
+Existing project without the harness
+  bash /path/to/setup --existing  Adopt on a branch in a clean repo with origin.
+  --push yes|no                  Push that branch and open a PR (default yes).
+
+  -h, --help                     Show this help.
 EOF
   [ -z "$git_bash" ] || say "Git Bash executable: $git_bash"
 }
