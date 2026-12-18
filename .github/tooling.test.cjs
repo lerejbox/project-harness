@@ -193,6 +193,17 @@ for(const lang of ['python','typescript']) test('large lint inputs require every
   assert.match(run('commit','./'+files.at(-1)).stderr,/lint: incomplete file coverage/)
 })
 
+test('oversized boundary graphs fail explicitly without splitting the graph',t=>{
+  const run=boundaryCLI(t,'typescript',longPaths('.ts'))
+  const result=run('boundaries',`
+    const files=args.filter(a=>a.startsWith('./'))
+    if(args.join(' ').length>32000) return {status:null,error:{code:'ENAMETOOLONG'}}
+    return {status:0,stdout:JSON.stringify({summary:{error:0},modules:files.map(f=>({source:f.slice(2)}))})}
+  `)
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/typescript boundaries: .*command line.*too long/)
+})
+
 test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
   const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
   const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
