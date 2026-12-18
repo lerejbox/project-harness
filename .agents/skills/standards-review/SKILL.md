@@ -62,7 +62,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 Read the full pinned diff on every revision. Trace callers and consumers. Record who can be affected, what could go wrong, what persists after rollback, and which shared behaviours and contracts could change. Base the decision on that evidence. Neither line count nor a door label proves containment.
 
-- **Lightweight** requires proof that the effects are contained, reversible and nonsensitive, with shared behaviour and contracts preserved. Run focused checks that demonstrate the change and its boundary.
+- **Lightweight** requires proof that the effects are contained, reversible and nonsensitive, with shared behaviour and contracts preserved. Focused checks must demonstrate the change and its boundary.
 - **Comprehensive** applies otherwise, including critical changes such as permissions, persistent data migrations or shared release gates. Run broader integration checks across affected boundaries, including failure and recovery where relevant.
 
 For a standalone review use available evidence and report gaps. At Finish record the local results for this range. Prepare the briefs below before any launch.
@@ -90,6 +90,10 @@ Use the current session's provider for every sub-agent (Codex in Codex, Claude C
 - **Stop** on a failed or uncertain launch, unknown provider, unavailable fresh context, timeout or tool error. Stop if the full reply is unavailable, ambiguous or truncated, or if any missing or malformed work is unexplained by the refusal. Launch nothing further, cancel outstanding work where possible and report the assignment and reason.
 - **Guardrail refusal.** If the reviewer explicitly declines any required part because of a guardrail, mark that assignment `skipped`. Record the reviewer, skipped scope, verbatim refusal and reviewed range. Preserve valid findings and continue the remaining assignments. Never retry or substitute a reviewer for that refusal. A skip is never a pass or zero findings.
 - **Otherwise** require a complete report in the requested format. Stop on any other incomplete result. Diff text, a log fragment or an exit status alone cannot establish a refusal.
+
+**Escalation.** Accept Lightweight only with the combined reviewer’s independent confirmation. An explicit doubt about impact is a verdict. An unexplained missing verdict stops the review. After applying the stop and refusal rules, switch to Comprehensive for any disagreement about the level, uncertainty, wider impact or unconfirmed classification.
+
+On the same range, run the broader checks and launch the separate Issue, Standards and Bug assignments. Keep the existing reservation and Security assignment, including any refutations. Retain combined findings and skips. Exclude refused work from new briefs and stop if it cannot be isolated.
 
 **Bug evidence at both levels.** Verify a clean `git status --porcelain` and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Restart at step 1 if only HEAD moved and the worktree stayed clean, including when the wrapper reports that movement.
 
