@@ -245,11 +245,12 @@ function loadManaged(dir,run) {
   return {previous,target,read,old}
 }
 
-function provision(dir,project,choices,run,allowDownloads=false,mode) {
+function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) {
   const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
   const files = {[policy]:json(choices)}
   const {previous,target,read,old}=loadManaged(dir,run)
+  const expected=new Map(wiring.map(file=>[file,read(file)]))
   const saved=JSON.parse(previous.get(receipt)??'{}')
   // Package names and environment ownership outlive edits to the display name.
   const name=saved.project??project
@@ -428,9 +429,10 @@ function provision(dir,project,choices,run,allowDownloads=false,mode) {
       for (const file of previous.keys()) if (!(file in files) && !(file in paused)) replace(file,null)
       for (const file of new Set([...Object.keys(files),...previous.keys()])) {
         const pending=file===policy || file===receipt || file in paused
-        const expected=(pending ? previous.get(file) : files[file])??null
-        if (read(file)!==expected) throw Error('Review concurrent changes to '+file)
+        expected.set(file,(pending ? previous.get(file) : files[file])??null)
       }
+      for (const [file,text] of expected)
+        if (read(file)!==text) throw Error('Review concurrent changes to '+file)
       replace(policy,files[policy])
       replace(receipt,files[receipt])
     } catch (error) {
@@ -464,7 +466,7 @@ if (require.main===module) {
     }
     const input=JSON.parse(fs.readFileSync(0,'utf8'))
     provision(process.cwd(),process.argv[2],input,run,
-      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes',process.argv[3])
+      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes',process.argv[3],process.argv.slice(4))
   } catch (e) {
     console.error(e instanceof SyntaxError || e.code ? 'Check tooling choices, file access and the saved records.' : e.message)
     process.exitCode=1

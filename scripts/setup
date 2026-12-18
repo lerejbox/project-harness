@@ -816,8 +816,9 @@ wire_catalogue() {
   local file hash plan settings digest ci="" enabled
   [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
   local receipt=.github/harness-configured before="$template_dir/.git/before-tooling"
+  local inputs=($language_files .gitignore "$receipt" AGENTS.md)
   mkdir "$before" || die "Cannot save the current check settings."
-  for file in $language_files .gitignore "$receipt"; do
+  for file in "${inputs[@]}"; do
     if [ "$file" = "$receipt" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
     [ -f "$file" ] && [ ! -L "$file" ] && cp "$file" "$before/${file##*/}" ||
       die "Review $file before configuring tooling."
@@ -846,7 +847,12 @@ wire_catalogue() {
   [ "$enabled" = no ] || [ "$pre_commit" = yes ] ||
     die "Resolve the conflicting commit choices before configuring tooling."
   check_catalogue_prerequisites "$plan"
-  if [ "$mode" = new ]; then provision_catalogue --prepare; else provision_catalogue --reconfigure; fi
+  if [ "$mode" = new ]; then
+    provision_catalogue --prepare
+  else
+    # Include the wiring in the rollback check before the policy is published.
+    provision_catalogue --reconfigure "${inputs[@]}"
+  fi
   local boundary_check=""
   case "$plan" in *'"boundaries"'*)
     boundary_check='
@@ -857,7 +863,7 @@ else
   node .github/provision.cjs --verify >/dev/null || die "Review the prepared tooling files before retrying."
   # Provisioning and boundary proof can take minutes. Check even an unchanged
   # policy before apply_choices records the files as configured.
-  for file in $language_files .gitignore "$receipt"; do
+  for file in "${inputs[@]}"; do
     if [ "$file" = "$receipt" ] && [ ! -e "$before/harness-configured" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
     [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$before/${file##*/}" "$file" ||
       die "$file changed during tooling setup. Save your edits separately, restore the previous file and retry the same choices. For a new installation, retry in an empty clone."
