@@ -36,6 +36,23 @@ function plan(agents, saved, changes, previousAgents = agents) {
   return active.map(p => p + '=' + (choices.get(p) ?? 'session') + '\n').join('')
 }
 
+function select(saved, agents, provider, axis, explicit) {
+  const value = read(saved, agents).get(provider)
+  if (!value || !['Standards', 'Issue'].includes(axis)) throw Error('Unexpected provider or assignment.')
+  if (explicit !== undefined) {
+    const { model, effort } = explicit ?? {}
+    if (provider !== 'codex' || typeof model !== 'string' || typeof effort !== 'string') {
+      throw Error('Supply both model and effort in Codex.')
+    }
+    const pair = parse(['codex=' + model + ':' + effort], ['codex']).get(provider)
+    if (value !== 'session' && value !== pair) throw Error('Conflicting reviewer settings.')
+    return { model, effort }
+  }
+  if (value === 'session') return {}
+  const [model, effort] = value.split(':')
+  return { model, effort }
+}
+
 const confirm = {
   saved(planned, actual) {
     if (!planned || planned !== actual) throw Error('Saved choices differ from the plan.')
@@ -47,13 +64,22 @@ function file(path) {
   return readFileSync(path, 'utf8')
 }
 
-function cli([action, agents, previous, path, ...changes]) {
-  if (action === 'verify' && !changes.length) {
-    const actual = file(previous)
-    read(actual, agents)
-    if (path !== undefined) confirm.saved(file(path), actual)
+function cli([action, agents, ...args]) {
+  if (action === 'select' && [3, 5].includes(args.length)) {
+    const [path, provider, axis, model, effort] = args
+    const saved = path === '-' ? plan(agents, null, []) : file(path)
+    const explicit = model === undefined ? undefined : { model, effort }
+    console.log(JSON.stringify(select(saved, agents, provider, axis, explicit)))
     return
   }
+  if (action === 'verify' && args.length <= 2) {
+    const [path, planned] = args
+    const actual = file(path)
+    read(actual, agents)
+    if (planned !== undefined) confirm.saved(file(planned), actual)
+    return
+  }
+  const [previous, path, ...changes] = args
   if (action !== 'plan' || (previous === '-') !== (path === '-')) throw Error('Invalid plan arguments.')
   const saved = path === '-' ? null : file(path)
   process.stdout.write(plan(agents, saved, changes, previous))
@@ -68,4 +94,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { plan, confirm }
+module.exports = { plan, select, confirm }
