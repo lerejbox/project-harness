@@ -396,6 +396,11 @@ test('boundaries prove a clean pair then a specific cycle, never an arbitrary er
         modules:[{source:'a.ts'},{source:'b.ts'}]})
       return {status:broken?1:0,stdout}`
     assert.equal(run('prove',stub).status,0)
+    if(lang==='typescript') {
+      const jsonExit=stub.replace('status:broken?1:0','status:0')
+      assert.equal(run('prove',jsonExit).status,0)
+      assert.match(run('prove',jsonExit.replace('no-cycles','other')).stderr,/prove.*cycle/)
+    }
     for(const failure of [stub.replace('broken=require','broken=false && require'),
         "return {status:1,stdout:'startup failed'}",stub.replace('BROKEN','OTHER').replace('no-cycles','other')])
       assert.match(run('prove',failure).stderr,/prove.*cycle/)

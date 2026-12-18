@@ -161,7 +161,8 @@ function proveCycle(py,cmd,config) {
     for (const broken of [false,true]) {
       put(py?'app/b.py':'b.ts',broken ? (py?'from . import a\n':'import "./a"\n') : '')
       const {status,stdout}=spawnSync(cmd[0],[...cmd.slice(1),...args],{cwd,encoding:'utf8',timeout:30000})
-      if (status===null || (broken ? status===0 : status!==0)) throw Error()
+      // dependency-cruiser can exit 0 with violations in its JSON report.
+      if (status===null || (broken ? py && status===0 : status!==0)) throw Error()
       if (py) {
         if (!stdout.includes('No sibling cycles '+(broken?'BROKEN':'KEPT'))) throw Error()
       } else {
