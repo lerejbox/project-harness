@@ -70,6 +70,7 @@ switch (STUB) {
   case 'blank': finding(' '); break
   case 'severity': finding('Invalid severity.', 'minor'); break
   case 'line': finding('Invalid line.', 'nit', 'app.py', 0); break
+  case 'imprecise': finding('Fractional line.'); break
   case 'missing-key': delete review.findings; break
   case 'wrong-type': review.reviewed_files = 'app.py'; break
   case 'existing': finding('I cannot access my profile.', 'pre_existing'); break
@@ -105,6 +106,7 @@ if (process.argv[2] === 'claude') {
   }
 }
 let raw = JSON.stringify(output)
+if (STUB === 'imprecise') raw = raw.replace('"line":1', '"line":1.0000000000000001')
 if (STUB === 'duplicate') raw = raw.replace('"status":', '"sta\\u0074us":"incomplete","status":')
 process.stdout.write(raw + '\r\n')
 JS
@@ -392,7 +394,7 @@ for agent in claude codex; do
   expect "$agent" nonzero missing 'missing changed file: app.py'
   expect "$agent" nonzero refused 'bug-review: incomplete review. I could not read the diff, so there are no findings.'
   expect "$agent" nonzero partial 'bug-review: incomplete review. Could not inspect remaining files.'
-  for malformed in severity line missing-key wrong-type duplicate; do
+  for malformed in severity line imprecise missing-key wrong-type duplicate; do
     expect "$agent" nonzero "$malformed" 'format error'
   done
   expect "$agent" 0 existing 'app.py:1 — pre_existing — I cannot access my profile.'
