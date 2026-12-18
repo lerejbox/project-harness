@@ -164,6 +164,22 @@ test('a local reviewer can answer without seeing labels, but only for the same P
   assert.equal(complete(begin(snapshot()), reply, snapshot()).status, 'blocked')
 })
 
+test('a draft transition invalidates handoff even if the labels and event history are identical', () => {
+  const {runReview}=require('./door-review.cjs')
+  for (const draft of [true,false]) {
+    const before={...snapshot(),draft}
+    const ticket=runReview(['start','7','worker'],()=>before)
+    assert.equal(ticket.request.scope.draft,undefined)
+    assert.equal(ticket.request.draft,undefined)
+    const finish=live=>runReview(['finish','ticket','reader'],()=>live,
+      file=>file==='ticket'?ticket:response(ticket.request))
+    assert.equal(finish(before).status,'current')
+    const result=finish({...before,draft:!draft})
+    assert.equal(result.status,'blocked')
+    assert.equal(result.reason,'PR changed')
+  }
+})
+
 test('the manual command compares the observed reviewer and live PR before accepting a label', () => {
   const { runReview } = require('./door-review.cjs')
   let live = snapshot()
