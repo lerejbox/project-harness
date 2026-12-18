@@ -8,7 +8,7 @@
 set -u
 usage() {
   echo "usage: bash scripts/bug-review --agent claude|codex [--model MODEL --effort EFFORT (Codex only)] <fixed point>" >&2
-  echo "       bash scripts/bug-review --begin-round <full head SHA>" >&2
+  echo "       bash scripts/bug-review --begin-round <full head SHA> [--extra-rounds TOTAL]" >&2
   exit 2
 }
 
@@ -17,37 +17,51 @@ stop() { printf 'bug-review: %s\nThe review cannot be trusted: stop and report i
 # Keep one local history per branch, even across linked worktrees. Lock the
 # read and append together so two launches cannot spend the last round twice.
 review_round() (
-  local head=$1 branch dir key log reviewed count=0 seen=no
+  local head=$1 extra=${2:-0} branch dir key log reviewed count=0 seen=no allowed=4
   branch=$(git symbolic-ref -q HEAD) || stop "start the review on a branch."
   dir=$(git rev-parse --path-format=absolute --git-common-dir) || stop "cannot find Git metadata."
   key=$(printf '%s\n' "$branch" | git hash-object --stdin) || stop "cannot identify the branch."
   log="$dir/review-rounds-$key"
   mkdir "$log.lock" || stop "review history busy. Check $log.lock before retrying."
   trap 'rmdir "$log.lock"' EXIT
-  touch "$log" || stop "cannot open review history."
-  while IFS= read -r reviewed || [ -n "$reviewed" ]; do
+  touch "$log" && [ -f "$log" ] || stop "cannot open review history."
+  while IFS= read -r reviewed; do
+    if [[ $reviewed =~ ^\+([1-9][0-9]{0,8})$ ]]; then
+      (( count == allowed && 4 + BASH_REMATCH[1] > allowed )) || stop "invalid round extension."
+      allowed=$((4 + BASH_REMATCH[1]))
+      continue
+    fi
     [[ $reviewed =~ ^[0-9a-f]+$ && ${#reviewed} = ${#head} ]] || stop "invalid review history."
     [ "$reviewed" != "$head" ] || seen=yes
     count=$((count + 1))
   done < "$log" || stop "cannot read review history."
+  [[ -z $reviewed && $count -le $allowed ]] || stop "incomplete review history."
+  # TOTAL is cumulative. Replaying a command cannot multiply an approval.
+  if (( 4 + extra > allowed )); then
+    (( count == allowed )) || stop "use the remaining rounds before extending the limit."
+    printf '+%s\n' "$extra" >> "$log" || stop "cannot save round extension."
+    allowed=$((4 + extra))
+  fi
   if [ "$seen" = yes ]; then
-    echo "round $count of 4 (already counted)"
+    echo "round $count of $allowed (already counted)"
     exit 0
   fi
-  if [ "$count" -ge 4 ]; then
+  if [ "$count" -ge "$allowed" ]; then
     echo "bug-review: review limit reached on ${branch#refs/heads/}. Keep unreviewed changes local." >&2
     exit 3
   fi
   printf '%s\n' "$head" >> "$log" || stop "cannot save review history."
-  echo "round $((count + 1)) of 4"
+  echo "round $((count + 1)) of $allowed"
 )
 
 state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal; }
 if [ "${1:-}" = --begin-round ]; then
-  [ "$#" -eq 2 ] || usage
+  if [ "$#" -ne 2 ]; then
+    [[ $# -eq 4 && $3 = --extra-rounds && $4 =~ ^[1-9][0-9]{0,8}$ ]] || usage
+  fi
   before=$(state) || stop "could not inspect the working tree."
   [[ $before != *$'\n'* && $before = "$2" ]] || stop "expected the pinned head and a clean tree."
-  review_round "$before"
+  review_round "$before" "${4:-0}"
   exit $?
 fi
 
