@@ -13,12 +13,15 @@ const pull = {
 }
 
 const file = 'docs/agents/one-way-doors.md'
-function read({ mode, paths = 'src/a\0', harness = '' } = {}) {
+function read({ pages = [[]], later = pages, mode, paths = 'src/a\0', harness = '' } = {}) {
+  let histories = 0
   return snapshot(7, ['worker'], (command, args, input) => {
     if (command === 'gh') {
       if (args.join(' ') === 'repo view --json nameWithOwner') return JSON.stringify({ nameWithOwner: repo })
       if (args[0] === 'api' && args[1] === 'repos/org/project/pulls/7') return JSON.stringify(pull)
-      if (args.join(' ') === 'api repos/org/project/issues/7/events --paginate --slurp') return '[[]]'
+      if (args.join(' ') === 'api repos/org/project/issues/7/events --paginate --slurp') {
+        return JSON.stringify(histories++ ? later : pages)
+      }
     }
     if (command === 'git') {
       assert.equal(args[0], '--no-lazy-fetch')
@@ -63,4 +66,15 @@ test('a rename across the harness boundary counts both names', () => {
 test('custom definitions come from a regular file at the base tip', () => {
   assert.deepEqual(read({ mode: '100644' }).definitions, ['# Risk\n\nBilling'])
   assert.throws(() => read({ mode: '120000' }), /definitions/)
+})
+
+test('a label removal and restoration on a later page invalidates a review', () => {
+  const label = { name: 'two-way-door' }
+  const pages = [[{ id: 1, event: 'labeled', label }]]
+  const later = [...pages, [{ id: 2, event: 'unlabeled', label }, { id: 3, event: 'labeled', label }]]
+  assert.notEqual(read({ pages }).generation, read({ pages: later }).generation)
+  assert.throws(() => read({ pages, later }), /changed/)
+  for (const partial of [[], [null], [...pages, ...pages], [[{ event: 'labeled' }]]]) {
+    assert.throws(() => read({ pages: partial }), /events/)
+  }
 })
