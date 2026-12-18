@@ -155,11 +155,18 @@ function checkUvPair(manifest,lock) {
     'project, lock = map(tomllib.loads, json.load(sys.stdin))',
     'packages = {p["name"]: p for p in lock["package"]}',
     'root = packages[project["project"]["name"]]',
-    'def check(requested, refs):',
-    '    names = {re.sub(r"[-_.]+", "-", re.match(r"[\\w.-]+", dep)[0].lower()) for dep in requested}',
+    'metadata = root.get("metadata", {})',
+    'def check(requested, refs, records):',
+    '    specs = {r["name"]: r.get("specifier", "") for r in records}',
+    '    names = set()',
+    '    for dep in requested:',
+    '        base, spec = re.fullmatch(r"([\\w.-]+)(.*)", dep).groups()',
+    '        name = re.sub(r"[-_.]+", "-", base.lower())',
+    '        if name in names or specs.get(name, "") != spec.replace(" ", ""): sys.exit(1)',
+    '        names.add(name)',
     '    if names != {ref["name"] for ref in refs} or not names <= packages.keys(): sys.exit(1)',
-    'check(project["project"]["dependencies"], root.get("dependencies", []))',
-    'check(project["dependency-groups"]["dev"], root["dev-dependencies"]["dev"])'
+    'check(project["project"]["dependencies"], root.get("dependencies", []), metadata.get("requires-dist", []))',
+    'check(project["dependency-groups"]["dev"], root["dev-dependencies"]["dev"], metadata.get("requires-dev", {}).get("dev", []))'
   ].join('\n')
   for (const python of process.platform==='win32'?['python','python3']:['python3','python']) {
     const result=require('node:child_process').spawnSync(python,['-I','-B','-c',query],
