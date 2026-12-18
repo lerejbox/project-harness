@@ -397,6 +397,11 @@ function provision(dir,name,choices,run,allowDownloads=false) {
         if (read(marker)===null) fs.writeFileSync(target(marker),identity,{flag:'wx'})
       }
       for (const file of previous.keys()) if (!(file in files) && !(file in paused)) replace(file,null)
+      // Preserved baselines skip replace(), including its concurrent edit check.
+      for (const file of ['.importlinter',knownCycles,'.dependency-cruiser.cjs']) {
+        const expected=files[file]??(paused[file] ? previous.get(file) : undefined)
+        if (expected!==undefined && read(file)!==expected) throw Error('Review concurrent changes to '+file)
+      }
       replace(policy,files[policy])
       replace(receipt,files[receipt])
     } catch (error) {
