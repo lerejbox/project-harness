@@ -185,3 +185,18 @@ test('generated policy drives actual staged and committed inventory independentl
   assert.deepEqual(events,['lint','types'])
   assert.throws(()=>check(dir,'ci',run),/mismatched/)
 })
+
+test('boundaries install only selected settings and retire unchanged files on opt-out', t=>{
+  const {apply,read,dir}=fixture(t)
+  const c=policy(['python','typescript'])
+  const before=fs.readdirSync(dir)
+  apply({...c,boundaries:c.languages})
+  assert.match(read('.importlinter'),/type = acyclic_siblings/)
+  assert.match(read('.importlinter'),/ignore_imports/)
+  const config=require(path.join(dir,'.dependency-cruiser.cjs'))
+  assert.equal(config.forbidden[0].to.circular,true)
+  assert.deepEqual(JSON.parse(read('.dependency-cruiser-known-violations.json')),[])
+  assert.deepEqual(Object.keys(JSON.parse(read('package.json')).devDependencies),['dependency-cruiser','typescript'])
+  apply(c)
+  assert.deepEqual(fs.readdirSync(dir),before)
+})

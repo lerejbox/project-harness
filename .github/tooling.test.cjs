@@ -31,7 +31,9 @@ function project(t, config, files) {
   }
   git('init','-q')
   put('.github/tooling.json',JSON.stringify(config))
-  put('.github/harness-paths','.github/\n.agents/skills/\nscripts/infra.py\n')
+  put('.github/harness-paths','.github/\n.agents/skills/\nscripts/infra.py\n'+
+    (config.boundaries?.includes('typescript') ? '.dependency-cruiser.cjs\n.dependency-cruiser-known-violations.json\n' : '')+
+    (config.boundaries?.includes('python') ? '.importlinter\n' : ''))
   for (const file of files) put(file)
   git('add','.')
   git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','fixture')
@@ -284,4 +286,153 @@ test('suffix-only filenames remain application files under harness globs',t=>{
   put('.github/harness-paths','.github/\nchecks/*.tool.py\n')
   git('add','.')
   assert.throws(()=>check(dir,'commit'),/python.*format/)
+})
+
+test('boundaries default off and opt in independently by language',()=>{
+  const c=choices(['python','typescript'])
+  assert.deepEqual(plan({...c,boundaries:[]}),plan(c))
+  assert.deepEqual(plan({...c,boundaries:['python']}),{python:{
+    packages:['import-linter'],configs:['.importlinter'],checks:['boundaries']}})
+  for(const boundaries of [null,true,['python','python'],['go']])
+    assert.throws(()=>plan({...c,boundaries}),/choices/)
+  assert.throws(()=>plan({...choices([]),boundaries:['typescript']}),/choices/)
+})
+
+test('boundaries check only opted-in paths and reject missing or dirty native baselines',t=>{
+  const c={...choices(['python','typescript']),boundaries:['typescript']}
+  const baseline='.dependency-cruiser-known-violations.json'
+  const {dir,git,put}=project(t,c,['src/a.ts','other.py','.dependency-cruiser.cjs'])
+  for(const name of ['package.json','package-lock.json']) put(name,'{}')
+  const calls=[]
+  const run=job=>{calls.push(job); return {...job,exit:0}}
+  git('add','.')
+  assert.throws(()=>check(dir,'commit',run),/known-violations/)
+  put(baseline,'[]')
+  git('add','.')
+  check(dir,'commit',run)
+  assert.deepEqual(calls.map(j=>[j.lang,j.feature,j.files]),[['typescript','boundaries',['src/a.ts']]])
+  put(baseline,'[{}]')
+  assert.throws(()=>check(dir,'commit',run),/unstaged/)
+})
+
+function boundaryCLI(t,lang,files) {
+  const c={...choices([lang]),boundaries:[lang]}
+  const {dir,put,git}=project(t,c,files)
+  if(lang==='python') {
+    put('pyproject.toml')
+    put('uv.lock')
+    put('.importlinter','[importlinter]\nroot_package = app\n')
+  } else {
+    const packages=['dependency-cruiser','typescript']
+    put('package.json',JSON.stringify({devDependencies:Object.fromEntries(packages.map(p=>[p,'*']))}))
+    put('package-lock.json',JSON.stringify({packages:Object.fromEntries(packages.map(p=>['node_modules/'+p,{version:'1'}]))}))
+    put('.dependency-cruiser.cjs')
+    put('.dependency-cruiser-known-violations.json','[]')
+    for(const name of packages) put('node_modules/'+name+'/package.json', JSON.stringify({name,version:'1',bin:{[name]:'stub.mjs'}}))
+  }
+  git('add','.')
+  return (stage,stub,{root}={})=>{
+    if(root) {
+      put('.importlinter','[importlinter]\nroot_package = '+root+'\n')
+      git('add','.importlinter')
+    }
+    put('inert.cjs',`require('node:child_process').spawnSync=(exe,args,opts)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["1",["1"]]'}
+      ${stub}
+    }`)
+    return require('node:child_process').spawnSync(process.execPath,
+      ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],{cwd:dir,encoding:'utf8'})
+  }
+}
+test('boundaries use native results and report missed files and violations',t=>{
+  const ts=boundaryCLI(t,'typescript',['src/a.ts'])
+  const report=`if(!args.includes('--ignore-known') || !args.includes('.dependency-cruiser-known-violations.json')) throw Error()
+    return {status:0,stdout:JSON.stringify({modules:[{source:'src/a.ts'}],summary:{error:0}})}`
+  assert.equal(ts('commit',report).status,0)
+  assert.match(ts('commit',report.replace('src/a','src/b')).stderr,/coverage/)
+  assert.match(ts('commit',report.replace('error:0','error:1')).stderr,/typescript boundaries: execution failed/)
+  const py=boundaryCLI(t,'python',['app/__init__.py','app/a.py'])
+  const lint=`if(!exe.includes('lint-imports') || !args.includes('--no-cache')) throw Error()
+    return {status:0,stdout:'No sibling cycles KEPT'}`
+  assert.equal(py('commit',lint).status,0)
+  assert.match(py('commit',lint.replace('KEPT','BROKEN')).stderr,/python boundaries: execution failed/)
+  const flat=boundaryCLI(t,'python',['a.py'])
+  assert.match(flat('commit',lint).stderr,/coverage/)
+})
+
+test('boundaries prove a clean pair then a specific cycle, never an arbitrary error',t=>{
+  for(const lang of ['python','typescript']) {
+    const run=boundaryCLI(t,lang,[])
+    const stub=`
+      const py=exe.includes('lint-imports')
+      const file=py?'app/b.py':'b.ts'
+      const broken=require('node:fs').readFileSync(require('node:path').join(opts.cwd,file),'utf8').includes('import')
+      const stdout=py?'No sibling cycles '+(broken?'BROKEN':'KEPT'):JSON.stringify({
+        summary:{error:broken?1:0,violations:broken?[{rule:{name:'no-cycles'}}]:[]},
+        modules:[{source:'a.ts'},{source:'b.ts'}]})
+      return {status:broken?1:0,stdout}`
+    assert.equal(run('prove',stub).status,0)
+    for(const failure of [stub.replace('broken=require','broken=false && require'),
+        "return {status:1,stdout:'startup failed'}",stub.replace('BROKEN','OTHER').replace('no-cycles','other')])
+      assert.match(run('prove',failure).stderr,/prove.*cycle/)
+  }
+})
+
+test('boundaries run locally with commit checks off and ignore the other language', t=>{
+  const c={...choices(['python','typescript'],'lint'),commit:false,boundaries:['python']}
+  const {dir}=project(t,c,['app/__init__.py','app/a.py','b.ts','.importlinter','pyproject.toml','uv.lock'])
+  const calls=[]
+  check(dir,'boundaries',job=>{calls.push(job);return {...job,exit:0}})
+  assert.deepEqual(calls.map(j=>[j.feature,j.lang]),[['boundaries','python']])
+  assert.deepEqual(check(dir,'commit'),[])
+  const off=project(t,choices(['python'],'lint'),['app/a.py'])
+  assert.deepEqual(check(off.dir,'boundaries'),[])
+})
+
+test('boundaries also prove empty projects and require a registered config',t=>{
+  const c={...choices(['python']),boundaries:['python']}
+  const {dir,put,git}=project(t,c,['.importlinter','uv.lock','pyproject.toml'])
+  const registry=git('ls-files').toString().split('\n').find(f=>f.endsWith('/harness-paths'))
+  put(registry,'# missing protected paths\n')
+  git('add','.')
+  assert.throws(()=>check(dir,'commit',job=>({...job,exit:0})),/register/)
+  const empty=boundaryCLI(t,'typescript',[])
+  assert.match(empty('commit',"return {status:2,stdout:''}").stderr,/boundaries/)
+})
+
+test('boundaries reject an unrelated Python root even when a contract passes',t=>{
+  const run=boundaryCLI(t,'python',['app/__init__.py','app/a.py'])
+  const stub=`return {status:0,stdout:'No sibling cycles KEPT'}`
+  assert.match(run('commit',stub,{'root':'other'}).stderr,/coverage/)
+})
+
+test('boundaries honor audit globs and skip opted-out languages across stages',t=>{
+  for (const boundaries of [[],['python'],['typescript'],['python','typescript']]) {
+    const c={...choices(['python','typescript']),boundaries}
+    const {dir,git,put}=project(t,c,['app/a.py','app/__init__.py','lib/checks/demo.tool.py',
+      'src/a.ts','src/vendor/skip.ts','pyproject.toml','uv.lock','.importlinter','.dependency-cruiser.cjs'])
+    const rules=git('ls-files').toString().split('\n').find(f=>f.endsWith('/harness-paths'))
+    put(rules,fs.readFileSync(path.join(dir,rules),'utf8')+'checks/*.tool.py\n')
+    put('.dependency-cruiser-known-violations.json','[]')
+    put('package.json','{}')
+    put('package-lock.json','{}')
+    git('add','.')
+    git('-c','user.name=t','-c','user.email=t@example.org','commit','-qm','settings')
+    for (const stage of ['commit','ci','boundaries']) {
+      const calls=[]
+      check(dir,stage,job=>{calls.push([job.lang,job.files]);return {...job,exit:0}})
+      assert.deepEqual(calls,boundaries.map(lang=>[lang,lang==='python'?['app/__init__.py','app/a.py']:['src/a.ts']]))
+    }
+  }
+})
+
+test('boundaries keep excluded modules out of Python package discovery',t=>{
+  const run=boundaryCLI(t,'python',['app/__init__.py','app/a.py','app/generated/__init__.py',
+    'app/generated/b.py','app/vendor/x.py'])
+  const result=run('commit',`
+    const exists=f=>require('node:fs').existsSync(require('node:path').join(opts.cwd||'.',f))
+    if(!exists('app/a.py') || !exists('app/__init__.py') || !exists('.importlinter')) throw Error()
+    return exists('app/generated/b.py') || exists('app/vendor/x.py')
+      ? {status:1,stdout:'No sibling cycles BROKEN'} : {status:0,stdout:'No sibling cycles KEPT'}`)
+  assert.equal(result.status,0,result.stderr)
 })
