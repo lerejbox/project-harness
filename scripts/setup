@@ -1186,7 +1186,9 @@ while [ $# -gt 0 ]; do
     --agents) agents=${2:?select agents}; shift ;;
     --skills) skills=${2:?select skills}; shift ;;
     --existing) mode=existing ;;
-    --release) release=${2:?give a release tag}; shift ;;
+    --release)
+      [ -z "$release" ] || die "Give exactly one release tag."
+      release=${2:?give a release tag}; shift ;;
     --name) name=${2:-}; shift ;;
     --description) description=${2:-}; shift ;;
     --language) language=${2:-}; shift ;;
