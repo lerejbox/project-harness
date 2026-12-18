@@ -782,7 +782,12 @@ else
   fi
   settings=$(printf '%s' "$plan" | node -e '
     const plan = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
-    for (const config of Object.values(plan).flatMap(entry => entry.configs)) console.log(config)
+    // When a manifest holds check settings, keep its lock file in the same PR.
+    for (const config of Object.values(plan).flatMap(entry => entry.configs)) {
+      console.log(config)
+      if (config === "pyproject.toml") console.log("uv.lock")
+      if (config === "package.json") console.log("package-lock.json")
+    }
   ') || die "Cannot read the selected tooling settings."
   while IFS= read -r file; do
     [ -n "$file" ] || continue
