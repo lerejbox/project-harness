@@ -12,11 +12,8 @@ if [ -f "$here/.github/harness-version" ]; then
   echo "setup.test.sh: skipped; it tests the project-harness template, and this is a project set up from it."
   exit 0
 fi
-# A git hook exports these; inherited, they point the test repos' git commands at this repo.
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR GIT_PREFIX
-
 setup="$here/scripts/setup"
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
@@ -37,7 +34,12 @@ check_edit_rules() {
 }
 
 # Git with no user or system config, so results do not depend on this machine.
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$work/gitconfig"
+. "$here/.github/offline.sh" "$work" || exit 1
+# Interactive setup detects a project by looking up from its working directory.
+if git -C "$work" rev-parse --show-toplevel >/dev/null 2>&1; then
+  echo "offline: choose a TMPDIR outside any Git worktree." >&2
+  exit 1
+fi
 git config --file "$work/gitconfig" init.defaultBranch main
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 
@@ -134,8 +136,9 @@ exit 0
 STUB
 for tool in gitleaks semgrep uv npm npx; do printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/$tool"; done
 printf '#!/usr/bin/env bash\necho "${CLAUDE_STUB_VERSION:-2.1.345} (Claude Code)"\n' > "$bin/claude"
-chmod +x "$bin"/*
+chmod +x "$bin"/* || exit 1
 export PATH="$bin:$PATH"
+(cd "$work" && offline_gh "$bin") || exit 1
 
 # A new project, every answer given as a flag. Prints setup's output; returns its exit code.
 new_project() { # name, then any extra flags
@@ -284,7 +287,8 @@ bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   printf '%s:' "$dir"
 done)
 mkdir -p "$work/no-agent" "$work/codex"
-for tool in gh gitleaks uv npm npx; do cp "$bin/$tool" "$work/no-agent/$tool"; done
+cp "$bin"/{gh,gitleaks,semgrep,uv,npm,npx} "$work/no-agent/" || exit 1
+(cd "$work" && PATH="$work/no-agent:$bare_path" offline_gh "$work/no-agent") || exit 1
 printf '#!/usr/bin/env bash\necho "codex-cli 0.177.4"\n' > "$work/codex/codex"
 chmod +x "$work/codex/codex"
 out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project codexonly) || fail "setup refused Codex without Claude Code: $out"

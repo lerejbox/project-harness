@@ -4,8 +4,9 @@
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 wait_for_checks="$here/scripts/wait-for-checks"
-stub=$(mktemp -d)
+stub=$(mktemp -d) || exit 1
 trap 'rm -rf "$stub"' EXIT
+. "$here/.github/offline.sh" "$stub" || exit 1
 failures=0
 fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 
@@ -34,9 +35,11 @@ case "$*" in
 esac
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/sleep"
-chmod +x "$stub/gh" "$stub/sleep"
+chmod +x "$stub/gh" "$stub/sleep" || exit 1
+export PATH="$stub:$PATH"
+offline_gh "$stub" || exit 1
 
-run() { PATH="$stub:$PATH" bash "$wait_for_checks" 5 2>&1; }
+run() { bash "$wait_for_checks" 5 2>&1; }
 
 # A permanently pending check gets one final status read within the overall deadline.
 SECONDS=0
@@ -107,7 +110,7 @@ out=$(STUB_CHECKS='pass\tCheck\thttps://example.com/1\tCheck\npass\tHarness\thtt
   || fail "an older run failed to start but a newer one passed, yet it exited non-zero: $out"
 
 # No pull request number: usage, not a pass.
-out=$(PATH="$stub:$PATH" bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
+out=$(bash "$wait_for_checks" 2>&1) && fail "no pull request number, yet it exited 0"
 
 if [ "$failures" -ne 0 ]; then
   echo "wait-for-checks.test.sh: $failures failed." >&2
