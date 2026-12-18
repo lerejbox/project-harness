@@ -143,7 +143,7 @@ function check(dir,stage,run) {
     const args = revision ? [revision] : []
     if (stage !== 'boundaries') {
       const inputs = [...paths,config,...extras,...manifests]
-      for (const batch of feature === 'format' ? batches(inputs) : [inputs]) {
+      for (const batch of batches(inputs)) {
         if (git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...batch))
           throw Error(label+': resolve unstaged or mismatched inputs before checking.')
       }
