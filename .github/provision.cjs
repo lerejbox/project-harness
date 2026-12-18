@@ -160,6 +160,39 @@ function checkPair(previous,manifest,lock,run,tool,args) {
   }
 }
 
+// The generated contract accepts concrete edges only. Keep every other setting fixed.
+function pythonBaseline(text) {
+  const lines=text.replaceAll('\r\n','\n').split('\n')
+  const start=lines.findIndex(line=>/^ignore_imports[ \t]*=/.test(line))
+  if (start<=lines.indexOf('ancestors = app')) return false
+  const edges=[]
+  const first=lines[start].slice(lines[start].indexOf('=')+1).trim()
+  if (first) edges.push(first)
+  let end=start+1
+  while (/^[ \t]/.test(lines[end])) edges.push(lines[end++].trim())
+  const edge=/^app(?:\.[A-Za-z_]\w*)+ +-> +app(?:\.[A-Za-z_]\w*)+$/
+  if (!edges.length || !edges.every(item=>edge.test(item))) return false
+  lines.splice(start,end-start)
+  const original=templates['.importlinter']
+  const rest=lines.join('\n').trimEnd()
+  return rest===original.trimEnd() ||
+    rest===original.replace('# ignore_imports =\n#     app.store -> app.ui\n','').trimEnd()
+}
+
+const knownCycles='.dependency-cruiser-known-violations.json'
+function typescriptBaseline(text) {
+  let entries
+  try { entries=JSON.parse(text) } catch { return false }
+  const source=value=>typeof value==='string' && value.trim()!=='' && !/[\0\r\n*?]/.test(value)
+  const types=list=>list===undefined || (Array.isArray(list) && list.every(source))
+  const step=item=>source(item) || (source(item?.name) && types(item.dependencyTypes))
+  return Array.isArray(entries) && entries.every(item=>
+    source(item?.from) && source(item.to) &&
+    item.rule?.name==='no-cycles' && [undefined,'error'].includes(item.rule.severity) &&
+    types(item.dependencyTypes) &&
+    (item.cycle===undefined || (Array.isArray(item.cycle) && item.cycle.every(step))))
+}
+
 function loadManaged(dir,run) {
   const target = file=>path.join(dir,file)
   function read(file) {
@@ -181,6 +214,16 @@ function loadManaged(dir,run) {
       if (text===null || !hashes[file]) throw Error('Review changed or missing '+file)
       if (hash(text)!==hashes[file]) changed.add(file)
       previous.set(file,text)
+    }
+    if (changed.has('.importlinter')) {
+      if (!pythonBaseline(previous.get('.importlinter')))
+        throw Error('Restore .importlinter and list only explicit app.module -> app.module edges under ignore_imports.')
+      changed.delete('.importlinter')
+    }
+    if (changed.has(knownCycles)) {
+      if (!typescriptBaseline(previous.get(knownCycles)))
+        throw Error('List no-cycles violations with from, to and rule.name in '+knownCycles+'.')
+      changed.delete(knownCycles)
     }
     if (changed.has('package.json') && changed.has('package-lock.json') &&
         npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages,true)===hashes.npm) {
@@ -241,7 +284,21 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       throw Error('Move the existing '+folder+' environment before preparing tools.')
     environments.push({folder,marker,identity})
   }
-  for (const file of managed(selected))
+  const next=managed(selected)
+  const paused={}
+  for (const file of ['.importlinter',knownCycles]) {
+    const prior=saved.paused?.[file]
+    if (!next.has(file)) {
+      if (previous.has(file) && previous.get(file)!==templates[file])
+        paused[file]={owner:name,digest:hash(previous.get(file))}
+      else if (!previous.has(file) && prior) paused[file]=prior
+    } else if (!previous.has(file) && prior?.owner===name) {
+      const text=read(file)
+      if (text===null || hash(text)!==prior.digest) throw Error('Review changed or missing '+file)
+      previous.set(file,text)
+    }
+  }
+  for (const file of next)
     if (!previous.has(file) && read(file)!==null) throw Error('Preserve existing '+file+' before configuring tooling.')
   const restore = []
   function command(cwd,tool,...args) {
@@ -313,7 +370,11 @@ function provision(dir,name,choices,run,allowDownloads=false) {
       }
     }
     const hashes=Object.fromEntries(Object.entries(files).map(([f,text])=>[f,hash(text)]))
+    // Keep receipts anchored to the starting rules so clearing exceptions also verifies.
+    for (const file of ['.importlinter',knownCycles])
+      if (file in files && previous.has(file)) files[file]=previous.get(file)
     Object.assign(hashes,retained)
+    if (Object.keys(paused).length) hashes.paused=paused
     if (Object.keys(inactive).length) hashes.inactive=inactive
     if (selected.typescript) hashes.npm=npmTools(files['package.json'],files['package-lock.json'],selected.typescript.packages)
     if (selected.python) hashes.uv=uvTools(files['pyproject.toml'],files['uv.lock'],selected.python.packages)
@@ -335,7 +396,12 @@ function provision(dir,name,choices,run,allowDownloads=false) {
         if (!fs.lstatSync(target(folder),{throwIfNoEntry:false})?.isDirectory()) continue
         if (read(marker)===null) fs.writeFileSync(target(marker),identity,{flag:'wx'})
       }
-      for (const file of previous.keys()) if (!(file in files)) replace(file,null)
+      for (const file of previous.keys()) if (!(file in files) && !(file in paused)) replace(file,null)
+      // Preserved baselines skip replace(), including its concurrent edit check.
+      for (const file of ['.importlinter',knownCycles,'.dependency-cruiser.cjs']) {
+        const expected=files[file]??(paused[file] ? previous.get(file) : undefined)
+        if (expected!==undefined && read(file)!==expected) throw Error('Review concurrent changes to '+file)
+      }
       replace(policy,files[policy])
       replace(receipt,files[receipt])
     } catch (error) {

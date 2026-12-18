@@ -502,3 +502,106 @@ test('boundaries install only selected settings and retire unchanged files on op
   apply(c)
   assert.deepEqual(fs.readdirSync(dir),before)
 })
+
+test('concurrent baseline edits during restore stop publication and survive rollback',t=>{
+  const {dir,apply,read,selected,run,edits}=reviewedCycles(t)
+  const receipt=read('.github/tooling-files.json')
+  const choices=read('.github/tooling.json')
+  const file='.dependency-cruiser-known-violations.json'
+  const concurrent=edits[file].replace('a.ts','c.ts')
+  assert.throws(()=>apply({...selected,commit:true},(cwd,tool,args)=>{
+    if (args[0]==='ci') fs.writeFileSync(path.join(dir,file),concurrent)
+    return run(cwd,tool,args)
+  }),/concurrent.*known-violations/)
+  assert.equal(read(file),concurrent)
+  assert.equal(read('.github/tooling-files.json'),receipt)
+  assert.equal(read('.github/tooling.json'),choices)
+})
+
+test('boundary opt-out keeps edited baselines through partial and repeated Off and reactivation',t=>{
+  const {dir,apply,read,selected,edits}=reviewedCycles(t)
+  const off=policy(selected.languages)
+  for (const choice of [{...policy(selected.languages,'format'),boundaries:['typescript']},off,off,selected]) {
+    apply(choice)
+    for (const [file,text] of Object.entries(edits)) assert.equal(read(file),text)
+    const result=verify(dir)
+    assert.equal(result.status,0,result.stderr)
+    if (choice===off) {
+      assert.doesNotMatch(result.stdout,/importlinter|dependency-cruiser/)
+      assert.equal(fs.existsSync(path.join(dir,'.dependency-cruiser.cjs')),false)
+    }
+  }
+  apply(off)
+  const changed='.importlinter'
+  fs.appendFileSync(path.join(dir,changed),'type = layers\n')
+  assert.throws(()=>apply(selected),/\.importlinter/)
+  assert.equal(read(changed),edits[changed]+'type = layers\n')
+})
+
+function reviewedCycles(t) {
+  const project=fixture(t)
+  const {dir,apply,read}=project
+  const languages=['python','typescript']
+  const selected={...policy(languages),boundaries:languages}
+  apply(selected)
+  const original=read('.importlinter')
+  const edits={
+    '.importlinter':original+'ignore_imports =\n    app.store -> app.ui\n',
+    '.dependency-cruiser-known-violations.json':
+      '[\n  {"from":"a.ts","to":"b.ts","rule":{"name":"no-cycles"}}\n]\n'
+  }
+  for (const [file,text] of Object.entries(edits)) fs.writeFileSync(path.join(dir,file),text)
+  return {...project,selected,original,edits}
+}
+
+test('repeat provisioning preserves reviewed cycles until the operator clears them',t=>{
+  const {dir,apply,read,selected,original,edits}=reviewedCycles(t)
+  for (const choice of [selected,{...selected,commit:true}]) {
+    apply(choice)
+    for (const [file,text] of Object.entries(edits)) assert.equal(read(file),text)
+    assert.equal(verify(dir).status,0)
+  }
+  fs.writeFileSync(path.join(dir,'.importlinter'),original)
+  fs.writeFileSync(path.join(dir,'.dependency-cruiser-known-violations.json'),'[]\n')
+  assert.equal(verify(dir).status,0)
+})
+
+test('verification accepts TypeScript known cycles without trusting edited JavaScript',t=>{
+  const {dir,apply,read}=fixture(t)
+  const file='.dependency-cruiser-known-violations.json'
+  const write=text=>fs.writeFileSync(path.join(dir,file),text)
+  apply({...policy(['typescript']),boundaries:['typescript']})
+  const cycle={from:'src/store.ts',to:'src/ui.ts',rule:{name:'no-cycles',severity:'error'}}
+  write(JSON.stringify([cycle]))
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  assert.ok(result.stdout.split(/\r?\n/).includes(file))
+  for (const invalid of ['[','{}','[{}]',JSON.stringify([{...cycle,to:null}]),
+      JSON.stringify([{...cycle,rule:{name:'other'}}])]) {
+    write(invalid)
+    assert.match(verify(dir).stderr,/known-violations/)
+  }
+  write(JSON.stringify([cycle]))
+  const config='.dependency-cruiser.cjs'
+  fs.writeFileSync(path.join(dir,config),read(config).replace('error','ignore'))
+  assert.match(verify(dir).stderr,/\.dependency-cruiser\.cjs/)
+})
+
+test('verification allows only explicit Python ignore_imports in the cycle contract',t=>{
+  const {dir,apply,read}=fixture(t)
+  const file='.importlinter'
+  const write=text=>fs.writeFileSync(path.join(dir,file),text)
+  apply({...policy(['python']),boundaries:['python']})
+  const edited=read(file).replace('# ignore_imports =\n#     app.store -> app.ui',
+    'ignore_imports =\n    app.store -> app.ui\n    app.ui.view -> app.store')
+  write(edited)
+  const result=verify(dir)
+  assert.equal(result.status,0,result.stderr)
+  assert.ok(result.stdout.split(/\r?\n/).includes(file))
+  for (const invalid of [edited.replace('acyclic_siblings','layers'),
+      edited.replace('app.store ->','app.* ->'),edited.replace(' -> ',' => '),
+      edited+'\nunmatched_ignore_imports_alerting = none\n']) {
+    write(invalid)
+    assert.match(verify(dir).stderr,/\.importlinter/)
+  }
+})
