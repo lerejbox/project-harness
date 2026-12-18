@@ -28,6 +28,14 @@ bare_path=$(printf '%s\n' "$PATH" | tr ':' '\n' | while IFS= read -r dir; do
   for name in claude claude.exe codex codex.exe; do [ -e "$dir/$name" ] && continue 2; done
   printf '%s:' "$dir"
 done)
+# A global client and Node can share a bin directory. Restore only Node.
+if ! PATH=$bare_path command -v node >/dev/null; then
+  REVIEW_NODE=$(command -v node) || exit 1
+  export REVIEW_NODE
+  printf '%s\n' '#!/usr/bin/env bash' 'exec "$REVIEW_NODE" "$@"' > "$work/node" || exit 1
+  chmod +x "$work/node" || exit 1
+  bare_path="$work:$bare_path"
+fi
 [ -z "$(PATH=$bare_path command -v claude codex)" ] || { echo "FAIL: could not hide this machine's claude and codex from the tests." >&2; exit 1; }
 PATH=$bare_path node --version >/dev/null || { echo "FAIL: the isolated review clients need Node." >&2; exit 1; }
 
