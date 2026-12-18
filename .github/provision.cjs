@@ -111,6 +111,7 @@ function managed(selection) {
 }
 
 const equal=require('node:util').isDeepStrictEqual
+const exactVersion=/^\d+\.\d+\.\d+$/
 function npmTools(manifest,lock,tools,reconcile=false) {
   const {dependencies,devDependencies,...settings}=JSON.parse(manifest)
   const {packages,lockfileVersion}=JSON.parse(lock)
@@ -120,7 +121,7 @@ function npmTools(manifest,lock,tools,reconcile=false) {
   if (reconcile || dependencies) {
     for (const [name,spec] of Object.entries({...dependencies,...devDependencies})) {
       const version=packages['node_modules/'+name]?.version
-      if (!version || (/^\d+\.\d+\.\d+$/.test(spec) && version!==spec))
+      if (!version || (exactVersion.test(spec) && version!==spec))
         throw Error('Check direct dependency versions in package-lock.json.')
     }
   }
@@ -148,13 +149,12 @@ function uvTools(manifest,lock,tools) {
   return hash(json([settings,header.trim(),entries.map(block=>block.trim())]))
 }
 
-function checkUvPair(manifest,lock,run) {
-  const work=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'verify-uv-'))
+function checkPair(previous,manifest,lock,run,tool,args) {
+  const work=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'verify-'+tool+'-'))
   try {
-    fs.writeFileSync(path.join(work,'pyproject.toml'),manifest)
-    fs.writeFileSync(path.join(work,'uv.lock'),lock)
-    try { if (run(work,'uv',['lock','--check','--offline'])===0) return } catch {}
-    throw Error('Check uv.lock against pyproject.toml with uv lock --check --offline.')
+    for (const file of [manifest,lock]) fs.writeFileSync(path.join(work,file),previous.get(file))
+    try { if (run(work,tool,args)===0) return } catch {}
+    throw Error('Check '+lock+' against '+manifest+' with '+[tool,...args].join(' ')+'.')
   } finally {
     fs.rmSync(work,{recursive:true,force:true})
   }
@@ -184,12 +184,17 @@ function loadManaged(dir,run) {
     }
     if (changed.has('package.json') && changed.has('package-lock.json') &&
         npmTools(previous.get('package.json'),previous.get('package-lock.json'),old.typescript.packages,true)===hashes.npm) {
+      const {dependencies,devDependencies}=JSON.parse(previous.get('package.json'))
+      const app=Object.entries({...dependencies,...devDependencies}).filter(([name])=>!old.typescript.packages.includes(name))
+      if (app.some(([,spec])=>!exactVersion.test(spec)))
+        checkPair(previous,'package.json','package-lock.json',run,'npm',
+          ['ci','--dry-run','--offline','--ignore-scripts','--no-audit','--no-fund'])
       changed.delete('package.json')
       changed.delete('package-lock.json')
     }
     if (changed.has('pyproject.toml') && changed.has('uv.lock') &&
         uvTools(previous.get('pyproject.toml'),previous.get('uv.lock'),old.python.packages)===hashes.uv) {
-      checkUvPair(previous.get('pyproject.toml'),previous.get('uv.lock'),run)
+      checkPair(previous,'pyproject.toml','uv.lock',run,'uv',['lock','--check','--offline'])
       changed.delete('pyproject.toml')
       changed.delete('uv.lock')
     }
