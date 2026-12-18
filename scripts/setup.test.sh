@@ -113,7 +113,7 @@ case "$1" in
   label)
     if [ "${GH_STUB_CHANGE:-}" = late ]; then echo mine > .github/private.txt; fi
     case "${GH_STUB_EDIT:-}" in
-      .github/harness-choices|.github/reviewer-settings) echo '# local edit' >> "$GH_STUB_EDIT" || exit 1 ;;
+      .github/harness-choices|.github/reviewer-settings|scripts/check) echo '# local edit' >> "$GH_STUB_EDIT" || exit 1 ;;
     esac
     if [ -n "${GH_STUB_LABEL_ERROR:-}" ]; then echo "$GH_STUB_LABEL_ERROR" >&2; exit 1; fi
     [ "$2" = list ] && sed -n 's/^label create \([^ ]*\).*/\1/p' "$GH_LOG" | sort -u ;;
@@ -251,6 +251,14 @@ git -C "$work/changed-ignored" check-ignore -q AGENTS.md &&
   git --git-dir="$GH_REMOTES/late.git" cat-file -e main:.github/harness-version
 )
 [ "$?" = 0 ] || fail "setup did not leave unrelated files created after extraction untracked"
+
+# A file in the plan can change after local configuration, before the first push.
+: > "$GH_LOG"
+out=$(GH_STUB_EDIT=scripts/check new_project planedit --required-checks no --dependabot no) &&
+  fail "accepted a late edit to a planned file"
+grep -Fxq '# local edit' "$work/planedit/scripts/check" && grep -Fq 'Nothing was pushed' <<< "$out" &&
+  [ -z "$(git -C "$work/planedit" ls-remote origin)" ] && ! grep -q dispatches "$GH_LOG" ||
+  fail "a late edit to scripts/check reached the first push or lacked a diagnosis"
 
 # A rerun must not overwrite choices edited after confirmation.
 (
