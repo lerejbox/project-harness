@@ -262,7 +262,8 @@ function local({lang,feature,packages,config,files}) {
     return {packages:installed,files:[],exit:0}
   }
   if (!files.length && pkg !== 'typescript') {
-    invoke('--version')
+    if (pkg === 'eslint') invoke('--config',config,'--stdin','--stdin-filename','empty.ts','--max-warnings','0')
+    else invoke('--version')
     return {packages:installed,files:[],exit:0}
   }
   const inputs = files.map(f => './'+f)
