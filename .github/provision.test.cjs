@@ -110,6 +110,15 @@ test('disabling the last checks retains locked application dependencies without 
   assert.equal(verify(dir).status,0)
 })
 
+test('uv rejects a changed requirement with stale lock metadata',t=>{
+  const {dir,apply,read,run}=fixture(t)
+  const runner=withUvLock(run)
+  apply(policy(['python'],'tests'),runner)
+  fs.writeFileSync(path.join(dir,'pyproject.toml'),read('pyproject.toml').replace('dependencies = []','dependencies = ["httpx>=2"]'))
+  runner(dir,'uv',['lock'])
+  assert.equal(verify(dir).status,1)
+})
+
 test('uv application dependencies survive verification and tool changes',t=>{
   const {dir,apply,read,run}=fixture(t)
   const runner=withUvLock(run)
