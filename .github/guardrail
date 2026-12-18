@@ -13,23 +13,30 @@ function block(reason) {
   process.exit(2)
 }
 
-// Share the template's Edit(**/path) rules with Claude. Directory rules end
-// in /** and a single * matches within one path component.
+// Claude enforces its native denials independently. Only these template rules
+// are shared with the hooks. A project's other Claude permissions stay local to Claude.
 const root = path.dirname(__dirname)
 const settings = JSON.parse(fs.readFileSync(path.join(root, '.claude/settings.json'), 'utf8'))
+const enforcement = [
+  '.github/guardrail', '.github/run-hook', '.github/package.json',
+  '.github/harness-paths', '.github/harness-files.sh',
+  '.github/workflows/**', '.github/optional/auto-merge.yml',
+  '.claude/settings.json', '.claude/settings.local.json', '.claude/hooks/git-guardrail.sh',
+  '.codex/hooks.json', '.codex/config.toml', '.githooks/**',
+  '.gitleaks.toml', '.gitleaksignore', '.semgrepignore', '.lycheeignore', 'lychee.toml'
+]
 const parents = new Set()
-const rules = settings.permissions.deny.flatMap(rule => {
-  const match = /^Edit\(\*\*\/([a-zA-Z0-9_./*-]+)\)$/.exec(rule)
-  if (!match) return []
-  const parts = match[1].toLowerCase().split('/')
+const rules = enforcement.map(file => {
+  if (!settings.permissions.deny.includes('Edit(**/' + file + ')'))
+    throw Error('Missing enforcement rule for ' + file)
+  const parts = file.split('/')
   while (parts.length > 1) {
     parts.pop()
     parents.add('/' + parts.join('/'))
   }
-  const pattern = match[1].replace(/\/\*\*$/, '').replaceAll('.', '\\.').replaceAll('*', '[^/]*')
-  return [new RegExp('/' + pattern + (match[1].endsWith('/**') ? '(?:/|$)' : '$'), 'i')]
+  const pattern = file.replace(/\/\*\*$/, '').replaceAll('.', '\\.')
+  return new RegExp('/' + pattern + (file.endsWith('/**') ? '(?:/|$)' : '$'), 'i')
 })
-if (!rules.length) throw Error('Missing enforcement rules')
 
 function checkPath(file, dir, tree = false) {
   if (!file) block('missing edit target')
