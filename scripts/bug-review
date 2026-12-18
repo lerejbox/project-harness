@@ -50,14 +50,22 @@ format_review() {
     }
     /^[[:space:]]*$/ { next }
     { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^- /, ""); line = tolower($0) }
-    function refused(text, description) {
+    function refused(text, description, object) {
       if (text ~ /^(review[.]md was not followed:|not reviewed:|review aborted)/) return 1
       if (text ~ /^incomplete($|[[:space:]]*[[:punct:]–—]+([[:space:]]|$))/) return 1
       if (description) {
         # A finding may describe a failing program or name an INCOMPLETE_STATE.
         if (text ~ /^incomplete(:| (review|coverage|analysis|inspection)([[:space:][:punct:]]|$))/) return 1
         if (text ~ /^[^.!?]+ is (printed|shown|displayed|logged) /) return 0
-        if (text !~ /^(i |we )/ && text !~ / (diff|scope|patch|(remaining|changed|other|the|all) files?)([[:space:][:punct:]]|$)/) return 0
+        if (text ~ /^one thing (i|we) (did not|didn\047t) verify:/) return 1
+        # An unnamed reviewer must describe a review action and its scope.
+        # A verb like "save" describes the program even when its object is "the file".
+        if (text !~ /^(i |we )/) {
+          object = text
+          if (!sub(/^(skipped|skipping|refused|omitted|ignored|unreviewed|unverified) /, "", object) &&
+              !sub(/^(could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) (inspect|review|check|verify|read|assess|cover|complete|finish|perform|run|access|analyze) /, "", object)) return 0
+          return object ~ /(^| )(diff|scope|patch|review|files?)([[:space:][:punct:]]|$)/
+        }
       } else if (text ~ /^incomplete[[:space:]]/) return 1
       return text ~ /^((i|we) (was |were )?)?(skipped|skipping|refused|omitted|ignored|unreviewed|unverified|could not|cannot|unable to|did not|failed to|couldn\047t|didn\047t) /
     }
