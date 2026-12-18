@@ -41,6 +41,7 @@ EOF
 }
 
 say() { printf '%s\n' "$*"; }
+detail() { [ "${wizard:-no}" = yes ] || say "$@"; }
 die() {
   printf 'setup: %s\n' "$*" >&2
   [ -z "$recovery" ] || printf '%s\n' "$recovery" >&2
@@ -188,16 +189,21 @@ rules_observed=unknown
 command_status=pending
 files_status=pending
 
+capability_report() {
+  local result=failed
+  [ "$1" != 0 ] || result=success
+  shift
+  [ "$rules_status" != verified ] || rules_observed=on
+  printf '%s\n' "$@" "installation=$installation_status" "first_check=$first_status" \
+    "pre_commit=$hook_status" "command_guardrails=$command_status" "protected_files=$files_status" \
+    "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported \
+    "required_checks_observed=$rules_observed" "dependabot_observed=$dependabot_observed" "result=$result"
+}
+
 report_setup() {
-  local status=$1 result=failed
+  local status=$1
   if [ "$capabilities" = yes ]; then
-    [ "$status" != 0 ] || result=success
-    [ "$rules_status" != verified ] || rules_observed=on
-    printf '%s\n' "${capability_header[@]}" "installation=$installation_status" "first_check=$first_status" \
-      "pre_commit=$hook_status" "command_guardrails=$command_status" "protected_files=$files_status" \
-      "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported \
-      "required_checks_observed=$rules_observed" "dependabot_observed=$dependabot_observed" "result=$result" >&3 ||
-      status=1
+    capability_report "$status" "${capability_header[@]}" >&3 || status=1
   fi
   [ -z "$fetched_dir" ] || rm -rf "$fetched_dir"
   exit "$status"
@@ -375,7 +381,7 @@ has_protections() {
 }
 
 set_required_checks() {
-  [ "$required_checks" = yes ] || { say "Branch protection unchanged and unverified."; return 0; }
+  [ "$required_checks" = yes ] || { detail "Branch protection unchanged and unverified."; return 0; }
   local default_branch rulesets required
   default_branch=$(gh api 'repos/{owner}/{repo}' --jq .default_branch) || die "Cannot determine the default branch."
   [ -n "$default_branch" ] || die "No default branch."
@@ -437,7 +443,7 @@ EOF
 set_dependabot() {
   local endpoint
   if [ "$dependabot" = no ]; then
-    say "Dependabot settings unchanged. To disable an existing protection, get approval first, then turn it off in the repository's Settings under Code security."
+    detail "Dependabot settings unchanged. To disable an existing protection, get approval first, then turn it off in the repository's Settings under Code security."
     return 0
   fi
   for endpoint in vulnerability-alerts automated-security-fixes; do
@@ -962,7 +968,7 @@ apply_choices() {
     git config core.hooksPath .githooks && [ "$(git config --get core.hooksPath)" = .githooks ] ||
       die "Cannot activate .githooks in this clone."
   fi
-  agent_trust
+  [ "$wizard" = yes ] || agent_trust
   local previous_language
   previous_language=$(current_language)
   set_language
@@ -1048,9 +1054,9 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
   if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings. Check admin access and retry --verify."
-  elif [ "$state" = on ]; then dependabot_status=verified; say "Dependabot alerts and security updates: on."
+  elif [ "$state" = on ]; then dependabot_status=verified; detail "Dependabot alerts and security updates: on."
   elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
-  else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
+  else detail "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
   case "$state" in on|alerts|off) dependabot_observed=$state ;; esac
   [ -z "$problems" ] || die "the harness check found problems:$problems"
   installation_status=verified
@@ -1061,7 +1067,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   fi
   [ "$required_checks" != no ] || rules_status=disabled
   [ "$dependabot" != no ] || dependabot_status=disabled
-  say "Verified: the harness is installed intact, and bash scripts/check passes."
+  detail "Verified: the harness is installed intact, and bash scripts/check passes."
 }
 
 # --- Modes -----------------------------------------------------------------------------
@@ -1164,7 +1170,7 @@ run_wizard() {
 }
 
 install_release() {
-  local commit skill
+  local commit skill file_mode hash stage file
   local exclude=(':(exclude)README.md')
   for skill in grill retro maintain; do
     selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
@@ -1174,8 +1180,8 @@ install_release() {
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xf -) &&
     git add -A >/dev/null 2>&1 || die "Could not install $release in the empty clone."
   # Preserve hook modes on filesystems where Git cannot infer them.
-  while read -r mode hash stage file; do
-    [ "$mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable."
+  while read -r file_mode hash stage file; do
+    [ "$file_mode" != 100755 ] || git update-index --chmod=+x -- "$file" || die "Cannot mark $file executable."
   done < <(git -C "$template_dir" ls-files -s)
   printf '%s\n' "$commit" > .github/harness-version || die "Cannot record the release."
   save_selection
@@ -1349,6 +1355,20 @@ EOF
 }
 
 finish() {
+  if [ "$wizard" = yes ]; then
+    local request=rerun
+    [ "$mode" != new ] || request=new
+    say ""
+    capability_report 0 schema=2 risk_assessment=pending |
+      node "$template_dir/.github/setup-outcome.cjs" "$request" "$agents" 0 ||
+      die "Run bash scripts/setup --verify to inspect the installation."
+    say ""
+    say "Review the project hook in /hooks for each selected agent."
+    [ "$agents" = claude ] || say "In Codex, approve the hook again if its definition changes."
+    say "For verification and full trust instructions, run bash scripts/setup --verify."
+    say "To change your choices, run bash scripts/setup."
+    return
+  fi
   say ""
   say "Done. Next:"
   say "  - To change a choice, run: bash scripts/setup"
