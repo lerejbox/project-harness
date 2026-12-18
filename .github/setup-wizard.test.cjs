@@ -98,3 +98,18 @@ test('choosing a language after Decide later offers the same defaults as first s
   assert.match(edited.stdout, /^skills=none$/m)
   assert.match(edited.stdout, /^reviewer_claude=session$/m)
 })
+
+test('invalid answers retry only the current prompt and never imply approval', () => {
+  const start = ['', 'Keep notes.', '9', '2', '0', '', '', '', 'yes please']
+  for (const end of [[], [''], ['no', 'yes'], ['/quit', 'yes']]) {
+    const r = choose([...start, ...end])
+    assert.equal(r.status, 2, r.stderr)
+    assert.equal(r.stdout, '')
+    assert.match(r.stderr, /Choose one of the numbers/)
+    assert.match(r.stderr, /Enter numbers separated/)
+    assert.equal(r.stderr.match(/Review your choices/g).length, 1)
+  }
+  const confirmed = choose([...start, 'yes'])
+  assert.equal(confirmed.status, 0, confirmed.stderr)
+  assert.equal(confirmed.stdout.match(/^agents=codex$/gm).length, 1)
+})
