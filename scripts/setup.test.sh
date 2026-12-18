@@ -317,6 +317,18 @@ JS
     if grep -q dispatches "$GH_LOG"; then exit 1; fi
     if [ "$project" = tsmissing ]; then [ ! -e AGENTS.md ]; else git rev-parse --verify HEAD >/dev/null; fi
   done
+
+  # A successful package command without a usable checker cannot prove a cycle rule.
+  empty_clone tsboundary
+  cd "$work/tsboundary"
+  : > "$GH_LOG"
+  policy='{"languages":["typescript"],"commit":false,"features":{"format":false,"lint":false,"types":false,"tests":false},"boundaries":["typescript"]}'
+  if install_ts v9.8.7 >"$work/ts-output" 2>&1; then exit 1; fi
+  grep -Fq 'cannot prove the cycle rule' "$work/ts-output"
+  grep -qx result=failed "$work/ts-status"
+  if git rev-parse --verify HEAD >/dev/null 2>&1 || grep -q dispatches "$GH_LOG"; then exit 1; fi
+  refs=$(git ls-remote origin)
+  [ -z "$refs" ]
 )
 [ "$?" = 0 ] || fail "selective TypeScript install, rerun or failure handling"
 
