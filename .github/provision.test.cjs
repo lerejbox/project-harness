@@ -845,6 +845,23 @@ test('verification accepts TypeScript known cycles without trusting edited JavaS
   assert.match(verify(dir).stderr,/\.dependency-cruiser\.cjs/)
 })
 
+test('first boundary opt-in for an existing application uses its one top-level Python package',t=>{
+  const {dir,apply,read}=fixture(t)
+  const selected={...policy(['python']),boundaries:['python']}
+  apply(policy(['python'],'format'))
+  for (const name of ['ledger','vendor','tests']) {
+    fs.mkdirSync(path.join(dir,name))
+    fs.writeFileSync(path.join(dir,name,'__init__.py'),'')
+  }
+  apply(selected)
+  const config=read('.importlinter')
+  assert.match(config,/^root_package = ledger$/m)
+  assert.match(config,/^ancestors = ledger$/m)
+  apply(selected)
+  assert.equal(read('.importlinter'),config)
+  assert.equal(verify(dir).status,0)
+})
+
 test('a renamed Python package can add both example contracts without changing the cycle rule',t=>{
   const {dir,apply,read}=fixture(t)
   const selected={...policy(['python']),boundaries:['python']}

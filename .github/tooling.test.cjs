@@ -656,6 +656,7 @@ test('boundaries use native results and report missed files and violations',t=>{
   assert.match(py('commit',lint.replace('KEPT','BROKEN')).stderr,/python boundaries: execution failed/)
   const flat=boundaryCLI(t,'python',['a.py'])
   assert.match(flat('commit',lint).stderr,/coverage/)
+  assert.match(flat('commit',lint).stderr,/one top-level package.*__init__\.py.*root_package.*ancestors/)
 })
 
 test('boundaries prove a clean pair then a specific cycle, never an arbitrary error',t=>{
