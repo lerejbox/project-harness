@@ -194,6 +194,7 @@ codex_review() {
 
 review_md="$(git rev-parse --show-toplevel)/REVIEW.md"
 [ -f "$review_md" ] || stop "REVIEW.md is missing from the repository root, so the review has no scope. Restore it from the template."
+grep -q '[^[:space:]]' "$review_md" || stop "REVIEW.md is empty or unreadable."
 before=$(state) || stop "could not inspect the working tree."
 [[ $before != *$'\n'* ]] || stop "review requires a clean working tree. Preserve pending work before reviewing."
 range="$base...$before"
