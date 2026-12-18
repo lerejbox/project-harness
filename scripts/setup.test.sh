@@ -1306,6 +1306,19 @@ out=$(cd "$work/interactive" && printf '\n' | bash "$setup" 2>&1)
 out=$(cd "$work/interactive" && printf '\n' | bash "$setup" --push no 2>&1)
 [[ "$out" == *"Choose [existing]:"*"Project name"* ]] ||
   fail "setup --push no did not offer adoption by default: $out"
+out=$(cd "$work/interactive" && printf '\n' | bash "$setup" --name Demo 2>&1)
+[[ "$out" == *"Choose [existing]:"*"One sentence:"* && "$out" != *"Project name"* ]] ||
+  fail "setup --name did not offer adoption and keep the project name: $out"
+out=$(cd "$work/interactive" && printf '\n' | bash "$setup" --description Demo 2>&1)
+[[ "$out" == *"Choose [existing]:"*"Project name"* ]] ||
+  fail "setup --description did not offer adoption: $out"
+for flag in --new --release; do
+  args=("$flag")
+  [ "$flag" != --release ] || args+=(v9.8.7)
+  out=$(cd "$work/interactive" && bash "$setup" "${args[@]}" --name Demo </dev/null 2>&1)
+  [[ "$out" == *"empty clone"* && "$out" != *"Choose [existing]:"* ]] ||
+    fail "$flag did not require an empty clone: $out"
+done
 
 adopt() { # name, then any extra flags
   local name=$1
