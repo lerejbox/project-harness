@@ -74,6 +74,9 @@ REPORT
   check 'missing description' 'app.py:1 (important):   ' format
   check 'missing canonical description' 'app.py:1 — important — ' format
   check 'mentions incomplete' 'app.py:1 — important — INCOMPLETE entries lose data.' '1 finding'
+  check 'incomplete finding description' 'app.py:1 (important): INCOMPLETE: I could not inspect the remaining files.' incomplete
+  check 'incomplete canonical description' "$one"$'\napp.py:1 — nit — INCOMPLETE' incomplete
+  check 'quoted marker in a description' 'app.py:1 (nit): printing INCOMPLETE: loses the error.' '1 finding'
   check 'same line contradiction' '(none) app.py:1 (nit): lost item.' contradictory
   check 'incomplete with marker' $'INCOMPLETE: missing files.\n(none)' incomplete
   check 'punctuated incomplete' 'INCOMPLETE. app.py:1 (nit): bug' incomplete
