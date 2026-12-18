@@ -92,6 +92,13 @@ check_reports() {
     check 'missing coverage in a finding' "$prefix Could not inspect remaining files." incomplete
     check 'explicit refusal in a finding' "$prefix I skipped the rest of the review." incomplete
     check 'description of program failure' "$prefix Cannot save a new draft when offline." '1 finding'
+    check 'review action in the product' "$prefix Cannot review saved drafts when offline." '1 finding'
+    check 'review scope after a marker' "$prefix INCOMPLETE review: I could not inspect the remaining files." incomplete
+    check 'explicit coverage statement' "$prefix I was unable to inspect the diff." incomplete
+    check 'coverage statement after the finding' "$prefix Missing field. I skipped the rest of the review." incomplete
+    check 'only a clean marker' "$prefix (none)" contradictory
+    check 'finding followed by a clean summary' "$prefix Missing field. No findings." contradictory
+    check 'truncated finding body' "$prefix ..." format
   done
   check 'incomplete finding description' 'app.py:1 (important): INCOMPLETE: I could not inspect the remaining files.' incomplete
   check 'incomplete canonical description' "$one"$'\napp.py:1 — nit — INCOMPLETE' incomplete
