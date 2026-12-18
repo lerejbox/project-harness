@@ -204,6 +204,25 @@ test('oversized boundary graphs fail explicitly without splitting the graph',t=>
   assert.match(result.stderr,/typescript boundaries: .*command line.*too long/)
 })
 
+test('oversized pytest inputs collect and run one complete suite',t=>{
+  const files=longPaths('_test.py')
+  const {dir,put}=project(t,choices(['python'],'tests'),[...files,'pyproject.toml','uv.lock'])
+  put('inert.cjs',`
+    require('node:child_process').spawnSync=(_,args)=>{
+      if(args.includes('-c')) return {status:0,stdout:'["9.2.0",["9.2.0"]]'}
+      if(args.join(' ').length>32000) return {status:null,error:{code:'E2BIG'}}
+      const file=args.find(a=>a.startsWith('@')).slice(1)
+      const paths=require('node:fs').readFileSync(file,'utf8').trimEnd().split('\\n')
+      console.log(JSON.stringify([args.includes('--collect-only'),paths]))
+      return {status:0,stdout:paths.map(f=>f+'::test_ok').join('\\n')}
+    }
+  `)
+  const output=execFileSync(process.execPath,['--require',path.join(dir,'inert.cjs'),
+    path.join(__dirname,'tooling.cjs'),'commit'],{cwd:dir,encoding:'utf8'})
+  const expected=files.map(f=>'./'+f)
+  assert.deepEqual(output.trim().split(/\r?\n/).map(line=>JSON.parse(line)),[[true,expected],[false,expected]])
+})
+
 test('Prettier shares startup across files while checking ignore rules and the selected config',t=>{
   const files=Array.from({length:12},(_,i)=>'src/file '+i+'.ts')
   const {dir,put,git}=project(t,choices(['typescript'],'format'),files)
