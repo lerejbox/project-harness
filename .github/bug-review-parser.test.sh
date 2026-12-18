@@ -53,6 +53,7 @@ REPORT
   one='src/My File.ts:12 — important — missing guard.'
   check 'canonical' "$one" '1 finding'
   check 'Windows drive location' 'C:\repo\app.py:1 — important — missing guard.' '1 finding'
+  check 'space in absolute Windows path' 'C:\Users\Jane Doe\app.py:1 — important — missing guard.' '1 finding'
   check 'Windows drive with forward slashes' 'c:/repo/app.py:1 (nit): missing guard.' '1 finding'
   check 'prose before a colon' 'Notice:app.py:1 — nit — missing guard.' format
   check 'mixed layouts' "$one"$'\n\n- `app.py:3` (pre_existing): missing key.' '2 findings'
