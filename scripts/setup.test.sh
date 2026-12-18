@@ -360,6 +360,28 @@ if [ ! -w "$doors" ]; then
 fi
 chmod u+w "$doors" || exit 1
 
+# A failed rename must leave the original available for a retry.
+mkdir "$work/no-rename" || exit 1
+cat > "$work/no-rename/mv" <<'STUB' || exit 1
+#!/usr/bin/env bash
+[ "${!#}" != docs/agents/one-way-doors.md ] || exit 1
+exec "$REAL_MV" "$@"
+STUB
+chmod +x "$work/no-rename/mv" || exit 1
+out=$(cd "$repo" && REAL_MV=$(command -v mv) PATH="$work/no-rename:$PATH" bash scripts/setup --one-way-doors "Change the list" --yes 2>&1 </dev/null) &&
+  fail "setup reported success after the door update failed"
+grep -Fq 'Cannot write docs/agents/one-way-doors.md' <<< "$out" && cmp -s "$work/generated" "$doors" ||
+  fail "failed door update lost the original or omitted the reason: $out"
+
+# A literal door called "none" can be updated and kept until explicit removal.
+chmod 600 "$doors" || exit 1
+permissions=$(LC_ALL=C ls -ld "$doors" | cut -c1-10)
+out=$(cd "$repo" && umask 022 && bash scripts/setup --one-way-doors 'none;' --yes 2>&1 </dev/null) ||
+  fail "setup could not save a door named none: $out"
+[ "$(LC_ALL=C ls -ld "$doors" | cut -c1-10)" = "$permissions" ] || fail "updating doors changed permissions"
+out=$(cd "$repo" && bash scripts/setup --yes 2>&1 </dev/null) || fail "accepting the literal door failed: $out"
+grep -Fxq -- '- none' "$doors" || fail "accepting the saved door named none removed it"
+
 (cd "$repo" && bash scripts/setup --auto-merge no --one-way-doors none --yes >/dev/null 2>&1) || fail "rerunning setup to turn auto-merge off failed"
 [ -f "$repo/.github/optional/auto-merge.yml" ] && [ ! -f "$repo/.github/workflows/auto-merge.yml" ] \
   || fail "auto-merge off did not move the workflow back"
