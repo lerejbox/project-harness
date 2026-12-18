@@ -141,8 +141,13 @@ function check(dir,stage,run) {
     }
     if (feature === 'tests' && paths.length && !files.length) throw Error(label+': add a discoverable test file.')
     const args = revision ? [revision] : []
-    if (stage!=='boundaries' && git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...paths,config,...extras,...manifests))
-      throw Error(label+': resolve unstaged or mismatched inputs before checking.')
+    if (stage !== 'boundaries') {
+      const inputs = [...paths,config,...extras,...manifests]
+      for (const batch of feature === 'format' ? batches(inputs) : [inputs]) {
+        if (git('--literal-pathspecs','diff','--name-only','-z',...args,'--',...batch))
+          throw Error(label+': resolve unstaged or mismatched inputs before checking.')
+      }
+    }
     let result
     try { result = run({lang,feature,packages,config,files}) }
     catch (error) {
