@@ -58,7 +58,7 @@ test('one approval produces an explicit, editable plan for a new project', () =>
 })
 
 test('owners see what protections do before confirming new or saved choices', () => {
-  const saved = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex', '',
+  const saved = ['reconfigure', 'v9.8.7', 'Notes', 'Keep notes.', 'main', 'codex', 'none',
     'yes', 'yes', 'no', 'none', JSON.stringify({languages: [], features: {}, commit: false}), '', 'session']
   for (const r of [choose(['', 'Keep notes.', '2', '', '4', '', 'no']), choose(['no'], saved)]) {
     assert.equal(r.status, 2, r.stderr)
