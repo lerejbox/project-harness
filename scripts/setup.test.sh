@@ -198,6 +198,10 @@ echo '# another installer revision' >> "$work/different"
 out=$(setup="$work/different" new_project mismatched) && fail "accepted a different installer"
 grep -q 'installer differs' <<< "$out" && [ ! -e "$work/mismatched/AGENTS.md" ] ||
   fail "installer mismatch reached project files or lacked a diagnosis"
+out=$(GIT_COMMITTER_NAME='' new_project noidentity --required-checks no --dependabot no) &&
+  fail "continued without a committer identity"
+grep -q 'Git identity' <<< "$out" && [ ! -e "$work/noidentity/AGENTS.md" ] ||
+  fail "Git identity failure left project files or no guidance"
 empty_clone unavailable
 out=$(cd "$work/unavailable" && bash "$setup" --new --release v9.8.6 --yes 2>&1) && fail "accepted unavailable tag"
 grep -q 'could not fetch' <<< "$out" && [ ! -e "$work/unavailable/AGENTS.md" ] ||
