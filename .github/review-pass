@@ -43,7 +43,7 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
   const standalone = mode === 'standalone'
   requireThat((standalone || mode === 'finish') && (standalone && issue === '-' || /^[1-9]\d*$/.test(issue)) &&
     ['claude', 'codex'].includes(provider) && ['Lightweight', 'Comprehensive'].includes(level) &&
-    author?.trim() && (standalone || /^origin\/.+/.test(ref)), 'invalid review reservation.')
+    author?.trim() && author === author.trim() && (standalone || /^origin\/.+/.test(ref)), 'invalid review reservation.')
   const start = pin(head, base, ref)
   requireThat(standalone || start === base, 'merge the base before Finish.')
   requireThat(git('rev-parse', start + '^{tree}') !== git('rev-parse', head + '^{tree}'), 'empty review.')
@@ -103,9 +103,17 @@ const axes = ['Issue', 'Standards', 'Bug']
 const text = value => typeof value === 'string' && value.trim().length > 0
 const input = () => parse(fs.readFileSync(0))
 
+const identity = ['id', 'range', 'axis', 'reviewer']
+
+function only(value, fields) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).every(key => fields.includes(key))
+}
+
 function identify(pass, report, axis) {
   requireThat(report.id === pass.id && report.range === pass.range && report.axis === axis &&
-    text(report.reviewer) && report.reviewer !== pass.author, 'wrong range, assignment or reviewer for ' + axis)
+    text(report.reviewer) && report.reviewer === report.reviewer.trim() && report.reviewer !== pass.author,
+    'wrong range, assignment or reviewer for ' + axis)
 }
 
 function section(result, axis) {
@@ -123,7 +131,8 @@ function section(result, axis) {
 function classify(pass, report) {
   requireThat(pass.level === 'Lightweight', 'combined review was not scheduled.')
   identify(pass, report, 'Combined')
-  requireThat(['Lightweight', 'Comprehensive', 'uncertain'].includes(report.level) && text(report.reason),
+  requireThat(only(report, [...identity, 'level', 'reason', 'sections']) && only(report.sections, axes) &&
+    ['Lightweight', 'Comprehensive', 'uncertain'].includes(report.level) && text(report.reason),
     'missing level decision.')
   for (const axis of axes) section(report.sections[axis], axis)
   return report.level === 'Lightweight' ? 'Lightweight' : 'Comprehensive'
