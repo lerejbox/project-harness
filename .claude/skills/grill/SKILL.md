@@ -34,6 +34,6 @@ Sharpen the project's language as you go:
 - **Test with concrete scenarios.** Invent edge cases that force the user to be precise about the boundaries between concepts.
 - **Check the code agrees.** When the user states how something works and the code says otherwise, surface it: "Your code cancels whole Orders, but you said partial cancellation is possible. Which is right?"
 
-Write each term and decision down the moment it settles: terms and ADRs as `docs/agents/domain.md` describes, and each decision into the issue's body.
+Write each term and decision down the moment it settles: terms and ADRs as `docs/agents/domain.md` describes, and each decision in the [local draft](../../../docs/agents/issue-tracker.md#local-drafts).
 
 The session is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Then ask the user to confirm the shared understanding before acting on it.

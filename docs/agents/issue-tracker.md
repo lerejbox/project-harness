@@ -2,6 +2,40 @@
 
 This repo's work lives in GitHub issues, through the `gh` CLI (2.94 or later). `gh <command> --help` has the syntax. This file holds only this repo's conventions and the traps `--help` won't warn you about.
 
+## Local drafts
+
+On planning, preview feedback or resumption run `node .github/issue-drafts.cjs list` from the project root. It rebuilds `INDEX.md` under `issue-drafts/` in the directory printed by `git rev-parse --path-format=absolute --git-common-dir`. Linked worktrees share this catalog. Separate clones do not. Open matching drafts before continuing. Treat each as the planning issue.
+
+### Capture
+
+At the first checkable to-do, delegate local capture to one background writer for the discussion. Continue talking. Relay corrections in order, confirm pickup and verify the saved drafts and index. If delegation fails or is unavailable, reconcile outstanding edits and capture directly.
+
+Use [Writing an issue](#writing-an-issue) and the matching template. Keep one slug per problem. Include acceptance checks and dependencies. Replace superseded decisions, mark proposals and separate open questions. Keep private notes and local metadata outside the issue text.
+
+Pipe the title, a blank line and the complete Markdown body as UTF-8 to `node .github/issue-drafts.cjs save SLUG new`. Use lowercase letters, digits and hyphens starting with a letter. For updates replace `new` with the revision printed by `list` before reading. Use the command for every edit. On a conflict reload and reconcile. Verify each active problem has one link and the intended contents.
+
+### Publish
+
+Discussion and preview approval stay local. Publish only scope the user finalized and asked to implement, or explicitly asked to file earlier. Separate workflows that already require filing during implementation, maintenance or an approved retrospective keep their own triggers.
+
+1. Pause writers and verify outstanding saves. Compare the entire catalog with the latest discussion, including omissions, reversals, withdrawals and dependent changes. Hold disputed drafts locally.
+2. For each approved draft confirm the GitHub owner and repository. Search for matches by problem, including earlier attempts. For a match read the live issue including `updatedAt`. Merge partial changes into its full title and body, preserving unrelated work and evidence. Save that complete revision.
+3. Immediately before **each** write recheck the target, live state, intended text and revision against the latest user decisions. Repeat reconciliation if anything changed. Run one command below with that revision. Use the template label and append `,harness` for harness work.
+
+```sh
+node .github/issue-drafts.cjs publish SLUG REV OWNER/REPO new LABELS
+node .github/issue-drafts.cjs publish SLUG REV OWNER/REPO NUMBER UPDATED_AT
+node .github/issue-drafts.cjs publish SLUG REV OWNER/REPO NUMBER verify
+```
+
+The last form only reads GitHub. Each successful command verifies the open issue URL, title and complete body, removes that revision and rebuilds the index. The last draft leaves no catalog unless other files remain. Check labels, assignments and dependencies separately. Report the verified URLs. Begin implementation only on request from the live issue.
+
+### Recovery
+
+On error report what remains. Run `list` and inspect GitHub before retrying. Use `verify` for a matching write. A `.pending` file blocks a second creation after an uncertain result. Remove it manually only after confirming no issue was created. Reconcile conflicting edits with the owner. GitHub can change between the last read and the edit.
+
+If the lock directory `issue-drafts.lock` beside the catalog exists, wait for the command to finish. Remove an abandoned lock only after confirming no command is active across worktrees. Recover any `SLUG.md.tmp` contents before removing that temporary file. Run `list` to rebuild the generated index after interruption.
+
 ## Units of work
 
 - **Issue:** one problem. It is worked in one session and lands in one pull request.
