@@ -104,7 +104,8 @@ function section(result, axis) {
   const skipped = result?.status === 'skipped' && text(result.scope) && text(result.refusal)
   requireThat((complete || skipped) && Array.isArray(result.findings), 'incomplete ' + axis + ' report.')
   for (const item of result.findings) {
-    requireThat(text(item.file) && Number.isSafeInteger(item.line) && item.line > 0 && text(item.description),
+    requireThat(text(item.file) && Number.isSafeInteger(item.line) && item.line > 0 && text(item.description) &&
+      (item.endLine === undefined || Number.isSafeInteger(item.endLine) && item.endLine >= item.line),
       'invalid finding in ' + axis)
     if (axis === 'Bug') requireThat(['important', 'pre_existing', 'nit'].includes(item.severity), 'invalid severity.')
   }
@@ -219,7 +220,7 @@ function plan(pass, decisions) {
     }
     requireThat(paths.includes(item.file) && text(choice.reproduction) && Array.isArray(choice.tests) &&
       choice.tests.length && choice.tests.every(testPath), 'verify the finding and name its regression tests for ' + key)
-    fixes.push({key, file: item.file, line: item.line, tests: choice.tests})
+    fixes.push({key, file: item.file, line: item.line, end: item.endLine ?? item.line, tests: choice.tests})
   }
   write(path.join(pass.dir, 'plan'), {evidence, decisions, fixes})
   console.log(fixes.length ? 'repair' : 'reviewed')
@@ -252,9 +253,12 @@ function locations(head, commit, file, fixes) {
   for (const [, start, count = '1'] of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+/gm)) {
     const first = Number(start)
     const last = count === '0' ? first + 1 : first + Number(count) - 1
-    const matches = fixes.filter(fix => fix.file === file && fix.line >= first && fix.line <= last)
-    const named = new Set(matches.map(fix => fix.line))
-    requireThat(named.size >= Math.max(1, Number(count)), 'outside reported locations: ' + file)
+    const matches = fixes.filter(fix => fix.file === file && fix.end >= first && fix.line <= last)
+    // An insertion borders two lines. A replacement must cover every line it removes.
+    requireThat(matches.length, 'outside reported locations: ' + file)
+    for (let line = first; line < first + Number(count); line++) {
+      requireThat(matches.some(fix => fix.line <= line && line <= fix.end), 'outside reported locations: ' + file)
+    }
     for (const fix of matches) covered.add(fix.key)
   }
   requireThat(covered.size, 'no text repair in ' + file)
