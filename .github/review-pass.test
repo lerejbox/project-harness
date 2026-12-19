@@ -617,3 +617,16 @@ test('A current combined report cannot include a section from another review', (
   }
   assert.equal(call('combined', report('Combined', combined)), 'Lightweight')
 })
+
+test('Publication requires the original regression receipt after sealing', () => {
+  const repo = startRepair()
+  regression(repo)
+  const red = repo.git('rev-parse', 'HEAD')
+  repo.edit('app', 'module.exports = "once"\n')
+  const final = repo.commit('repair', 'green')
+  repo.call('seal', proofOfRepair, 0, final)
+  const common = repo.git('rev-parse', '--path-format=absolute', '--git-common-dir')
+  const dir = fs.readdirSync(common).find(name => name.startsWith('review-rounds-'))
+  fs.unlinkSync(path.join(common, dir, 'run-' + red))
+  assert.match(repo.call('publish', null, 3), /missing regression run/)
+})
