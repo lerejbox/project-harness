@@ -32,8 +32,8 @@ New project
   Choose Python, TypeScript, both or Decide later (default). Pre-commit
   and required checks start on. Dependabot starts off.
   At review, enter A for Advanced. Module boundary checks and running
-  language checks before commits start off. Reviewers inherit your session
-  model and effort unless you override them here.
+  language checks before commits start off. Standards and Issue reviewers
+  inherit your session model and effort unless you override them here.
   Type yes to install, push one commit and wait for Check. Enter cancels.
 
 Installed project
@@ -41,7 +41,8 @@ Installed project
                                Review file changes before committing.
   bash scripts/setup --verify  Check the installation using saved settings.
   Both fetch the recorded release. Reruns keep the tag and skills.
-  Fixed language presets use individual prompts instead of the wizard.
+  Fixed presets keep their language checks. Use Advanced to change
+  reviewer settings and one-way doors.
 
 Scripted setup
   Any choice flag below or --yes skips the wizard and final confirmation.
@@ -54,6 +55,7 @@ Scripted setup
   --skills LIST                Comma-separated grill,retro,maintain or none (default)
   --reviewer provider=session  Inherit session settings (default)
   --reviewer provider=model:effort  Set once per selected provider (claude or codex)
+                               Applies only to Standards and Issue reviews.
   --language python|typescript|other  Fixed preset or skip tools (other, default)
   --tooling-policy JSON        Complete policy instead of --language. See
                                .github/tooling.json in a wizard installation.
@@ -65,6 +67,7 @@ Scripted setup
   --one-way-doors TEXT         Quote irreversible changes separated by ";"
                                or use none (default).
   --auto-merge no              Automatic merging is unsupported for releases.
+                               The optional workflow is for legacy adoption only.
   --command-guardrails yes     Required for releases
   --protected-files yes        Required for releases
 
@@ -1149,10 +1152,13 @@ ask_choices() {
   else
     choose language "Language (installs a formatter, linter, type checker and test runner):" other python typescript other
   fi
-  choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
-    "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
-  if [ "$auto_merge" = yes ] && { [ "$mode" = new ] || [ -n "$release" ]; }; then
-    die "Automatic merging needs an independent risk assessment on every pull request. Use --auto-merge no until that check is available."
+  if [ "$mode" = new ] || [ -n "$release" ]; then
+    auto_merge=${auto_merge:-no}
+    [ "$auto_merge" = no ] ||
+      die "Automatic merging needs an independent risk assessment on every pull request. Use --auto-merge no until that check is available."
+  else
+    choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
+      "$([ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
   fi
   ask_one_way_doors
   choose required_checks "Protect the default branch with a PR, Check and Harness, block force pushes and deletion, and allow pull_request_target for harness.yml in public repos?" yes yes no
