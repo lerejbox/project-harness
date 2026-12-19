@@ -1,0 +1,7 @@
+interface:
+  display_name: "Fast Path"
+  short_description: "Ship one change without local tests or review"
+  default_prompt: "Use $fast-path to ship this one change through merge."
+
+policy:
+  allow_implicit_invocation: false
