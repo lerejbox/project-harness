@@ -220,6 +220,7 @@ check_language_prerequisites() {
 template_dir=""
 fetched_dir=""
 setup_journal=""
+activated_here=no
 # The caller owns descriptor 3. Only fixed keys and enum values leave this channel.
 capabilities=no
 capability_header=(schema=1)
@@ -248,6 +249,11 @@ capability_report() {
 report_setup() {
   local status=$1
   if [ -n "$setup_journal" ]; then
+    if [ "$status" != 0 ] && [ "$activated_here" = yes ]; then
+      hook_status=pending
+      git config --local --fixed-value --unset core.hooksPath .githooks ||
+        say "Review core.hooksPath before retrying. Setup could not restore the previous hook setting." >&2
+    fi
     if [ "$status" = 0 ] || publish_edits --rollback; then
       rm -rf "${setup_journal%/*}" || say "Remove the temporary setup files in ${setup_journal%/*}." >&2
     else
@@ -1174,9 +1180,19 @@ ask_choices() {
 language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .github/harness-paths .claude/settings.json"
 
 activate_hooks() {
+  local previous
   if [ "$pre_commit" = yes ]; then
-    git config core.hooksPath .githooks && [ "$(git config --get core.hooksPath)" = .githooks ] ||
-      die "Cannot activate .githooks in this clone."
+    if [ -n "$setup_journal" ]; then
+      if previous=$(git config --get core.hooksPath); then
+        [ "$previous" = .githooks ] || die "Review the changed core.hooksPath before retrying."
+        return 0
+      else
+        [ "$?" = 1 ] || die "Cannot inspect core.hooksPath."
+      fi
+    fi
+    git config core.hooksPath .githooks || die "Cannot activate .githooks in this clone."
+    activated_here=yes
+    [ "$(git config --get core.hooksPath)" = .githooks ] || die "Cannot activate .githooks in this clone."
   fi
 }
 
