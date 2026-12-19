@@ -53,7 +53,7 @@ cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
   "pr view 7 --json headRefOid --jq .headRefOid") echo "$STUB_HEAD" ;;
-  "pr view 7 --json "*) echo "$STUB_PR" ;;
+  "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
   "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=$STUB_HEAD"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;

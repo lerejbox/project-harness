@@ -46,9 +46,9 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   const call = (command, data, status, ...args) =>
     run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
   const report = (axis, result) => ({id, range, axis, reviewer: axis + '-reader', ...result})
-  const watch = (pr, status = 0, bucket = 'pass') => run(bash,
+  const watch = (pr, status = 0, bucket = 'pass', env = {}) => run(bash,
     [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
-    {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket})
+    {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket, ...env})
   return {call, report, range, git, edit, commit, head, id, base, watch}
 }
 
@@ -437,4 +437,13 @@ test('A written claim cannot substitute for running the test on both commits', (
   const final = repo.commit('fix without recording the runs')
   assert.match(repo.call('seal', proofOfRepair, 3, final), /regression run/)
   repo.call('publish', null, 3)
+})
+
+test('The existing deadline also bounds the initial review and PR checks', () => {
+  const repo = fixture()
+  collect(repo, [])
+  repo.call('plan', {})
+  const out = repo.watch(live(repo), 3, 'pass', {WAIT_FOR_CHECKS_TIMEOUT_SECONDS: '4', STUB_DELAY: '3'})
+  assert.match(out, /time limit reached/)
+  repo.watch(live(repo), 3)
 })
