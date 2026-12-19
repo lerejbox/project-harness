@@ -282,6 +282,14 @@ fetch_template() {
 
 template_files() { git -C "$template_dir" ls-files | grep -vx "README.md"; }
 
+# Older tags used the same settings for source and installed projects.
+select_template_file() { # Sets the caller's local template_file without a subshell per file.
+  template_file="$template_dir/$1"
+  if [ "$1" = .claude/settings.json ] && [ -f "$template_dir/.github/installed-settings.json" ]; then
+    template_file="$template_dir/.github/installed-settings.json"
+  fi
+}
+
 # --- Editing files -------------------------------------------------------------------
 
 publish_edits() {
@@ -852,7 +860,7 @@ prove_boundaries() {
 }
 
 wire_catalogue() {
-  local file hash plan settings digest ci="" enabled
+  local file hash plan settings digest ci="" enabled template_file
   [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
   local receipt=.github/harness-configured before="$template_dir/.git/before-tooling"
   local inputs=($language_files .gitignore "$receipt" AGENTS.md)
@@ -873,7 +881,8 @@ wire_catalogue() {
           die "Review changes to $file before configuring tooling."
       done ;;
     "") for file in $language_files; do
-          cmp -s "$template_dir/$file" "$before/${file##*/}" || die "Review $file before configuring tooling."
+          select_template_file "$file"
+          cmp -s "$template_file" "$before/${file##*/}" || die "Review $file before configuring tooling."
         done ;;
     *) die "Review existing language checks before changing tool sets." ;;
   esac
@@ -996,13 +1005,12 @@ merge_settings() { # project file, template file
 }
 
 copy_template() {
-  local file lines line source_file
+  local file lines line template_file
   for file in $(template_files); do
-    source_file="$template_dir/$file"
-    if [ "$file" = .claude/settings.json ]; then source_file="$template_dir/.github/installed-settings.json"; fi
+    select_template_file "$file"
     if [ -e "$file" ]; then
       case "$file" in
-        .claude/settings.json) merge_settings "$file" "$source_file" ;;
+        .claude/settings.json) merge_settings "$file" "$template_file" ;;
         *) # the other mergeable files are line lists
           case " $mergeable " in *" $file "*) ;; *) continue ;; esac
           lines=$(cat "$template_dir/$file")
@@ -1014,7 +1022,7 @@ EOF
       continue
     fi
     mkdir -p "$(dirname "$file")"
-    cp "$source_file" "$file"
+    cp "$template_file" "$file"
     git add -- "$file"
     case "$(git -C "$template_dir" ls-files -s -- "$file")" in 100755*) git add --chmod=+x -- "$file" ;; esac
   done
@@ -1255,10 +1263,7 @@ verify() {
       esac
     fi
     target=$file
-    template_file="$template_dir/$file"
-    if [ "$file" = .claude/settings.json ] && [ -f "$template_dir/.github/installed-settings.json" ]; then
-      template_file="$template_dir/.github/installed-settings.json"
-    fi
+    select_template_file "$file"
     if [ -n "$project_config" ] && [ ! -f "$target" ]; then
       case "$file" in
         .agents/skills/*|.claude/skills/*)
