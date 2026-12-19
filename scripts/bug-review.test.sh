@@ -181,6 +181,13 @@ chmod +x "$work"/claude/claude "$work"/codex/codex "$work"/timer/sleep
 export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
 
 revision() {
+  # Give independent client scenarios distinct diffs on the same changed path.
+  local sample=app.py
+  if [ ! -e "$repo/$sample" ]; then sample=README.md; fi
+  if [ -f "$repo/$sample" ] && git -C "$repo" diff --quiet -- "$sample"; then
+    printf '\n# %s\n' "$1" >> "$repo/$sample" || exit 1
+    git -C "$repo" add -- "$sample" || exit 1
+  fi
   git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
 }
 

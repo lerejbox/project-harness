@@ -57,6 +57,7 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
   const record = {id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
   fs.mkdirSync(dir, {mode: 0o700})
   if (issue !== '-') write(path.join(common, 'review-issue-' + issue), record)
+  write(path.join(common, 'review-range-' + start + '-' + git('rev-parse', head + '^{tree}')), {id, head})
   write(path.join(common, 'review-head-' + head), {id, head})
   write(path.join(dir, 'reservation'), record)
   return id
