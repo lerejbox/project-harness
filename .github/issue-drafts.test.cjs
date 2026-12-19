@@ -16,6 +16,10 @@ function fixture(t) {
   function git(...args) {
     execFileSync('git', args, { cwd: root, stdio: 'pipe' })
   }
+  // Keep the test process and all its children in the disposable repository.
+  for (const key of Object.keys(process.env)) {
+    if (key.startsWith('GIT_')) delete process.env[key]
+  }
   git('init')
   git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-m', 'start')
   git('worktree', 'add', '--detach', 'linked')
