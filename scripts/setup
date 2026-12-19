@@ -28,21 +28,17 @@ New project
     curl -fsSL "https://raw.githubusercontent.com/lerejbox/project-harness/$tag/scripts/setup" -o "$installer" &&
     bash "$installer" --new --release "$tag"
 
-  Choose Claude Code, Codex or both. Optional skills start unchecked.
-  Choose Python, TypeScript, both or Decide later (default). Pre-commit
-  and required checks start on. Dependabot starts off.
-  At review, enter A for Advanced. Module boundary checks and running
-  language checks before commits start off. Standards and Issue reviewers
-  inherit your session model and effort unless you override them here.
-  Type yes to install, push one commit and wait for Check. Enter cancels.
+  Omit --new for the command menu. Choose skills, checks and protections.
+  Reviewers inherit the active session unless configured. Continue to
+  push the first commit to main, verify Check and start work on dev.
+  Ctrl+C exits before installation.
 
 Installed project
-  bash scripts/setup           Review saved choices and apply with yes.
-                               Review file changes before committing.
+  node .github/harness.cjs config       Review and change project settings.
+  node .github/harness.cjs doctor       Diagnose the current environment.
+  bash scripts/setup --resume           Finish an interrupted first push.
   bash scripts/setup --verify  Check the installation using saved settings.
-  Both fetch the recorded release. Reruns keep the tag and skills.
-  Fixed presets keep their language checks. Use Advanced to change
-  reviewer settings and one-way doors.
+  Older installations keep their recorded release and settings.
 
 Scripted setup
   Any choice flag below or --yes skips the wizard and final confirmation.
@@ -1181,7 +1177,7 @@ language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .
 
 activate_hooks() {
   local previous
-  if [ "$pre_commit" = yes ]; then
+  if [ "$pre_commit" = yes ] || [ -n "$project_config" ]; then
     if [ -n "$setup_journal" ]; then
       if previous=$(git config --get core.hooksPath); then
         [ "$previous" = .githooks ] || die "Review the changed core.hooksPath before retrying."
@@ -1245,13 +1241,25 @@ verify() {
   fi
   for file in $(template_files); do
     if [ -n "$release" ]; then
+      if [ -n "$project_config" ] && [ "$file" = .githooks/pre-commit ]; then
+        render_commit < "$template_dir/$file" | cmp -s - "$file" || die "Restore the commit hook."
+        render_push | cmp -s - .githooks/pre-push || die "Restore the push guard."
+        continue
+      fi
       case "$file" in
         .agents/skills/*|.claude/skills/*)
           local skill=${file#*/skills/}
-          selected_skill "${skill%%/*}" || continue ;;
+          [ -n "$project_config" ] || selected_skill "${skill%%/*}" || continue ;;
       esac
     fi
     target=$file
+    if [ -n "$project_config" ] && [ ! -f "$target" ]; then
+      case "$file" in
+        .agents/skills/*|.claude/skills/*)
+          local provider=${file%%/*}
+          target=".github/disabled-skills/${provider#.}-${file#*/skills/}" ;;
+      esac
+    fi
     [ "$file" = .github/optional/auto-merge.yml ] && [ -f .github/workflows/auto-merge.yml ] && target=.github/workflows/auto-merge.yml
     if [ ! -f "$target" ]; then
       problems="$problems
@@ -1297,7 +1305,7 @@ $lost"
 $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
   # Setup itself ends here, so during setup this is a warning, and setup --verify fails on it.
-  if [ "$(sed -n 3p AGENTS.md 2>/dev/null)" = "$description_placeholder" ]; then
+  if [ -z "$project_config" ] && [ "$(sed -n 3p AGENTS.md 2>/dev/null)" = "$description_placeholder" ]; then
     placeholder="AGENTS.md line 3 is still the placeholder $description_placeholder Replace it with one sentence on what the project is, or run: bash scripts/setup --description \"<one sentence>\""
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
@@ -1338,7 +1346,7 @@ selection_version() {
 
 selected_skill() {
   case "$1" in
-    grill|retro|maintain) [[ ",$skills," = *",$1,"* ]] ;;
+    grill|maintain) [[ ",$skills," = *",$1,"* ]] ;;
     *) return 0 ;;
   esac
 }
@@ -1516,10 +1524,11 @@ run_wizard() {
 install_release() {
   local commit skill
   local exclude=(':(exclude)README.md')
-  for skill in grill retro maintain; do
+  for skill in grill maintain; do
+    [ -z "$project_config" ] || continue
     selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
   done
-  plan_reviewers
+  if [ -z "$project_config" ]; then plan_reviewers; fi
   commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
   git -C "$template_dir" ls-files -s -- . "${exclude[@]}" > "$template_dir/.git/release-files" ||
     die "Cannot list the selected release files."
@@ -1530,8 +1539,9 @@ install_release() {
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xkf -) ||
     die "Could not prepare $release."
   printf '%s\n' "$commit" > .github/harness-version || die "Cannot record the release."
-  save_selection
+  if [ -z "$project_config" ]; then save_selection; fi
   apply_choices
+  if [ -n "$project_config" ]; then prepare_project; fi
   plan_installation
   # Store only the intended bytes in the clone's object database. Use release
   # modes even on Windows, where the filesystem cannot supply executable bits.
@@ -1549,7 +1559,11 @@ install_release() {
   (set -o pipefail
    (cd "$prepared" && tar -cf - -T "$planned") | tar -xkf -) ||
     die "Could not install $release. Preserve any files added to the clone before retrying."
-  activate_hooks
+  if [ -z "$project_config" ]; then
+    activate_hooks
+  else
+    node .github/auto-checks.cjs setup || die "Cannot prepare local checks. Nothing was pushed."
+  fi
   check_installation_files
   case "$language" in
     catalogue)
@@ -1566,6 +1580,7 @@ install_release() {
 plan_installation() {
   local file
   local generated=(.github/harness-version "$choices_file" "$reviewer_file")
+  if [ -n "$project_config" ]; then generated=(.github/harness-version "$choices_file" .github/harness-config.json); fi
   [ "$one_way_doors" = none ] || generated+=("$doors_file")
   [ "$language" = other ] || generated+=(.github/harness-configured)
   case "$language" in
@@ -1654,6 +1669,7 @@ first_check() {
 
 start_new_project() {
   local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
+  [ -z "$push" ] || [ "$push" = yes ] || die "New setup requires a first push. Remove --push no only when ready to publish."
   require_empty_clone
   require_empty_origin
   skills=${skills:-none}
@@ -1662,7 +1678,12 @@ start_new_project() {
   before_repo=true
   if ! $assume_yes && [ "$scripted" = no ]; then
     load_installer
-    run_wizard "$repo" "" "$branch"
+    if [ "$legacy" = yes ]; then
+      run_wizard "$repo" "" "$branch"
+    else
+      . "$template_dir/.github/onboarding.sh" || die "Choose a release with the project menu."
+      choose_project
+    fi
     check_hook_path
   fi
   ask_choices
@@ -1678,6 +1699,9 @@ start_new_project() {
   local planned="$template_dir/.git/planned" entries="$template_dir/.git/entries" prepared="$template_dir/.git/prepared" configured=""
   install_release
   stage_installation
+  if [ -n "$project_config" ]; then
+    bash .githooks/pre-commit || die "Initial commit checks failed. Nothing was pushed."
+  fi
   configure_repository
   check_installation_files
   say "Committing the initial project."
@@ -1692,12 +1716,17 @@ start_new_project() {
     [ -z "$missing" ] || die "The initial commit lacks $missing. Inspect Git ignore rules. Nothing was pushed."
     die "The initial commit differs from the installation plan. Inspect git status and the commit. Nothing was pushed."
   }
-  verify_reviewers "$agents" "$reviewer_plan"
+  if [ -z "$project_config" ]; then verify_reviewers "$agents" "$reviewer_plan"; fi
   [ "$(git rev-list --parents -1 "$sha")" = "$sha" ] && [ "$(git rev-parse "$sha^{tree}")" = "$configured" ] ||
     die "The commit changed the planned files. Inspect the initial commit. Nothing was pushed."
   check_installation_files
   require_destination
   require_empty_origin
+  if [ -n "$project_config" ]; then
+    git config --local harness.initial "$sha" &&
+      git config --local harness.destination "$(git remote get-url origin | git hash-object --stdin)" ||
+      die "Cannot save the setup recovery point."
+  fi
   git push -q --force-with-lease="refs/heads/$branch:" origin "$sha:refs/heads/$branch" >/dev/null 2>&1 ||
     die "Push unconfirmed. Check origin and write access before retrying. Check has not been dispatched."
   recovery="The initial push completed. Verify branch protection before accepting changes."
@@ -1705,6 +1734,10 @@ start_new_project() {
   confirm_first_push "$sha"
   git branch --set-upstream-to="origin/$branch" "$branch" >/dev/null || die "Cannot set the upstream branch."
   git remote set-head origin "$branch" || die "Cannot set the local origin HEAD."
+  if [ -n "$project_config" ]; then
+    complete_project "$sha"
+    return
+  fi
   first_check "$sha"
   set_required_checks
   recovery=""
@@ -1871,12 +1904,21 @@ check_hook_path() {
   esac
 }
 
-wizard=no scripted=no
+wizard=no scripted=no legacy=no project_config="" direct=no
 agents="" skills="" pre_commit="" requested_policy=""
 mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
+case "${1:-}" in
+  --protection-status|--enable-protection|--resume|--verify|"")
+    if [ -f .github/harness-config.json ]; then
+      . .github/onboarding.sh || die "Restore the installed project setup files."
+      installed_command "$@"
+      exit $?
+    fi ;;
+esac
 while [ $# -gt 0 ]; do
   case "$1" in
-    --new|--release|--capabilities|--capabilities=2) ;;
+    --new) direct=yes ;;
+    --legacy-prompts|--release|--capabilities|--capabilities=2) ;;
     *) scripted=yes ;;
   esac
   case "$1" in
@@ -1918,7 +1960,8 @@ while [ $# -gt 0 ]; do
     --one-way-doors) one_way_doors=${2:-}; shift ;;
     --required-checks) required_checks=${2:-}; shift ;;
     --dependabot) dependabot=${2:-}; shift ;;
-    --push) push=${2:-}; shift ;;
+    --legacy-prompts) legacy=yes ;;
+    --push) [ -z "$push" ] || die "Specify --push once."; push=${2:?choose yes or no}; shift ;;
     --yes) assume_yes=true ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;

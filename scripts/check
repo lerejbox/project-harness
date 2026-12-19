@@ -17,9 +17,9 @@ fi
 
 # Reserve these names for the harness. Each agent can have other skills of its own.
 for name in fast-path grill implement maintain release retro standards-review writing-for-agents; do
-  if [ -f .github/harness-choices ]; then
+  if [ -f .github/harness-choices ] && [ ! -f .github/harness-config.json ]; then
     case "$name" in
-      grill|retro|maintain)
+      grill|maintain)
         skills=$(sed -n 's/^skills=//p' .github/harness-choices)
         if [[ ",$skills," != *",$name,"* ]] && [ ! -e ".agents/skills/$name" ] && [ ! -e ".claude/skills/$name" ]; then
           continue
@@ -28,6 +28,15 @@ for name in fast-path grill implement maintain release retro standards-review wr
   fi
   source_dir=".agents/skills/$name"
   copy_dir=".claude/skills/$name"
+  if [ -f .github/harness-config.json ] && [[ "$name" = grill || "$name" = maintain ]]; then
+    enabled=$(node -p "require('./.github/harness-settings.cjs').load().cfg.skills.$name") ||
+      problem "Restore valid harness settings."
+    if [ "$enabled" = false ]; then
+      [ ! -e "$source_dir" ] && [ ! -e "$copy_dir" ] || problem "$name is disabled but still discoverable."
+      source_dir=".github/disabled-skills/agents-$name"
+      copy_dir=".github/disabled-skills/claude-$name"
+    fi
+  fi
   if [ ! -f "$source_dir/SKILL.md" ]; then
     problem "Restore $source_dir/SKILL.md before refreshing skills."
     continue
@@ -112,6 +121,13 @@ for test_file in .claude/hooks/*.test.sh .github/*.test.sh scripts/*.test.sh; do
 done
 
 # --- Project checks ---------------------------------------------------------
+if [ -f .github/harness-config.json ]; then
+  if [ -n "${CI:-}" ]; then
+    node .github/auto-checks.cjs ci || problem "Project checks failed."
+  fi
+elif [ -f .github/harness-choices ] && ! grep -q '^skills=' .github/harness-choices; then
+  problem "Restore .github/harness-config.json."
+fi
 # Add the project's own checks here: formatter (check only), linter,
 # type checker, module boundaries, dead code, security scan, and the full test suite.
 

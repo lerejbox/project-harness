@@ -33,7 +33,7 @@ git update-ref refs/remotes/origin/main HEAD
 echo @AGENTS.md > CLAUDE.md
 touch .github/harness-version
 echo skills= > .github/harness-choices
-for skill in fast-path implement release standards-review writing-for-agents; do
+for skill in fast-path implement release retro standards-review writing-for-agents; do
   mkdir -p ".agents/skills/$skill" ".claude/skills/$skill"
   touch ".agents/skills/$skill/SKILL.md" ".claude/skills/$skill/SKILL.md"
 done
