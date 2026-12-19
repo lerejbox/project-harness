@@ -445,13 +445,16 @@ function publication(id, checking = false) {
   return {reviewed: pass.range, final}
 }
 
+function github(query, argument) {
+  return JSON.parse(execFileSync(bash, ['-c', query, 'read', argument], {encoding: 'utf8', timeout: 15000}))
+}
+
 function snapshot(pass, pr, final) {
-  const query = 'gh pr view "$1" --json number,state,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,statusCheckRollup'
-  const live = JSON.parse(execFileSync(bash, ['-c', query, 'view', pr], {encoding: 'utf8', timeout: 15000}))
+  const live = github('gh pr view "$1" --json number,state,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,body,statusCheckRollup', pr)
   requireThat(String(live.number) === pr && live.state === 'OPEN' && live.isCrossRepository === false &&
     'origin/' + live.baseRefName === pass.ref && live.baseRefOid === pass.base &&
     'refs/heads/' + live.headRefName === pass.branch && live.headRefOid === final, 'PR scope changed.')
-  return live.statusCheckRollup
+  return live
 }
 
 function passed(jobs, name) {
@@ -459,6 +462,27 @@ function passed(jobs, name) {
   requireThat(matching.length && matching.every(job => job.status === 'COMPLETED' &&
     job.conclusion === 'SUCCESS' && text(job.detailsUrl)), 'unverified ' + name + '.')
   return matching.map(job => job.detailsUrl)
+}
+
+function harnessRun(link) {
+  const match = link.match(/\/actions\/runs\/(\d+)\/job\/\d+$/)
+  requireThat(match, 'unverified Harness link.')
+  return match[1]
+}
+
+function verifyEdit(first, body, harness) {
+  const fresh = harness.filter(run => !first.harness.includes(run))
+  requireThat(body !== first.body && fresh.length === 1, 'expected one new Harness run for the evidence edit.')
+  const run = github('gh api "repos/{owner}/{repo}/actions/runs/$1"', fresh[0])
+  const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
+    -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
+    --jq '.data.repository.pullRequest'`, first.pr)
+  requireThat(String(run.id) === fresh[0] && run.run_attempt === 1 &&
+    run.path === '.github/workflows/harness.yml' && run.event === 'pull_request_target' &&
+    run.status === 'completed' && run.conclusion === 'success' && run.head_sha === first.final &&
+    run.pull_requests.some(pr => String(pr.number) === first.pr && pr.head.sha === first.final && pr.base.sha === first.base) &&
+    checksum('body', edit.body) === body && Date.parse(run.created_at) >= Date.parse(edit.lastEditedAt),
+    'unverified Harness run for the evidence edit.')
 }
 
 function checkPR(id, pr, work) {
@@ -475,12 +499,14 @@ function checkPR(id, pr, work) {
   const watcher = path.join(__dirname, '../scripts/wait-for-checks')
   execFileSync(bash, ['-c', 'source "$2" "$1" && work="$3" && wait_for_checks', 'check', pr, watcher, work],
     {stdio: 'inherit'})
-  const jobs = snapshot(pass, pr, final)
-  const check = passed(jobs, 'Check')
-  const harness = passed(jobs, 'Harness')
-  if (first) requireThat(harness.some(link => !first.harness.includes(link)), 'no new Harness result.')
+  const live = snapshot(pass, pr, final)
+  const check = passed(live.statusCheckRollup, 'Check')
+  const harness = passed(live.statusCheckRollup, 'Harness').map(harnessRun)
+  requireThat(text(live.body), 'missing PR evidence.')
+  const body = checksum('body', live.body)
+  if (first) verifyEdit(first, body, harness)
   requireThat(publication(id, true).final === final, 'head changed during CI.')
-  write(first ? path.join(pass.dir, 'ready') : results, {id, pr, final, check, harness})
+  write(first ? path.join(pass.dir, 'ready') : results, {id, pr, base: pass.base, final, check, harness, body})
   console.log(first ? 'Checks passed, ready for owner.' : 'Checks passed, record results and verify the edit.')
 }
 
