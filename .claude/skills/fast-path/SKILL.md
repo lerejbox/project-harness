@@ -1,6 +1,6 @@
 ---
 name: fast-path
-description: "Take one small change from issue to merge without local tests or review."
+description: "Ship one small change without local tests or review."
 disable-model-invocation: true
 ---
 
@@ -8,10 +8,11 @@ Only a direct human invocation of `$fast-path` (Codex) or `/fast-path` (Claude C
 
 For that change alone, follow these steps in place of the project's implement workflow. Skip local tests, independent reviews and review-pass steps. Keep configured hooks and GitHub requirements in force.
 
-1. Follow [the issue tracker guide](../../../docs/agents/issue-tracker.md) to find or create the issue. Use an isolated issue branch and worktree based on the current default branch.
-2. Make only the requested edit. Inspect the staged diff for scope, commit with `(#N)` and push the issue branch. Record the pushed commit SHA.
-3. Open or reuse a PR from that branch to the default branch with `Closes #N`. State that the user invoked fast path and which tests and reviews were skipped. Stop if the PR contains unrelated changes or targets a different base.
-4. Merge using the repository's normal method with `gh pr merge <number> --match-head-commit <SHA>` and the appropriate merge strategy. Never use an admin override. If blocked, report the PR and the specific blocker. Leave changed heads and failed checks for the user.
-5. Verify the merge state and issue closure on GitHub. Report the issue, commit, PR and actual outcome. A queued merge is still pending.
+1. Follow [the issue tracker guide](../../../docs/agents/issue-tracker.md) to find or create the issue. Use an isolated issue branch and worktree based on the freshly fetched development base from AGENTS.md.
+2. Make only the requested edit. Inspect the staged diff for scope, commit with `(#N)` and record the commit SHA.
+3. **When the development base is a separate `dev` branch**, push just this commit from the isolated worktree with `git push origin HEAD:refs/heads/dev`. Never force a push. If rejected, stop and report why. Verify the commit is on remote `dev`. Fast-forward the shared checkout only if it is clean, idle and already on `dev`. Report the issue and commit, leave the issue open for promotion and finish here.
+4. **Otherwise**, push the issue branch. Open or reuse a PR from that branch to the development base with `Closes #N`. State that the user invoked fast path and which tests and reviews were skipped. Stop if the PR contains unrelated changes or targets a different base.
+5. Merge using the repository's normal method with `gh pr merge <number> --match-head-commit <SHA>` and the appropriate merge strategy. Never use an admin override. If blocked, report the PR and the specific blocker. Leave changed heads and failed checks for the user.
+6. Verify the merge state and issue closure on GitHub. Report the issue, commit, PR and actual outcome. A queued merge is still pending.
 
 Return to the normal workflow for the next change.

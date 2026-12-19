@@ -18,7 +18,8 @@
 ## Workflow
 
 - **During discussion, previews, resumption or filing**, follow [Local drafts](docs/agents/issue-tracker.md#local-drafts) before acting on feedback or publishing work.
-- **Before changing checkout files:** work in your own worktree, so parallel sessions cannot overwrite each other. If `git rev-parse --path-format=absolute --git-dir --git-common-dir` prints the same path twice, you are in the shared main checkout: run `git fetch origin`, create one with `git worktree add -b <branch> .claude/worktrees/<branch> origin/HEAD`, where `<branch>` is `<issue number>-<short-slug>`, and do all further work inside it.
+- **Development base** for `lerejbox/project-harness` is `dev`. Start issue branches there and target PRs there. Promote to protected `main` separately by PR with full CI. In other repositories use their configured development branch or the default branch.
+- **Before changing checkout files:** work in your own worktree, so parallel sessions cannot overwrite each other. If `git rev-parse --path-format=absolute --git-dir --git-common-dir` prints the same path twice, you are in the shared checkout: run `git fetch origin`, create one with `git worktree add -b <branch> .claude/worktrees/<branch> origin/<base>`, where `<base>` is the development base and `<branch>` is `<issue number>-<short-slug>`, and do all further work inside it.
 - **Building or fixing:** start with [Local drafts](docs/agents/issue-tracker.md#local-drafts). With no matching draft, find the live issue or capture and publish the requested work. Once the live issue is verified, follow [.agents/skills/implement/SKILL.md](.agents/skills/implement/SKILL.md).
 
 ## Navigation

@@ -29,7 +29,7 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
 **Blocked path.** Otherwise stop on any failed step, uncertain coverage, required work outside the plan or any required finding left after the submission. Keep unpublished edits local and keep or convert an existing PR to draft. Report the reason, evidence and outstanding work to the user. Preserve prior CI and review stops. Report-only findings alone permit delivery.
 
-1. Record the intended PR base branch as `<base>`. Use the default branch unless the PR targets a parent branch. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
+1. Record the intended PR base branch as `<base>`. Use the development base from AGENTS.md unless the PR targets a parent branch. Pass the base explicitly when opening the PR. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
 2. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the originating issue. As implementer choose the level and finish its local checks before reserving the independent pass. Both levels require the same approvals and CI.
 3. Use the verified findings and ratings from step 6 of that review. File qualifying `pre_existing` findings as related issues. Reproduce each remaining required finding on the reviewed head and [record the plan](../../../docs/agents/review-pass.md#decide-before-editing) before making changes.
 
