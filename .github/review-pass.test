@@ -222,3 +222,30 @@ test('A second hunk in the right file still needs a reported location', () => {
   const final = repo.commit('extra work')
   assert.match(repo.call('seal', proofOfRepair, 3, final), /outside reported locations/)
 })
+
+function twoFindings() {
+  const repo = fixture('Lightweight', 'codex', 'change\n// middle\n// wrong label\n')
+  collect(repo, [finding, {...finding, line: 3, description: 'Wrong label.'}])
+  repo.call('plan', {...plan, 'Combined.Issue.2': {...repair, tests: ['label.test.js']}})
+  regression(repo)
+  return repo
+}
+
+const bothFixed = 'module.exports = "once"\n// middle\n// corrected label\n'
+const bothResults = {...proofOfRepair, resolved: {...proofOfRepair.resolved, 'Combined.Issue.2': 'Correct label.'}}
+
+test('Every fix in a grouped submission needs its own planned regression coverage', () => {
+  const repo = twoFindings()
+  repo.edit('app', bothFixed)
+  const head = repo.commit('fix both')
+  assert.match(repo.call('seal', bothResults, 3, head), /regression/)
+  const grouped = twoFindings()
+  grouped.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
+  grouped.commit('fix hint')
+  grouped.edit('label.test.js', 'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
+  grouped.commit('test label')
+  grouped.edit('app', bothFixed)
+  const final = grouped.commit('fix label')
+  grouped.call('seal', bothResults, 0, final)
+  assert.equal(JSON.parse(grouped.call('publish')).final, final)
+})
