@@ -492,7 +492,24 @@ done
 git -C "$repo" switch -q -c rounds || exit 1
 current=$(git -C "$repo" rev-parse HEAD) || exit 1
 pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 85 claude Comprehensive author) || exit 1
-BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 none 'no findings.'
+BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 findings '2 findings.'
+# A count or a hand-written Bug report cannot replace the wrapper's declaration.
+gate="$(dirname "$script")/../.github/review-pass"
+evidence=$(node -e '
+  const [id, range] = process.argv.slice(1)
+  const reports = ["Issue", "Standards", "Security"].map(axis => ({
+    id, range, axis, reviewer: axis + " reader", status: "complete", summary: "No findings.", findings: []
+  }))
+  console.log(JSON.stringify({reports, proof: "Integration tests passed."}))
+' "$pass" "$base..$current") || exit 1
+found=$(cd "$repo" && node "$gate" collect "$pass" <<< "$evidence") || problem "missing Bug evidence"
+node -e '
+  const assert = require("node:assert/strict")
+  const findings = JSON.parse(process.argv[1])
+  assert.deepEqual(Object.keys(findings), ["Bug.1", "Bug.2"])
+  assert.equal(findings["Bug.1"].description, "x is never \"read\".")
+  assert.equal(findings["Bug.2"].severity, "nit")
+' "$found" || problem "lost declared findings"
 no_launch() {
   local agent=$1 out
   out=$(cd "$repo" && PATH="$work/$agent:$bare_path" STUB=none STUB_LOG="$work/again" "$BASH" "$script" --agent "$agent" main 2>&1)
