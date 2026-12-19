@@ -216,8 +216,8 @@ function typescriptBaseline(text) {
     (item.cycle===undefined || (Array.isArray(item.cycle) && item.cycle.every(step))))
 }
 
-function loadManaged(dir,run) {
-  const files=managedFiles(dir)
+function loadManaged(dir,run,journal) {
+  const files=managedFiles(dir,journal)
   const {target,read}=files
   if (!fs.lstatSync(target('.github')).isDirectory()) throw Error('Restore the .github directory.')
   const previous = new Map()
@@ -268,11 +268,11 @@ function loadManaged(dir,run) {
   return {previous,...files,old}
 }
 
-function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[]) {
+function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],journal) {
   const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
   const files = {[policy]:json(choices)}
-  const {previous,target,read,replace,rollback,old}=loadManaged(dir,run)
+  const {previous,target,read,replace,rollback,old}=loadManaged(dir,run,journal)
   const expected=new Map(wiring.map(file=>[file,read(file)]))
   const saved=JSON.parse(previous.get(receipt)??'{}')
   // Package names and environment ownership outlive edits to the display name.
@@ -476,8 +476,9 @@ if (require.main===module) {
       return
     }
     const input=JSON.parse(fs.readFileSync(0,'utf8'))
-    provision(process.cwd(),process.argv[2],input,run,
-      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes',process.argv[3],process.argv.slice(4))
+    const [project,mode,journal,...wiring]=process.argv.slice(2)
+    provision(process.cwd(),project,input,run,
+      process.env.HARNESS_ALLOW_TOOL_DOWNLOADS==='yes',mode,wiring,journal)
   } catch (e) {
     console.error(e instanceof SyntaxError || e.code ? 'Check tooling choices, file access and the saved records.' : e.message)
     process.exitCode=1

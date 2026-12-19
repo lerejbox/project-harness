@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 
-function managedFiles(dir) {
+function managedFiles(dir,journal) {
   const target = file => path.join(dir,file)
   const updated = []
   function read(file) {
@@ -31,34 +31,38 @@ function managedFiles(dir) {
       }
       if (read(file)!==before) throw Error('Review concurrent changes to '+file)
       if (before===after) return
+      // The installer can fail after this process returns. Record both versions
+      // before publishing so recovery never overwrites a later edit.
+      const change=[file,after,before]
+      if (record && journal) fs.appendFileSync(journal,JSON.stringify(change)+'\n')
       if (after===null) fs.unlinkSync(dest)
       else if (before===null) fs.linkSync(tmp,dest) // create without clobbering a late arrival
       else {
         fs.renameSync(tmp,dest)
         staged=false
       }
-      if (record) updated.push([file,after,before])
+      if (record) updated.push(change)
     } finally {
       if (staged) fs.rmSync(tmp,{force:true})
     }
   }
-  function rollback(error) {
+  function rollback(error,changes=updated) {
     const skipped=[]
-    for (const [file,written,original] of updated.reverse()) {
-      try { replace(file,written,original,false) }
+    for (const [file,written,original] of changes.reverse()) {
+      try { if (read(file)!==original) replace(file,written,original,false) }
       catch { skipped.push(file) }
     }
-    if (skipped.length) throw Error(error.message+' Review files left in place after rollback: '+skipped.join(', '))
-    throw error
+    if (skipped.length) throw Error((error ? error.message+' ' : '')+'Review files left in place after rollback: '+skipped.join(', '))
+    if (error) throw error
   }
   return {target,read,replace,rollback}
 }
 module.exports = {managedFiles}
 
-// Setup records both versions before prompting. Check those versions again when
-// preparing the pair, then compare the actual bytes before and after each edit.
+// Check the versions recorded by setup, then compare the bytes before and after each edit.
 if (require.main===module) {
-  const {read,replace,rollback}=managedFiles(process.cwd())
+  const [journal,...args]=process.argv.slice(2)
+  const {read,replace,rollback}=managedFiles(process.cwd(),journal)
   const {execFileSync}=require('node:child_process')
   function edit(file,version,plan) {
     const before=read(file)
@@ -68,14 +72,19 @@ if (require.main===module) {
     return {file,before,after:fs.readFileSync(plan,'utf8')}
   }
   try {
-    const pair=[edit(...process.argv.slice(2,5)),edit(...process.argv.slice(5,8))]
+    if (args[0]==='--rollback') {
+      const changes=fs.readFileSync(journal,'utf8').split('\n').filter(Boolean).map(line=>JSON.parse(line))
+      return rollback(null,changes)
+    }
+    const edits=[]
+    while (args.length) edits.push(edit(...args.splice(0,3)))
     try {
-      for (const {file,before,after} of pair) replace(file,before,after)
-      for (const {file,after} of pair)
+      for (const {file,before,after} of edits) replace(file,before,after)
+      for (const {file,after} of edits)
         if (read(file)!==after) throw Error('Review concurrent changes to '+file)
     } catch (error) { rollback(error) }
   } catch (error) {
-    console.error(error.code ? 'Check file access for the saved choices and reviewer settings.' : error.message)
+    console.error(error.code ? 'Check file access for the setup changes.' : error.message)
     process.exitCode=1
   }
 }

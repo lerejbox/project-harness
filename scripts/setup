@@ -216,6 +216,7 @@ check_language_prerequisites() {
 
 template_dir=""
 fetched_dir=""
+setup_journal=""
 # The caller owns descriptor 3. Only fixed keys and enum values leave this channel.
 capabilities=no
 capability_header=(schema=1)
@@ -243,6 +244,9 @@ capability_report() {
 
 report_setup() {
   local status=$1
+  if [ "$status" != 0 ] && [ -n "$setup_journal" ]; then
+    publish_edits --rollback || say "Review git status and preserve your edits before retrying." >&2
+  fi
   if [ "$capabilities" = yes ]; then
     capability_report "$status" "${capability_header[@]}" >&3 || status=1
   fi
@@ -271,6 +275,10 @@ template_files() { git -C "$template_dir" ls-files | grep -vx "README.md"; }
 
 # --- Editing files -------------------------------------------------------------------
 
+publish_edits() {
+  node "$template_dir/.github/managed-files.cjs" "$setup_journal" "$@"
+}
+
 # Publish only a complete edit and keep the original mode, including executable hooks.
 replace_file() ( # file, command producing its new contents
   set -o pipefail
@@ -284,9 +292,12 @@ replace_file() ( # file, command producing its new contents
   tmp=$(mktemp "$file.XXXXXX") || exit 1
   trap 'rm -f "$tmp"' EXIT
   cp -p "$file" "$tmp" &&
-    "$@" | cat > "$tmp" &&
-    [ "$(selection_version "$file")" = "$before" ] &&
-    mv "$tmp" "$file"
+    "$@" | cat > "$tmp" || exit 1
+  if [ -n "$setup_journal" ]; then
+    publish_edits "$file" "$before" "$tmp"
+  else
+    [ "$(selection_version "$file")" = "$before" ] && mv "$tmp" "$file"
+  fi
 )
 
 # True until a new project's repo exists: before then there are no current answers to read.
@@ -636,8 +647,11 @@ insert_after() { # file, marker
 append_missing_lines() { # file, line...
   local file=$1 line
   shift
-  touch "$file"
-  for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
+  [ -f "$file" ] || touch "$file" || return 1
+  for line in "$@"; do
+    grep -qxF -- "$line" "$file" ||
+      LINE=$line replace_file "$file" awk '{ print } END { print ENVIRON["LINE"] }' "$file" || return 1
+  done
 }
 
 python_ignores=(".venv/" "__pycache__/")
@@ -863,8 +877,9 @@ wire_catalogue() {
   if [ "$mode" = new ]; then
     provision_catalogue --prepare
   else
-    # Include the wiring in the rollback check before the policy is published.
-    provision_catalogue --reconfigure "${inputs[@]}"
+    setup_journal="$template_dir/.git/setup-changes"
+    : > "$setup_journal" || die "Cannot record tooling changes."
+    provision_catalogue --reconfigure "$setup_journal" "${inputs[@]}"
   fi
   local boundary_check=""
   case "$plan" in *'"boundaries"'*)
@@ -1338,7 +1353,7 @@ save_selection() {
   hash=$(git hash-object --no-filters "$reviewer_plan") || die "Cannot read the proposed reviewer settings."
   printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\nreviewers=1\nreviewer_hash=%s\n' \
     "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" "$hash" > "$choices_plan" &&
-    node "$template_dir/.github/managed-files.cjs" "$reviewer_file" "$reviewer_before" "$reviewer_plan" \
+    publish_edits "$reviewer_file" "$reviewer_before" "$reviewer_plan" \
       "$choices_file" "$choices_before" "$choices_plan" || die "Cannot save $reviewer_file and $choices_file."
 }
 
