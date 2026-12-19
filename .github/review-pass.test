@@ -326,3 +326,13 @@ test('A valid JSON record whose original finding changed cannot open repair', ()
   fs.writeFileSync(file, edited)
   assert.match(repo.call('plan', plan, 3), /changed record/)
 })
+
+test('A combined verdict cannot contradict or omit its own coverage', () => {
+  const repo = fixture()
+  const report = repo.report('Combined', combined)
+  for (const extra of [{status: 'incomplete'}, {reviewer: 'author '}, {findings: [finding]},
+    {sections: {...combined.sections, Other: skipped}}]) {
+    repo.call('combined', {...report, ...extra}, 3)
+  }
+  repo.call('combined', report)
+})
