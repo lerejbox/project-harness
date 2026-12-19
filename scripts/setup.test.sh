@@ -361,11 +361,20 @@ done
   grep -Fq 'Cannot create' "$work/hook-log"
   grep -Fxq pre_commit=no .github/harness-choices
   [ -z "$(git config --get core.hooksPath)" ]
+  # Verification reads the labels after activation. A failed read must also
+  # restore a previously disabled hook so the saved choices can be retried.
+  if GH_STUB_FAIL_AT='label list' bash scripts/setup --yes --pre-commit yes >"$work/hook-log" 2>&1; then exit 1; fi
+  grep -Fq 'Cannot list repository labels' "$work/hook-log"
+  grep -Fxq pre_commit=no .github/harness-choices
+  [ -z "$(git config --get core.hooksPath)" ]
   bash scripts/setup --yes >"$work/hook-log"
   grep -Fxq pre_commit=no .github/harness-choices
   [ -z "$(git config --get core.hooksPath)" ]
   bash scripts/setup --yes --pre-commit yes >"$work/hook-log"
   grep -Fxq pre_commit=yes .github/harness-choices
+  [ "$(git config --get core.hooksPath)" = .githooks ]
+  if GH_STUB_FAIL_AT='label list' bash scripts/setup --yes >"$work/hook-log" 2>&1; then exit 1; fi
+  grep -Fq 'Cannot list repository labels' "$work/hook-log"
   [ "$(git config --get core.hooksPath)" = .githooks ]
   bash scripts/setup --verify >"$work/hook-log"
 )
