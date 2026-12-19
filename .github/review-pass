@@ -222,7 +222,7 @@ function testPath(file) {
 function plan(pass, decisions) {
   const evidence = read(path.join(pass.dir, 'evidence'))
   const items = Object.entries(evidence.findings)
-  requireThat(evidence.id === pass.id && decisions && !Array.isArray(decisions) &&
+  requireThat(evidence.id === pass.id && only(decisions, Object.keys(evidence.findings)) &&
     Object.keys(decisions).length === items.length, 'account for every finding on this pass.')
   const paths = git(...diff, '--name-only', '-z', pass.range, '--').split('\0')
   const fixes = []
@@ -230,13 +230,18 @@ function plan(pass, decisions) {
     const choice = decisions[key]
     requireThat(text(choice?.reason) && ['Always', 'Normal use', 'Report only'].includes(choice.rating),
       'missing rating or reason for ' + key)
-    if (choice.rating === 'Report only' || item.severity === 'pre_existing') {
-      requireThat(!choice.tests && (choice.rating === 'Report only' ||
-        Number.isSafeInteger(choice.related) && choice.related > 0 && String(choice.related) !== pass.issue),
-      'record separately or file a related issue for ' + key)
+    const common = ['rating', 'reason']
+    if (choice.rating === 'Report only') {
+      requireThat(only(choice, common), 'conflicting decision for ' + key)
       continue
     }
-    requireThat(paths.includes(item.file) && text(choice.reproduction) && Array.isArray(choice.tests) &&
+    if (item.severity === 'pre_existing') {
+      requireThat(only(choice, [...common, 'related']) && Number.isSafeInteger(choice.related) &&
+        choice.related > 0 && String(choice.related) !== pass.issue, 'file a related issue for ' + key)
+      continue
+    }
+    requireThat(only(choice, [...common, 'reproduction', 'tests']) &&
+      paths.includes(item.file) && text(choice.reproduction) && Array.isArray(choice.tests) &&
       choice.tests.length && choice.tests.every(testPath), 'verify the finding and name its regression tests for ' + key)
     fixes.push({key, file: item.file, line: item.line, end: item.endLine ?? item.line, tests: choice.tests})
   }
