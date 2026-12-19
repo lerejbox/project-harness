@@ -1388,7 +1388,20 @@ require_empty_clone() {
 require_empty_origin() {
   local refs
   refs=$(git ls-remote origin 2>/dev/null) || die "Cannot read origin. Check the clone and your access."
-  [ -z "$refs" ] || die "Origin is not empty. Setup stopped before changing the clone."
+  [ -z "$refs" ] || die "Origin is not empty. Inspect the clone and origin before retrying. Nothing was pushed."
+}
+
+# The push can require an absent target branch, but cannot reserve other names.
+# Confirm the single branch and remote HEAD before setting local defaults.
+confirm_first_push() {
+  (set -o pipefail
+   git ls-remote --symref origin 2>/dev/null |
+     awk -F '\t' -v branch="refs/heads/$branch" -v sha="$1" '
+       $1 == "ref: " branch && $2 == "HEAD" { symbolic++ }
+       $1 == sha && $2 == "HEAD" { head++ }
+       $1 == sha && $2 == branch { tip++ }
+       END { exit !(NR == 3 && symbolic && head && tip) }
+     ') || die "Cannot confirm origin/$branch as the only branch and default at $1. Inspect origin. Check has not been dispatched."
 }
 
 validate_policy() {
@@ -1622,9 +1635,12 @@ start_new_project() {
     die "The commit changed the planned files. Inspect the initial commit. Nothing was pushed."
   check_installation_files
   require_destination
-  git push -q origin "$sha:refs/heads/$branch" >/dev/null 2>&1 ||
+  require_empty_origin
+  git push -q --force-with-lease="refs/heads/$branch:" origin "$sha:refs/heads/$branch" >/dev/null 2>&1 ||
     die "Push unconfirmed. Check origin and write access before retrying. Check has not been dispatched."
   recovery="The initial push completed. Verify branch protection before accepting changes."
+  require_destination
+  confirm_first_push "$sha"
   git branch --set-upstream-to="origin/$branch" "$branch" >/dev/null || die "Cannot set the upstream branch."
   git remote set-head origin "$branch" || die "Cannot set the local origin HEAD."
   first_check "$sha"
