@@ -192,3 +192,16 @@ test('Seal one tested repair, with no new review and no second submission', () =
   call('publish', null, 3)
   call('seal', proofOfRepair, 3, next)
 })
+
+test('Reject an unrelated file even if it was removed again before the final check', () => {
+  const repo = startRepair()
+  repo.edit('unrelated', 'new work\n')
+  repo.commit('different task')
+  repo.git('rm', '-q', 'unrelated')
+  repo.commit('undo different task')
+  regression(repo)
+  repo.edit('app', 'module.exports = "once"\n')
+  const final = repo.commit('fix saved hint')
+  assert.match(repo.call('seal', proofOfRepair, 3, final), /outside repair/)
+  repo.call('publish', null, 3)
+})
