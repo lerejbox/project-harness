@@ -60,13 +60,17 @@ function report() {
     review = review.structured_output
   }
   if (!valid(review, schema)) return reject('format error. Invalid review declaration.')
-  if (review.status !== 'complete') return reject('incomplete review. ' + review.reason)
+  const {recordBug} = require('./review-pass')
+  if (review.status !== 'complete') {
+    recordBug(pass, agent, reviewer, review)
+    return reject('incomplete review. ' + review.reason)
+  }
   const reviewed = new Set(review.reviewed_files)
   const changed = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(paths))
   for (const file of changed.split('\0')) {
     if (file && !reviewed.has(file)) return reject('missing changed file: ' + file)
   }
-  require('./review-pass').recordBug(pass, agent, reviewer, review)
+  recordBug(pass, agent, reviewer, review)
   console.log(review.reason)
   for (const item of review.findings) {
     console.log(item.file + ':' + item.line + ' — ' + item.severity + ' — ' + item.description)

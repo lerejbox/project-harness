@@ -162,7 +162,13 @@ function collect(pass, {proof, reports}) {
     if (axis === 'Bug' && fs.existsSync(path.join(pass.dir, 'bug-start'))) {
       bugLaunch(pass)
       bug = read(path.join(pass.dir, 'bug'))
-      take(axis, bug)
+      if (bug.status === 'incomplete') {
+        identify(pass, bug, axis)
+        const skip = take(axis)
+        requireThat(skip.status === 'skipped' && skip.reviewer === bug.reviewer &&
+          skip.refusal === bug.summary && skip.findings.length === 0, 'unmatched Bug refusal.')
+        include(axis, bug)
+      } else take(axis, bug)
     } else {
       const result = take(axis)
       if (axis === 'Bug') requireThat(result.status === 'skipped', 'missing Bug receipt.')
