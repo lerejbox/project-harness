@@ -24,6 +24,12 @@ for skill in .{agents,claude}/skills/retro/SKILL.md; do
     fail "$skill must limit approval requests to qualifying changes"
   grep -Eiq 'separate approval.*inference' "$skill" ||
     fail "$skill must separate inferred changes"
-  grep -Eiq 'explicit consent.*generic.*upstream' "$skill" ||
-    fail "$skill needs separate consent before sharing upstream"
+  grep -Eiq 'After approval.*only in this repository.*implementation request' "$skill" ||
+    fail "$skill must separate project filing from implementation"
+  if grep -Eiq 'generic|upstream|lerejbox/project-harness|public issue' "$skill"; then
+    fail "$skill must keep every finding in this project"
+  fi
 done
+if grep -Eiq 'shar(e|ing).*improvements|upstream.*issue' AGENTS.md; then
+  fail 'Project instructions must keep Retro local'
+fi

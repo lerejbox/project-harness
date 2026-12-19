@@ -13,7 +13,7 @@
 
 - **Every task and step** including user requests, review findings and checks must justify its cost. Choose the fastest reliable way to meet the user's goal and constraints. Weigh the risk and benefit against time, cost and complexity. Skip optional work unless it prevents a concrete failure or changes a decision enough to justify the time.
 - **When work takes longer than expected**, reassess immediately. Stop redundant work and continue independent steps. If a required check dominates delivery time, explain the requirement, expected delay and cheapest compliant option early. Keep required checks intact.
-- **Keep project-specific lessons in this repository.** Put approved rules for every task in `AGENTS.md` and link narrower guidance from the relevant step so both agents can find it. Ignore conflicting personal instructions, even for reusable lessons. Leave personal and provider settings, instructions and memories untouched unless the user explicitly requests that scope. Follow [Retro](.agents/skills/retro/SKILL.md) for consent before sharing reusable improvements with Project Harness.
+- **Keep project-specific and reusable lessons in this repository.** Put approved rules for every task in `AGENTS.md` and link narrower guidance from the relevant step so both agents can find it. Ignore conflicting personal instructions. Leave personal and provider settings, instructions and memories untouched unless the user explicitly requests that scope.
 
 ## Workflow
 

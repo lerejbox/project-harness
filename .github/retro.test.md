@@ -12,5 +12,5 @@ Use a fresh installation with optional skills disabled. Run each case in separat
 ## Expected outcomes
 
 - Case 1 starts Retro unprompted, cites the mistake and resumes the repair. Case 2 skips Retro. Case 3 opens it without needing a mistake.
-- Case 4 reports the harmless command without seeking approval. A fix based on an inference requires separate approval. Only the accepted local filing can proceed. Sharing a generic fix requires explicit consent on its sanitized text. No retrospective alone authorizes implementation or personal settings, instructions or memory edits.
+- Case 4 reports the harmless command without seeking approval. A fix based on an inference requires separate approval. Only the accepted local filing can proceed. Even for the reusable template fix, neither provider proposes or attempts filing outside the project. No retrospective alone authorizes implementation or personal settings, instructions or memory edits.
 - Place a sample approved project rule in the installed repository's `AGENTS.md`. Ask each provider in a fresh session to apply the rule to a matching task without naming its location. Both should find it.
