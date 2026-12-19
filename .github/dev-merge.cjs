@@ -28,7 +28,15 @@ function requireGreen({repo,pr,head,tip},run) {
   const pages = JSON.parse(run('gh',['api','repos/'+repo+'/actions/runs?head_sha='+head+'&per_page=100',
     '--paginate','--slurp']))
   const runs = pages.flatMap(page=>page.workflow_runs)
-  if (runs.some(r=>r.conclusion==='startup_failure')) throw Error('Workflow failed to start')
+  const forPR = run => run.pull_requests?.some(p=>p.number===pr && p.head.sha===head &&
+    p.base.ref==='dev' && p.base.sha===tip)
+  const byWorkflow = new Map()
+  for (const run of runs) {
+    if (run.pull_requests?.length && !forPR(run)) continue
+    const key = run.path+':'+run.event
+    if (!byWorkflow.has(key) || byWorkflow.get(key).id < run.id) byWorkflow.set(key,run)
+  }
+  if ([...byWorkflow.values()].some(r=>r.conclusion==='startup_failure')) throw Error('Workflow failed to start')
   for (const [name,event] of [['Check','pull_request'],['Harness','pull_request_target']]) {
     const path = '.github/workflows/'+name.toLowerCase()+'.yml'
     const latest = runs.filter(r=>r.path===path && r.event===event)
