@@ -25,32 +25,10 @@ function valid(value, rule) {
   throw Error('Unsupported declaration schema')
 }
 
-// JSON.parse keeps the last of repeated keys. Each colon outside a string
-// in valid JSON must still have one corresponding property after parsing.
-function parseDeclaration(text) {
-  let retained = 0
-  const value = JSON.parse(text, (_, item) => {
-    if (item && typeof item === 'object' && !Array.isArray(item)) retained += Object.keys(item).length
-    return item
-  })
-  // Only integers are meaningful in a declaration. In the valid JSON above,
-  // skip strings and mask fractions that rounded to an integer on input.
-  const checked = text.replace(/"(?:[^"\\]|\\.)*"|:|-?\d[\d.eE+-]*/g, token => {
-    if (token === ':') retained--
-    if (token[0] === '"' || !/[.eE]/.test(token) || !Number.isSafeInteger(Number(token))) return token
-    const [mantissa, exponent = 0] = token.split(/[eE]/)
-    const [digits, fraction = ''] = mantissa.split('.')
-    const places = fraction.length - Number(exponent)
-    return places > 0 && /[1-9]/.test((digits + fraction).slice(-places)) ? 'null' : token
-  })
-  if (retained !== 0) throw Error('Duplicate keys')
-  return checked === text ? value : JSON.parse(checked)
-}
-
 function report() {
   let review
   try {
-    review = parseDeclaration(new TextDecoder('utf-8', { fatal: true }).decode(raw))
+    review = require('./review-json')(raw)
   } catch {
     return reject('format error. Expected a JSON declaration with unique keys.')
   }
