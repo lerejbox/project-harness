@@ -251,10 +251,15 @@ function plan(pass, decisions) {
         choice.related > 0 && String(choice.related) !== pass.issue, 'file a related issue for ' + key)
       continue
     }
-    requireThat(only(choice, [...common, 'reproduction', 'tests']) &&
+    requireThat(only(choice, [...common, 'reproduction', 'tests', 'pair']) &&
       paths.includes(item.file) && text(choice.reproduction) && Array.isArray(choice.tests) &&
       choice.tests.length && choice.tests.every(testPath), 'verify the finding and name its regression tests for ' + key)
-    fixes.push({key, file: item.file, line: item.line, end: item.endLine ?? item.line, tests: choice.tests})
+    fixes.push({key, file: item.file, line: item.line, end: item.endLine ?? item.line, tests: choice.tests, pair: choice.pair})
+  }
+  const order = new Set(fixes.map(fix => fix.pair))
+  if (fixes.some(fix => fix.pair !== undefined)) {
+    requireThat([...order].every(n => Number.isInteger(n) && n >= 1 && n <= order.size),
+      'number every repair pair consecutively from 1.')
   }
   const targets = new Set(fixes.map(fix => fix.file))
   requireThat(fixes.every(fix => fix.tests.every(name => !targets.has(name))),
@@ -395,7 +400,7 @@ function history(pass, final, fixes) {
       const required = new Set()
       let location
       for (const file of changed) {
-        const pending = fixes.filter(fix => !covered.has(fix.key))
+        const pending = fixes.filter(fix => !covered.has(fix.key) && (!fix.pair || fix.pair === pairs.length + 1))
         const keys = locations(pass.head, previous, commit, file, pending, regression)
         for (const fix of pending) {
           if (!keys.has(fix.key)) continue
