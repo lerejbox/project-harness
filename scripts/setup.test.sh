@@ -1581,11 +1581,12 @@ out=$(
     command mv "$@"
   }
   export -f mv
-  bash scripts/setup --one-way-doors "Change the list" --yes 2>&1 </dev/null
+  bash scripts/setup --one-way-doors "Change the list" --description Pending --yes 2>&1 </dev/null
 ) && fail "setup reported success after the door update failed"
 grep -Fxq 'Simulated door rename failure' <<< "$out" || fail "setup did not reach the simulated door rename failure"
 grep -Fq 'Cannot write docs/agents/one-way-doors.md' <<< "$out" && cmp -s "$work/generated" "$doors" ||
   fail "failed door update lost the original or omitted the reason: $out"
+[ "$(sed -n 3p "$repo/AGENTS.md")" = "A demo app." ] || fail "failed door update changed the project description"
 
 # A literal door called "none" can be updated and kept until explicit removal.
 chmod 600 "$doors" || exit 1
