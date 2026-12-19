@@ -334,8 +334,20 @@ done
     test -x "$work/$interrupt/.githooks/pre-commit"
   done
   unset -f cat
+  # Setup validates the pending policy even inside CI. The installed Check
+  # must still reject a missing committed policy until we commit the change.
+  if ! command -v lychee >/dev/null; then
+    lychee() { return 0; }
+    export -f lychee
+  fi
+  export CI=true
   bash scripts/setup --yes --tooling-policy "$policy" >"$work/write-log"
-  test -x .githooks/pre-commit && grep -Fq 'node .github/tooling.cjs commit' .githooks/pre-commit
+  test -x .githooks/pre-commit
+  grep -Fq 'node .github/tooling.cjs commit' .githooks/pre-commit
+  if bash scripts/check >"$work/ci-log" 2>&1; then exit 1; fi
+  grep -Fq 'Restore .github/tooling.json in the ci snapshot.' "$work/ci-log"
+  git add . && git commit -qm 'Enable commit checks'
+  bash scripts/check >"$work/ci-log"
 )
 [ "$?" = 0 ] || fail "setup lost or silently skipped the pre-commit insertion"
 
