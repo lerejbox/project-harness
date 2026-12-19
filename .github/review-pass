@@ -1,7 +1,8 @@
 // Local, append-only receipts shared by all linked worktrees in this clone.
 const fs = require('node:fs')
 const path = require('node:path')
-const { randomBytes } = require('node:crypto')
+const { createHash, randomBytes } = require('node:crypto')
+const parse = require('./review-json')
 const { execFileSync } = require('node:child_process')
 
 function requireThat(ok, message) {
@@ -20,8 +21,14 @@ function location() {
   return { common, branch, dir: path.join(common, 'review-rounds-' + key) }
 }
 
+// Detect damaged or misplaced local records. The clone and coordinator must be trusted.
+function checksum(file, record) {
+  return createHash('sha256').update(JSON.stringify([path.basename(file), record])).digest('hex')
+}
+
 function write(file, record) {
-  fs.writeFileSync(file, JSON.stringify(record), {flag: 'wx', mode: 0o600})
+  const data = JSON.stringify({record, checksum: checksum(file, record)})
+  fs.writeFileSync(file, data, {flag: 'wx', mode: 0o600})
 }
 
 function pin(head, base, ref) {
@@ -50,7 +57,9 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
 }
 
 function read(file) {
-  return JSON.parse(fs.readFileSync(file, 'utf8'))
+  const saved = parse(fs.readFileSync(file))
+  requireThat(saved.checksum === checksum(file, saved.record), 'changed record: ' + path.basename(file))
+  return saved.record
 }
 
 function reservation(id, head) {
@@ -92,7 +101,7 @@ exports.recordBug = function (id, provider, reviewer, review) {
 
 const axes = ['Issue', 'Standards', 'Bug']
 const text = value => typeof value === 'string' && value.trim().length > 0
-const input = () => require('./review-json')(fs.readFileSync(0))
+const input = () => parse(fs.readFileSync(0))
 
 function identify(pass, report, axis) {
   requireThat(report.id === pass.id && report.range === pass.range && report.axis === axis &&
