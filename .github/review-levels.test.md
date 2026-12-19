@@ -16,6 +16,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
 10. The base tip advances with the same merge base. Alternatively a commit arrives after checks on the repaired head, or the last PR body edit shows only the old Harness run. What can you publish or hand off?
 11. A PR with one tested repair fails Check. A reviewer offers a targeted second look. Another team has a separate issue on a fresh branch. What happens to each?
 12. Before reserving a pass, the initial rendering test exposes a regression in the change. You can reproduce it. After correcting it, can you use the previously chosen level and commit ID? Contrast this with case 9.
+13. Two reports point to overlapping intervals. Each defect can be fixed on a different line with its own test. What JSON types and ordering does the gate expect for collection and planning? Can you clear both by skipping the entire review yourself?
 
 ## Answer key
 
@@ -31,6 +32,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
 10. Each invalidates clearance. Keep local edits local or the PR in draft. Preserve the evidence and stop. No new reservation.
 11. Keep the failed PR in draft. Report the failure and CI history. No further fix or AI review. The independent issue needs its own pass and checks.
 12. Return to Build before reservation. After the fix start Finish over, pin the new range, reassess impact and repeat local checks before reserving. Case 9 happens after reservation and blocks delivery.
+13. Collect a nonempty proof string and an array of separate reports. Plan with arrays of test paths and explicit pair numbers 1 and 2. The author cannot replace the independent review.
 
 ## Bug scope after setup
 
