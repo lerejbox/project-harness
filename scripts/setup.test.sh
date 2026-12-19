@@ -21,7 +21,7 @@ fail() { echo "FAIL: $*" >&2; failures=$((failures + 1)); }
 check_release_help() {
   local help option
   help=$(bash "$setup" --help) || { fail "setup --help failed"; return; }
-  for option in '--new --release TAG' 'Advanced' '--reviewer' '--tooling-policy' '--pre-commit' '--verify'; do
+  for option in '--new --release TAG' 'dev' 'doctor' '--reviewer' '--tooling-policy' '--pre-commit' '--verify'; do
     [[ "$help" == *"$option"* ]] || fail "setup --help omits $option"
   done
   [[ "$help" == *"--auto-merge no"* ]] || fail "setup --help must show the supported release setting --auto-merge no"
@@ -65,11 +65,10 @@ export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME
 # The template: the harness as it is in this checkout, committed in a repo of its own.
 template="$work/template"
 mkdir -p "$template"
-(cd "$here" && git ls-files --cached --others --exclude-standard) | while IFS= read -r f; do
-  [ -f "$here/$f" ] || continue
-  mkdir -p "$template/$(dirname "$f")"
-  cp "$here/$f" "$template/$f"
-done
+(set -o pipefail
+ (cd "$here" && git ls-files --cached --others --exclude-standard -z |
+    while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done |
+    tar -cf - --null -T -) | tar -xf - -C "$template") || exit 1
 git -C "$template" init -q && git -C "$template" add -A
 # Keep the executable bit from this checkout's index; Windows checkouts do not carry it on disk.
 (cd "$here" && git ls-files -s) | awk '$1 == "100755" { print $4 }' | while IFS= read -r f; do
@@ -172,6 +171,8 @@ HOOK
         case "$*" in *html_url*) printf 'https://github.com/fixture/demo/actions/runs/155 ' ;; esac
         printf '155 workflow_dispatch .github/workflows/check.yml main %s completed success 1\n' "${GH_STUB_HEAD:-$(git rev-parse HEAD)}"
         exit 0 ;;
+      *".full_name"*) echo "fixture/$(basename "$PWD")"; exit 0 ;;
+      *".permissions.admin"*) echo true; exit 0 ;;
       *".default_branch"*) echo main; exit 0 ;;
       *".visibility"*) if [ -f "$project.public" ]; then echo public; else echo private; fi; exit 0 ;;
       *"POST"*"actions/policies"*)
@@ -239,6 +240,36 @@ new_project() { # name, then any extra flags
 }
 
 check_release_help
+empty_clone onboarding
+(
+  set -e
+  cd "$work/onboarding"
+  if bash "$setup" --new --release v9.8.7 --yes --push no > "$work/no-push" 2>&1; then exit 1; fi
+  grep -q -- '--push no' "$work/no-push"
+  if printf 'no\n' | bash "$setup" --new --release v9.8.7 > "$work/cancel" 2>&1; then exit 1; fi
+  [ -z "$(git ls-remote origin)" ]
+  [ -z "$(git status --porcelain)" ]
+  printf 'yes\n' | bash "$setup" --new --release v9.8.7 > "$work/installed" 2>&1
+  grep -Fq 'Ready to work on dev' "$work/installed"
+  [ "$(git branch --show-current)" = dev ]
+  [ "$(git rev-parse --abbrev-ref '@{upstream}')" = origin/dev ]
+  [ "$(git rev-parse origin/dev)" = "$(git rev-parse origin/main)" ]
+  [ "$(git symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main ]
+  [ -z "$(git status --porcelain)" ]
+  test -f .github/harness-config.json
+  for root in .agents .claude; do
+    test -f "$root/skills/retro/SKILL.md"
+    test ! -e "$root/skills/grill"
+    test -f ".github/disabled-skills/${root#.}-grill/SKILL.md"
+  done
+  test -x .githooks/pre-push
+  if printf '%s %s refs/heads/main %s\n' refs/heads/dev "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" |
+    bash .githooks/pre-push; then exit 1; fi
+  bash scripts/setup --resume
+  [ "$(git rev-list --count HEAD)" = 1 ]
+)
+[ "$?" = 0 ] || { cat "$work/no-push" "$work/cancel" "$work/installed" 2>/dev/null; fail 'new project onboarding'; }
+if [ "${1:-}" = --onboarding ]; then exit "$failures"; fi
 # Supplying every supported choice needs no answer about automatic merging.
 empty_clone manualmerge
 out=$(cd "$work/manualmerge" && bash "$setup" --new --release v9.8.7 --name Demo --description Demo \
@@ -930,7 +961,7 @@ JS
   : > "$work/npm.log"
   install_wizard() {
     printf 'Demo\nCheck types.\n2\nnone\n2\n3\nnone\nA\nnone\nexample:high\nnone\n%s\n' "$1" |
-      EXPECT_RETRIEVAL=yes bash "$work/saved-setup" --new --release v9.8.7 >"$work/ts-output" 2>&1
+      EXPECT_RETRIEVAL=yes bash "$work/saved-setup" --legacy-prompts --new --release v9.8.7 >"$work/ts-output" 2>&1
   }
   if install_wizard /quit; then exit 1; fi
   if without_managers install_wizard yes; then exit 1; fi
@@ -1041,7 +1072,7 @@ grep -qx 'pre_commit=unsupported' "$work/conflict" &&
 
 empty_clone first
 out=$(cd "$work/first" && printf 'Demo\nA demo app.\n3\nnone\n4\n1\nyes\n' |
-  bash "$setup" --new --release v9.8.7 2>&1) || fail "first clone wizard failed: $out"
+  bash "$setup" --legacy-prompts --new --release v9.8.7 2>&1) || fail "first clone wizard failed: $out"
 second="$work/second"
 git clone -q "$GH_REMOTES/first.git" "$second" || exit 1
 grep -qx 'pre_commit=yes' "$second/.github/harness-choices" &&
@@ -1418,7 +1449,7 @@ grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
     clone="skills-$selection"
     new_project "$clone" --agents both --skills "$selection" --required-checks no --dependabot no >"$work/skills-output"
     cd "$work/$clone"
-    expected=(implement standards-review writing-for-agents)
+    expected=(fast-path implement release retro standards-review writing-for-agents)
     [ "$selection" = none ] || expected+=(grill maintain)
     for root in .agents/skills .claude/skills; do
       git ls-tree --name-only HEAD:"$root" | diff -u <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) -
@@ -1490,7 +1521,7 @@ echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name th
 empty_clone typed
 typed_setup() {
   (cd "$work/typed" && printf 'Typed Project\nTyped at the prompt.\n3\nnone\n4\nnone\n%s\n' "$1" |
-    bash "$setup" --new --release v9.8.7 2>&1)
+    bash "$setup" --legacy-prompts --new --release v9.8.7 2>&1)
 }
 out=$(typed_setup /quit)
 [ "$?" = 2 ] && grep -q 'Cancelled. No changes made.' <<< "$out" || fail "wizard did not cancel at confirmation: $out"
