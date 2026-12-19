@@ -204,16 +204,8 @@ function collect(pass, {proof, reports}) {
         identify(pass, bug, axis)
         const skip = take(axis)
         requireThat(skip.status === 'skipped' && skip.reviewer === bug.reviewer &&
-          (bug.plain || skip.refusal === bug.summary), 'unmatched Bug refusal.')
-        if (bug.plain) {
-          const entries = skip.findings.map(item => {
-            const lines = item.endLine && item.endLine !== item.line ? item.line + '-' + item.endLine : item.line
-            return item.file + ':' + lines + ' (' + item.severity + '): ' + item.description
-          })
-          requireThat(!/:\d+(?:-\d+)?\s*\((?:important|pre_existing|nit)\)/.test(skip.refusal) &&
-            [...entries, skip.refusal].join(' ') === bug.summary.replace(/\r?\n/g, ' '),
-            'plain reply does not match the findings and verbatim refusal.')
-        } else {
+          skip.refusal === bug.summary, 'unmatched Bug refusal.')
+        if (!bug.plain) {
           requireThat(!skip.findings.length, 'use the findings in the incomplete declaration.')
           include(axis, bug)
         }
