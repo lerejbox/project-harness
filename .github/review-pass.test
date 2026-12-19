@@ -42,7 +42,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n')
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/main', '84', provider, level, 'author'])
   const range = base + '..' + head
   const call = (command, data, status, ...args) =>
-    run(process.execPath, [gate, command, id, ...args], JSON.stringify(data), status)
+    run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
   const report = (axis, result) => ({id, range, axis, reviewer: axis + '-reader', ...result})
   const watch = (pr, status = 0, bucket = 'pass') => run(bash,
     [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
@@ -286,4 +286,11 @@ test('Failed CI blocks publication and cannot be replayed, repaired or reviewed 
   repo.call('publish', null, 3)
   repo.call('seal', proofOfRepair, 3, final)
   repo.call('plan', plan, 3)
+})
+
+test('Conflicting fields in a review cannot be resolved by taking the last value', () => {
+  const repo = fixture()
+  const report = JSON.stringify(repo.report('Combined', combined))
+  const duplicate = report.replace('"status":', '"sta\\u0074us":"incomplete","status":')
+  assert.match(repo.call('combined', duplicate, 3), /Duplicate keys/)
 })
