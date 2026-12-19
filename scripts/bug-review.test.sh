@@ -171,7 +171,13 @@ chmod +x "$work"/claude/claude "$work"/codex/codex "$work"/timer/sleep
 export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
 
 # expect <agents installed: claude, codex, "claude codex" or none> <exit: 0 or nonzero> <STUB> <text the output must contain> [options before the fixed point]
+scenario=0
 expect() {
+  # Each client response is a separate review unless testing a reservation.
+  if [ -z "${BUG_REVIEW_PASS:-}" ]; then
+    scenario=$((scenario + 1))
+    git -C "$repo" switch -qc "example-$scenario" || exit 1
+  fi
   local agents=$1 want=$2 stub=$3 text=$4 path="$work/timer:$bare_path" agent out status
   shift 4
   if [ "$#" -eq 0 ] && [ "$agents" != 'claude codex' ]; then set -- --agent "$agents"; fi
@@ -475,24 +481,27 @@ out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" -
 # An independent launch reserved one commit, then another arrived before Bug started.
 git -C "$repo" switch -q -c moved || exit 1
 reserved=$(git -C "$repo" rev-parse HEAD) || exit 1
-(cd "$repo" && "$BASH" "$script" --begin-round "$reserved") || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$reserved" "$base" origin/main 84 codex Comprehensive author) || exit 1
 revision newer
 for agent in claude codex; do
-  STUB_LOG="$work/moved-$agent" BUG_REVIEW_HEAD="$reserved" expect "$agent" nonzero none 'expected the pinned head'
+  STUB_LOG="$work/moved-$agent" BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$reserved" expect "$agent" nonzero none 'expected the pinned head'
   [ ! -e "$work/moved-$agent.started" ] || problem "$agent started for a different head"
 done
 
-# One branch shares four distinct reviewed commits across providers.
+# One launch for the reserved range. A direct call cannot replay it with either provider.
 git -C "$repo" switch -q -c rounds || exit 1
-for agent in codex claude codex claude; do
-  revision change
-  current=$(git -C "$repo" rev-parse HEAD) || exit 1
-  BUG_REVIEW_HEAD="$current" expect "$agent" 0 none 'no findings.'
-done
-expect codex 0 none 'no findings.'
-revision fifth
-out=$(cd "$repo" && PATH="$work/codex:$bare_path" STUB=none STUB_LOG="$work/fifth" "$BASH" "$script" --agent codex main 2>&1)
-[ "$?" -eq 3 ] && [ ! -e "$work/fifth.started" ] || problem "expected to stop before reviewing a fifth commit, got $out"
-
+current=$(git -C "$repo" rev-parse HEAD) || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 85 claude Comprehensive author) || exit 1
+BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 none 'no findings.'
+no_launch() {
+  local agent=$1 out
+  out=$(cd "$repo" && PATH="$work/$agent:$bare_path" STUB=none STUB_LOG="$work/again" "$BASH" "$script" --agent "$agent" main 2>&1)
+  [ "$?" -eq 3 ] && [ ! -e "$work/again.started" ] || problem "expected to stop before a second $agent launch, got $out"
+}
+BUG_REVIEW_PASS="$pass" no_launch claude
+no_launch codex
+revision second
+no_launch claude
+no_launch codex
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
