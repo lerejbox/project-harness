@@ -56,6 +56,8 @@ case "$*" in
   "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
   "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=$STUB_HEAD"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  "api graphql "*) echo "$STUB_EDIT" ;;
+  "api repos/{owner}/{repo}/actions/runs/102") echo "$STUB_RUN" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
 STUB

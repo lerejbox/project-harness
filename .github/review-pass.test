@@ -48,7 +48,12 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   const report = (axis, result) => ({id, range, axis, reviewer: axis + '-reader', ...result})
   const watch = (pr, status = 0, bucket = 'pass', env = {}) => run(bash,
     [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
-    {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket, ...env})
+    {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket,
+      STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:46Z'}),
+      STUB_RUN: JSON.stringify({id: 102, event: 'pull_request_target', run_attempt: 1,
+        path: '.github/workflows/harness.yml', head_sha: pr.headRefOid, created_at: '2026-12-19T07:22:49Z',
+        pull_requests: [{number: 7, head: {sha: pr.headRefOid}, base: {sha: pr.baseRefOid}}],
+        status: 'completed', conclusion: 'success'}), ...env})
   return {call, report, range, git, edit, commit, head, id, base, watch}
 }
 
@@ -268,11 +273,13 @@ test('Every fix in a grouped submission needs its own planned regression coverag
 })
 
 function live(repo, harness = 'first') {
-  const job = (name, link) => ({name, workflowName: name, status: 'COMPLETED', conclusion: 'SUCCESS',
-    detailsUrl: 'https://example.com/' + link})
+  const job = (name, run, id) => ({name, workflowName: name, status: 'COMPLETED', conclusion: 'SUCCESS',
+    detailsUrl: 'https://github.com/example/project/actions/runs/' + run + '/job/' + id})
   return {number: 7, state: 'OPEN', baseRefName: 'main', headRefName: 'change', isCrossRepository: false,
+    body: harness === 'first' ? 'Pending' : 'Check passed',
     baseRefOid: repo.base, headRefOid: repo.git('rev-parse', 'HEAD'),
-    statusCheckRollup: [job('Check', 'check'), job('Harness', harness)]}
+    statusCheckRollup: [job('Check', 100, 200), job('Harness', harness === 'edited' ? 102 : 101,
+      harness === 'first' ? 201 : 202)]}
 }
 
 test('CI verifies the final submission and a fresh Harness run after the evidence edit', () => {
@@ -446,4 +453,19 @@ test('The existing deadline also bounds the initial review and PR checks', () =>
   const out = repo.watch(live(repo), 3, 'pass', {WAIT_FOR_CHECKS_TIMEOUT_SECONDS: '4', STUB_DELAY: '3'})
   assert.match(out, /time limit reached/)
   repo.watch(live(repo), 3)
+})
+
+test('An old Harness rerun or a run before the final evidence edit cannot clear the PR', () => {
+  for (const variant of ['rerun', 'before', 'unchanged']) {
+    const repo = fixture()
+    collect(repo, [])
+    repo.call('plan', {})
+    const first = live(repo)
+    repo.watch(first)
+    const pr = live(repo, variant === 'rerun' ? 'rerun' : 'edited')
+    if (variant === 'unchanged') pr.body = first.body
+    const options = variant === 'before' ?
+      {STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:51Z'})} : {}
+    assert.match(repo.watch(pr, 3, 'pass', options), /evidence edit/)
+  }
 })
