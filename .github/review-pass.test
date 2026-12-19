@@ -76,3 +76,15 @@ test('Collect binds separate Security evidence, keeps partial findings and rejec
   assert.deepEqual(JSON.parse(call('collect', result)), {'Combined.Issue.1': finding})
   call('collect', result, 3)
 })
+
+test('Escalation keeps combined findings and excludes a refused scope from the separate assignments', () => {
+  const {call, report} = fixture()
+  const decision = report('Combined', {...combined, level: 'uncertain',
+    sections: {Standards: {...clean, summary: 'One defect.', findings: [finding]}, Issue: skipped, Bug: clean}})
+  assert.equal(call('combined', decision), 'Comprehensive')
+  const reports = [report('Security', clean), report('Standards', clean), report('Bug', skipped)]
+  call('collect', {proof, reports: reports.slice(0, 2)}, 3)
+  call('collect', {proof, reports: [...reports, report('Issue', clean)]}, 3)
+  call('collect', {proof, reports: reports.map(r => r.axis === 'Bug' ? report('Bug', clean) : r)}, 3)
+  assert.deepEqual(JSON.parse(call('collect', {proof, reports})), {'Combined.Standards.1': finding})
+})
