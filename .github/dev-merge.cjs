@@ -37,6 +37,14 @@ function requireGreen({repo,pr,head,tip},run) {
     if (!byWorkflow.has(key) || byWorkflow.get(key).id < run.id) byWorkflow.set(key,run)
   }
   if ([...byWorkflow.values()].some(r=>r.conclusion==='startup_failure')) throw Error('Workflow failed to start')
+  for (const check of checks.filter(c=>!['Check','Harness'].includes(c.name))) {
+    const owner = [...byWorkflow.values()].find(r=>check.link?.startsWith(
+      'https://github.com/'+repo+'/actions/runs/'+r.id+'/job/'))
+    if (!owner || !forPR(owner) || owner.head_sha!==head ||
+        owner.status!=='completed' || owner.conclusion!=='success') {
+      throw Error('Additional check not verified on this PR')
+    }
+  }
   for (const [name,event] of [['Check','pull_request'],['Harness','pull_request_target']]) {
     const path = '.github/workflows/'+name.toLowerCase()+'.yml'
     const latest = runs.filter(r=>r.path===path && r.event===event &&
