@@ -14,7 +14,7 @@ assert.equal(process.env.GH_TOKEN, 'dummy')
 const resolved = spawnSync(bash, ['-c', 'test "$(command -v gh)" = "$PWD/bin/gh"'])
 assert.equal(resolved.status, 0, 'expected the offline gh stub in the child shell')
 
-function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n', standalone = false) {
+function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n', standalone = false, file = 'app') {
   const cwd = fs.mkdtempSync(path.join(root, 'case-'))
   function run(command, args, input, status = 0, env = {}) {
     const result = spawnSync(command, args, {cwd, encoding: 'utf8', input, env: {...process.env, ...env}})
@@ -37,7 +37,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n',
   git('remote', 'add', 'origin', cwd)
   git('fetch', '-q', 'origin', 'main')
   git('switch', '-qc', 'change')
-  edit('app', source)
+  edit(file, source)
   const head = commit('change')
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/main', standalone ? '-' : '84',
     provider, level, 'author', ...(standalone ? ['standalone'] : [])])
@@ -371,4 +371,16 @@ test('Changing branches cannot reserve the reviewed head or the repair again', (
   const final = repo.commit('fix')
   repo.call('seal', proofOfRepair, 0, final)
   repeat(final, 'other-repair')
+})
+
+test('Regression paths cannot name production files or overlap a planned repair', () => {
+  const repo = fixture('Lightweight', 'codex', '// test\n', false, 'app.test.js')
+  collect(repo, [{...finding, file: 'app.test.js'}])
+  repo.call('plan', plan, 3)
+  repo.call('plan', {'Combined.Issue.1': {...repair, tests: ['issue.test.js']}})
+  const app = fixture()
+  collect(app)
+  for (const file of ['src/api-test-utils/live.js', 'src/test_helper/main.js']) {
+    app.call('plan', {'Combined.Issue.1': {...repair, tests: [file]}}, 3)
+  }
 })
