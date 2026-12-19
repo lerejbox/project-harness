@@ -257,7 +257,7 @@ esac
   : > "$GH_LOG"
   if new_project oldgit --required-checks no --dependabot no >"$work/old-git"; then exit 1; fi
   grep -Fq -- '--no-lazy-fetch' "$work/old-git"
-  grep -Fiq 'update Git' "$work/old-git"
+  grep -Fq 'Update Git' "$work/old-git"
   test ! -e "$work/oldgit/AGENTS.md"
   test -z "$(git -C "$work/oldgit" ls-remote origin)"
   if grep -Eq 'label create|dispatches' "$GH_LOG"; then exit 1; fi
