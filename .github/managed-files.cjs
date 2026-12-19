@@ -69,7 +69,7 @@ if (require.main===module) {
     const current=before===null ? 'absent' :
       execFileSync('git',['hash-object','--no-filters','--stdin'],{input:before,encoding:'utf8'}).trim()
     if (current!==version) throw Error(file+' changed during setup. Review your edits before retrying.')
-    return {file,before,after:fs.readFileSync(plan,'utf8')}
+    return {file,before,after:plan==='-' ? null : fs.readFileSync(plan,'utf8')}
   }
   try {
     if (args[0]==='--rollback') {

@@ -402,7 +402,14 @@ set_one_way_doors() {
       die "$doors_file changed during setup. Review your edits before retrying."
   fi
   $change_doors || return 0
-  if [ "$one_way_doors" = none ]; then
+  if [ -n "$setup_journal" ]; then
+    tmp=-
+    if [ "$one_way_doors" != none ]; then
+      tmp="$template_dir/.git/doors-plan"
+      printf '%s\n' "$requested_doors" > "$tmp" || die "Cannot prepare $doors_file."
+    fi
+    publish_edits "$doors_file" "$doors_before" "$tmp" || die "Cannot update $doors_file."
+  elif [ "$one_way_doors" = none ]; then
     rm -f "$doors_file" || die "Cannot remove $doors_file."
   else
     tmp=$(mktemp -d "$doors_file.XXXXXX") || die "Cannot prepare $doors_file."
@@ -877,8 +884,6 @@ wire_catalogue() {
   if [ "$mode" = new ]; then
     provision_catalogue --prepare
   else
-    setup_journal="$template_dir/.git/setup-changes"
-    : > "$setup_journal" || die "Cannot record tooling changes."
     provision_catalogue --reconfigure "$setup_journal" "${inputs[@]}"
   fi
   local boundary_check=""
@@ -1167,11 +1172,13 @@ apply_choices() {
   [ -n "$release" ] || activate_hooks
   [ "$wizard" = yes ] || agent_trust
   if [ -n "$release" ] && { [ -z "$previous_language" ] || [ "$previous_language" = catalogue ]; } && [ -n "$(current_language)" ]; then
-    local file hash
+    local file hash configured_plan="$template_dir/.git/configured-plan"
     for file in $language_files; do
       hash=$(git hash-object "$file") || die "Cannot record $file."
-      printf '%s %s\n' "$hash" "$file"
-    done > .github/harness-configured || die "Cannot record configured files."
+      printf '%s %s\n' "$hash" "$file" || die "Cannot record $file."
+    done > "$configured_plan" || die "Cannot prepare configured files."
+    publish_edits .github/harness-configured "$configured_before" "$configured_plan" ||
+      die "Cannot record configured files."
   fi
   set_auto_merge
   set_one_way_doors
@@ -1285,7 +1292,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
 choices_file=.github/harness-choices
 reviewer_file=.github/reviewer-settings
 doors_file=docs/agents/one-way-doors.md
-choices_before=absent reviewer_before=absent doors_before=absent
+choices_before=absent reviewer_before=absent doors_before=absent configured_before=absent
 reviewer_previous=- reviewer_saved=-
 reviewer_claude=session reviewer_codex=session
 reviewer_changes=()
@@ -1690,7 +1697,11 @@ reconfigure() {
   [ "$(selection_version AGENTS.md)" = "$agents_before" ] ||
     die "AGENTS.md changed during setup. Review the project details and retry."
   check_language_prerequisites
-  [ -z "$release" ] || plan_reviewers
+  if [ -n "$release" ]; then
+    plan_reviewers
+    setup_journal="$template_dir/.git/setup-changes"
+    : > "$setup_journal" || die "Cannot record setup changes."
+  fi
   before=$(worktree_tree)
   apply_choices
   configure_repository
@@ -1897,6 +1908,7 @@ if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
   cd "${top:?run setup inside the project}" || exit 1
   if [ "$mode" = reconfigure ]; then
     doors_before=$(selection_version "$doors_file") || die "Cannot read $doors_file."
+    configured_before=$(selection_version .github/harness-configured) || die "Cannot read .github/harness-configured."
   fi
   if [ ! -f "$choices_file" ] && git cat-file -e "HEAD:$choices_file" 2>/dev/null; then
     die "Restore $choices_file before rerunning setup."
