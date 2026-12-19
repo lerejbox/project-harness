@@ -96,3 +96,18 @@ test('a newer run for a different PR cannot displace this PR result',()=>{
   merge(f,{repo,tip,enabled:true},f.run)
   assert.equal(f.calls.length,1)
 })
+test('additional successful checks require evidence for the same PR and base',()=>{
+  const f=fixture()
+  f.checks.push({name:'custom',state:'SUCCESS',link:'https://github.com/org/app/actions/runs/47/job/990'})
+  f.runs.push({...f.runs[0],path:'.github/workflows/custom.yml',id:47,
+    pull_requests:[{...f.pull,base:{...f.pull.base,sha:'c'.repeat(40)}}]})
+  assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run))
+  assert.equal(f.calls.length,0)
+})
+test('accept an additional current check from the same PR',()=>{
+  const f=fixture()
+  f.checks.push({name:'custom',state:'SUCCESS',link:'https://github.com/org/app/actions/runs/47/job/990'})
+  f.runs.push({...f.runs[0],path:'.github/workflows/custom.yml',id:47})
+  merge(f,{repo,tip,enabled:true},f.run)
+  assert.equal(f.calls.length,1)
+})
