@@ -26,6 +26,8 @@ function fixture(level = 'Lightweight', provider = 'codex') {
     return git('rev-parse', 'HEAD')
   }
   git('init', '-q', '-b', 'main')
+  fs.mkdirSync(path.join(cwd, 'scripts'))
+  edit('scripts/check', 'set -eu\nnode app.test.js\nnode -e \'require("node:assert/strict").equal(require("./app"), "once")\'\n')
   edit('app', 'base\n')
   const base = commit('base')
   git('remote', 'add', 'origin', cwd)
@@ -157,4 +159,36 @@ test('A remote-only base change invalidates the review before a repair can open'
   collect(repo)
   repo.git('update-ref', 'refs/heads/main', repo.head)
   repo.call('plan', plan, 3)
+})
+
+function startRepair() {
+  const repo = fixture()
+  collect(repo)
+  repo.call('plan', plan)
+  return repo
+}
+
+function regression(repo) {
+  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n')
+  repo.commit('test rendered hint')
+}
+
+const proofOfRepair = {regression: 'node app.test.js failed, then passed', integration: 'scripts/check loads app',
+  resolved: {'Combined.Issue.1': 'Saved input now shows one hint.'}}
+
+test('Seal one tested repair, with no new review and no second submission', () => {
+  const repo = startRepair()
+  const {call, edit, commit, range, head} = repo
+  call('publish', null, 3)
+  regression(repo)
+  edit('app', 'module.exports = "once"\n')
+  const final = commit('show one hint')
+  call('publish', null, 3)
+  call('seal', proofOfRepair, 0, final)
+  assert.deepEqual(JSON.parse(call('publish')), {reviewed: range, tested: head + '..' + final, final})
+  call('seal', proofOfRepair, 3, final)
+  edit('app', 'module.exports = "twice"\n')
+  const next = commit('unreviewed')
+  call('publish', null, 3)
+  call('seal', proofOfRepair, 3, next)
 })
