@@ -262,8 +262,8 @@ const bothResults = {regression: 'node app.test.js and node label.test.js each f
 test('Every fix in a grouped submission needs its own planned regression coverage', () => {
   const repo = twoFindings()
   repo.edit('app', bothFixed)
-  const head = repo.commit('fix both')
-  assert.match(repo.call('seal', bothResults, 3, head), /regression/)
+  const head = repo.commit('fix both', 'green')
+  assert.match(repo.call('seal', bothResults, 3, head), /distinct repairs require separate regression commits/)
   const grouped = twoFindings()
   grouped.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
   grouped.commit('fix hint', 'green')
@@ -406,7 +406,7 @@ test('Regression paths cannot name production files or overlap a planned repair'
 test('A later fix in the same file cannot rewrite an earlier repair', () => {
   const repo = twoFindings()
   repo.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
-  repo.commit('fix hint')
+  repo.commit('fix hint', 'green')
   labelTest(repo)
   repo.edit('app', 'module.exports = "once" // other change\n// middle\n// corrected label\n')
   const final = repo.commit('change hint again while correcting label')
@@ -434,8 +434,8 @@ test('One test commit cannot cover two distinct fixes just because the test file
   repo.call('plan', {...plan, 'Combined.Issue.2': repair})
   regression(repo)
   repo.edit('app', bothFixed)
-  const final = repo.commit('bundle two fixes')
-  assert.match(repo.call('seal', bothResults, 3, final), /regression/)
+  const final = repo.commit('bundle two fixes', 'green')
+  assert.match(repo.call('seal', bothResults, 3, final), /distinct repairs require separate regression commits/)
 })
 
 test('A written claim cannot substitute for running the test on both commits', () => {
