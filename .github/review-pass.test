@@ -151,3 +151,10 @@ test('Publication with no local fixes requires the original head, live base and 
   commit('later')
   call('publish', null, 3)
 })
+
+test('A remote-only base change invalidates the review before a repair can open', () => {
+  const repo = fixture()
+  collect(repo)
+  repo.git('update-ref', 'refs/heads/main', repo.head)
+  repo.call('plan', plan, 3)
+})
