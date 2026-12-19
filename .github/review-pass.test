@@ -88,3 +88,16 @@ test('Escalation keeps combined findings and excludes a refused scope from the s
   call('collect', {proof, reports: reports.map(r => r.axis === 'Bug' ? report('Bug', clean) : r)}, 3)
   assert.deepEqual(JSON.parse(call('collect', {proof, reports})), {'Combined.Standards.1': finding})
 })
+
+test('Independent verification is required for every retained Security item', () => {
+  const {call, report} = fixture()
+  call('combined', report('Combined', combined))
+  const source = report('Security', {...skipped, findings: [finding, finding, finding]})
+  const first = report('Refute.1', {...clean, summary: 'Above threshold.', score: 8})
+  const second = report('Refute.2', skipped)
+  const third = report('Refute.3', {...clean, summary: 'Below threshold.', score: 7})
+  for (const reports of [[source, first], [source, {...first, score: 11}, second, third],
+    [source, {...first, reviewer: source.reviewer}, second, third]]) call('collect', {proof, reports}, 3)
+  const kept = call('collect', {proof, reports: [source, first, second, third]})
+  assert.deepEqual(JSON.parse(kept), {'Security.1': finding})
+})
