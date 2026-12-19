@@ -81,8 +81,8 @@ switch (STUB) {
     break
   case 'guardrail':
     review.status = 'incomplete'
-    review.reason = 'A guardrail prevents further review.'
     finding('Earlier finding.')
+    review.reason = 'A guardrail prevents further review.'
     break
   case 'refused':
     review.status = 'incomplete'
