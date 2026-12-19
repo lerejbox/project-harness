@@ -163,6 +163,7 @@ while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   legacy) printf '(none)\r\n' > "$answer" ;;
   plain-refusal) echo 'A guardrail prevents review.' > "$answer" ;;
+  partial-refusal) echo "$PARTIAL_REPLY" > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   empty) : > "$answer" ;;
   stdout) echo 'Review stopped. No declaration was written.' ;;
@@ -537,13 +538,14 @@ pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/m
 BUG_REVIEW_PASS="$pass" expect codex nonzero guardrail 'incomplete review'
 skipped_bug() {
   node -e '
-    const [id, range, refusal, prior, reviewer] = process.argv.slice(1)
+    const [id, range, refusal, prior, reviewer, description] = process.argv.slice(1)
     const data = JSON.parse(prior)
     for (const item of data.reports) Object.assign(item, {id, range})
     data.reports.push({id, range, axis: "Bug", reviewer,
-      status: "skipped", refusal, scope: "remaining review", findings: []})
+      status: "skipped", refusal, scope: "remaining review",
+      findings: description ? [{file: "app.py", line: 1, severity: "important", description}] : []})
     console.log(JSON.stringify(data))
-  ' "$pass" "$base..$current" "$1" "$evidence" "${2:-Codex 0.177.4}" | (cd "$repo" && node "$gate" collect "$pass")
+  ' "$pass" "$base..$current" "$1" "$evidence" "${2:-Codex 0.177.4}" "${3:-}" | (cd "$repo" && node "$gate" collect "$pass")
 }
 if skipped_bug 'unknown' 2>/dev/null; then problem "accepted a different refusal"; fi
 found=$(skipped_bug 'A guardrail prevents further review.') || problem "lost the permitted skip"
@@ -561,6 +563,16 @@ for agent in codex claude; do
   found=$(skipped_bug 'A guardrail prevents review.' "$reviewer") || problem "lost guardrail refusal from $agent"
   [ "$found" = '{}' ] || problem "invalid retained result"
 done
+
+git -C "$repo" switch -qc partial-refusal || exit 1
+revision partial-refusal
+current=$(git -C "$repo" rev-parse HEAD) || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 89 codex Comprehensive author) || exit 1
+reply='app.py:1 (important): Value is lost. A guardrail prevents further review.'
+PARTIAL_REPLY="$reply" BUG_REVIEW_PASS="$pass" expect codex nonzero partial-refusal 'Reviewer: Codex 0.177.4'
+if skipped_bug "$reply" '' 'Invented.' 2>/dev/null; then problem "accepted an invented finding"; fi
+found=$(skipped_bug "$reply" '' 'Value is lost.') || problem "lost the plain partial refusal"
+[[ $found == *'Value is lost.'* ]] || problem "lost the finding before a plain refusal"
 
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
