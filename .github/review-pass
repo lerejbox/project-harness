@@ -179,6 +179,7 @@ function collect(pass, {proof, reports}) {
   function take(axis, saved) {
     const report = saved ?? reports.find(item => item.axis === axis)
     const blocked = report?.beforeLaunch === true
+    requireThat(!blocked || axis === 'Security' || axis.startsWith('Refute.'), 'missing launch for ' + axis)
     requireThat(report && (blocked ? report.status === 'skipped' && !report.findings.length :
       !reviewers.has(report.reviewer)), 'missing independent ' + axis + ' report.')
     identify(pass, report, axis, blocked)
@@ -212,8 +213,8 @@ function collect(pass, {proof, reports}) {
         }
       } else take(axis, bug)
     } else {
-      const result = take(axis)
-      if (axis === 'Bug') requireThat(result.beforeLaunch === true, 'missing Bug receipt.')
+      requireThat(axis !== 'Bug', 'missing Bug receipt.')
+      take(axis)
     }
   }
   const security = take('Security')
