@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# Sets up project-harness in a new or existing project, asking each choice in the terminal.
-# Start a project (from anywhere):
-#   bash <(curl -fsSL https://raw.githubusercontent.com/lerejbox/project-harness/v0.2.0/scripts/setup)
-# Change a choice later, from inside the project: bash scripts/setup
-# Every question has a flag (bash scripts/setup --help), so it also runs without prompts.
+# Run the saved release installer from an empty clone, then use the installed
+# scripts/setup to reconfigure or verify. See --help for flags and adoption.
 # Written for bash 3.2 (macOS) and Git Bash (Windows): no mapfile, no sed -i.
 set -u
 
@@ -19,27 +16,76 @@ ruleset_name="project-harness checks"
 
 usage() {
   cat <<'EOF'
-Usage: bash scripts/setup [options]
+New project
+  bash /path/to/setup --new --release TAG
 
-Asks each choice in the terminal. A flag answers its question; --yes takes the default for the rest.
+  From the empty GitHub clone with only origin configured, replace vX.Y.Z
+  with the published wizard release. Keep the installer outside the clone.
+  Setup checks that the saved file matches that release before it starts.
 
-  --new REPO              start a new project: create the GitHub repo REPO from the template
-  --existing              add the harness to the git repo in the current directory
-  --visibility private|public   the new repo's visibility (default: private)
-  --name TEXT             project name, the title of AGENTS.md
-  --description TEXT      one sentence: what the project is
-  --language python|typescript|other   installs and wires a formatter, linter, type checker and tests
-  --auto-merge yes|no     merge two-way-door pull requests once checks pass (default: no)
-  --one-way-doors TEXT    what a revert can't undo here, separated by ";" (or "none")
-  --required-checks yes|no   require Check and Harness to pass before merging (default: yes)
-  --dependabot yes|no     enable alerts and security updates (default yes on first setup if both are off, no keeps current settings)
-  --push yes|no           existing project: push the branch and open the pull request (default: yes)
-  --yes                   take the default for every question not answered by a flag
-  --verify                only check that the harness is installed intact and working
+  tag=vX.Y.Z
+  installer=$(mktemp) &&
+    curl -fsSL "https://raw.githubusercontent.com/lerejbox/project-harness/$tag/scripts/setup" -o "$installer" &&
+    bash "$installer" --new --release "$tag"
+
+  Choose Claude Code, Codex or both. Optional skills start unchecked.
+  Choose Python, TypeScript, both or Decide later (default). Pre-commit
+  and required checks start on. Dependabot starts off.
+  At review, enter A for Advanced. Module boundary checks and running
+  language checks before commits start off. Standards and Issue reviewers
+  inherit your session model and effort unless you override them here.
+  Type yes to install, push one commit and wait for Check. Enter cancels.
+
+Installed project
+  bash scripts/setup           Review saved choices and apply with yes.
+                               Review file changes before committing.
+  bash scripts/setup --verify  Check the installation using saved settings.
+  Both fetch the recorded release. Reruns keep the tag and skills.
+  Fixed presets keep their language checks. Use Advanced to change
+  reviewer settings and one-way doors.
+
+Scripted setup
+  Any choice flag below or --yes skips the wizard and final confirmation.
+  Setup asks remaining questions unless you use --yes to accept defaults.
+  New installs still push. Scripted defaults for a new release follow.
+
+  --name TEXT                  Project name (clone directory name)
+  --description TEXT           What the project does in one sentence
+  --agents claude|codex|both   Detect installed agents by default
+  --skills LIST                Comma-separated grill,retro,maintain or none (default)
+  --reviewer provider=session  Inherit session settings (default)
+  --reviewer provider=model:effort  Set once per selected provider (claude or codex)
+                               Applies only to Standards and Issue reviews.
+  --language python|typescript|other  Fixed preset or skip tools (other, default)
+  --tooling-policy JSON        Complete policy instead of --language. See
+                               .github/tooling.json in a wizard installation.
+                               Commit checks require --pre-commit yes.
+  --pre-commit yes|no          Activate hooks (yes). Active hooks stay on.
+  --required-checks yes|no     Require a PR, Check and Harness (yes)
+  --dependabot yes|no          Enable alerts and security updates (yes)
+                               For both GitHub options, no keeps current settings.
+  --one-way-doors TEXT         Quote irreversible changes separated by ";"
+                               or use none (default).
+  --auto-merge no              Automatic merging is unsupported for releases.
+                               The optional workflow is for legacy adoption only.
+  --command-guardrails yes     Required for releases
+  --protected-files yes        Required for releases
+
+Release reports
+  --capabilities or --capabilities=2  Open file descriptor 3 for results
+  (e.g. 3>report.txt). Reporting alone does not skip the wizard.
+
+Existing project without the harness
+  bash /path/to/setup --existing  Adopt on a branch in a clean repo with origin.
+  --push yes|no                  Push that branch and open a PR (default yes).
+
+  -h, --help                     Show this help.
 EOF
+  [ -z "$git_bash" ] || say "Git Bash executable: $git_bash"
 }
 
 say() { printf '%s\n' "$*"; }
+detail() { [ "${wizard:-no}" = yes ] || say "$@"; }
 die() {
   printf 'setup: %s\n' "$*" >&2
   [ -z "$recovery" ] || printf '%s\n' "$recovery" >&2
@@ -48,6 +94,15 @@ die() {
 # Set while setup is partway through changes, to say how to undo them.
 recovery=""
 no_answer() { die "no answer to \"$1\". Give it as a flag: bash scripts/setup --help"; }
+
+git_bash=""
+case "$OSTYPE" in
+  msys*)
+    git_bash="$(cygpath -am /)/bin/bash.exe"
+    [ -x "$git_bash" ] || die "Open Git Bash from Git for Windows and retry."
+    export PATH="/usr/bin:/bin:$PATH"
+    ;;
+esac
 
 # --- Questions ---------------------------------------------------------------------
 
@@ -116,19 +171,32 @@ check_prerequisites() { # extra required commands, each as "command|install hint
     missing="$missing
   - GitHub CLI $gh_minimum or later: https://cli.github.com/"
   fi
-  if command -v claude >/dev/null 2>&1; then
+  if [ "$agents" = codex ]; then
+    command -v codex >/dev/null 2>&1 || missing="$missing
+  - Install Codex for --agents codex."
+  elif command -v claude >/dev/null 2>&1; then
     version=$(claude --version | sed -n '1s/^\([0-9][0-9.]*\).*/\1/p')
     if ! version_at_least "${version:-0.0.0}" "$claude_minimum"; then
-      if command -v codex >/dev/null 2>&1; then
+      if [ -z "$agents" ] && command -v codex >/dev/null 2>&1; then
+        agents=codex
         say "Use Codex until you update Claude Code to $claude_minimum or later with claude update."
       else
         missing="$missing
   - Claude Code $claude_minimum or later (you have ${version:-unknown}): run claude update"
       fi
     fi
-  elif ! command -v codex >/dev/null 2>&1; then
+  elif [ -n "$agents" ] || ! command -v codex >/dev/null 2>&1; then
     missing="$missing
   - Claude Code $claude_minimum or later, or Codex: https://claude.com/claude-code or https://github.com/openai/codex"
+  fi
+  if [ "$agents" = both ] && ! command -v codex >/dev/null 2>&1; then
+    missing="$missing
+  - Install Codex for --agents both."
+  fi
+  if [ -z "$agents" ] && [ "$mode" = new ]; then
+    if ! command -v claude >/dev/null 2>&1; then agents=codex
+    elif command -v codex >/dev/null 2>&1; then agents=both
+    else agents=claude; fi
   fi
   command -v gitleaks >/dev/null 2>&1 || missing="$missing
   - gitleaks (the commit hook scans for secrets with it): https://github.com/gitleaks/gitleaks#installing"
@@ -151,11 +219,58 @@ check_language_prerequisites() {
 
 template_dir=""
 fetched_dir=""
-trap '[ -z "$fetched_dir" ] || rm -rf "$fetched_dir"' EXIT
+setup_journal=""
+activated_here=no
+# The caller owns descriptor 3. Only fixed keys and enum values leave this channel.
+capabilities=no
+capability_header=(schema=1)
+protection_option=no
+installation_status=pending
+first_status=pending
+hook_status=pending
+rules_status=pending
+dependabot_status=pending
+dependabot_observed=unknown
+rules_observed=unknown
+command_status=pending
+files_status=pending
+
+capability_report() {
+  local result=failed
+  [ "$1" != 0 ] || result=success
+  shift
+  [ "$rules_status" != verified ] || rules_observed=on
+  printf '%s\n' "$@" "installation=$installation_status" "first_check=$first_status" \
+    "pre_commit=$hook_status" "command_guardrails=$command_status" "protected_files=$files_status" \
+    "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported \
+    "required_checks_observed=$rules_observed" "dependabot_observed=$dependabot_observed" "result=$result"
+}
+
+report_setup() {
+  local status=$1
+  if [ -n "$setup_journal" ]; then
+    if [ "$status" != 0 ] && [ "$activated_here" = yes ]; then
+      hook_status=pending
+      git config --local --fixed-value --unset core.hooksPath .githooks ||
+        say "Review core.hooksPath before retrying. Setup could not restore the previous hook setting." >&2
+    fi
+    if [ "$status" = 0 ] || publish_edits --rollback; then
+      rm -rf "${setup_journal%/*}" || say "Remove the temporary setup files in ${setup_journal%/*}." >&2
+    else
+      say "Review git status and the saved originals in ${setup_journal%/*} before retrying." >&2
+    fi
+  fi
+  if [ "$capabilities" = yes ]; then
+    capability_report "$status" "${capability_header[@]}" >&3 || status=1
+  fi
+  [ -z "$fetched_dir" ] || rm -rf "$fetched_dir"
+  exit "$status"
+}
+trap 'report_setup $?' EXIT
 
 # Fetches the template at a ref (branch, tag or commit) into template_dir.
 fetch_template() {
-  if [ -n "${HARNESS_TEMPLATE_DIR:-}" ]; then
+  if [ -z "$release" ] && [ -n "${HARNESS_TEMPLATE_DIR:-}" ]; then
     template_dir=$HARNESS_TEMPLATE_DIR
     return 0
   fi
@@ -164,7 +279,7 @@ fetch_template() {
   template_dir=$(mktemp -d)
   fetched_dir=$template_dir
   git init -q "$template_dir" &&
-    git -C "$template_dir" fetch -q --depth 1 "https://github.com/$template_repo.git" "$1" &&
+    git -C "$template_dir" fetch -q --depth 1 "https://github.com/$template_repo.git" "$1" 2>/dev/null &&
     git -C "$template_dir" checkout -q FETCH_HEAD ||
     die "could not fetch $template_repo at $1. Check your connection and that the repo is reachable."
 }
@@ -173,14 +288,31 @@ template_files() { git -C "$template_dir" ls-files | grep -vx "README.md"; }
 
 # --- Editing files -------------------------------------------------------------------
 
-# Replaces a file with stdin, so a failed edit never leaves it half-written.
-# Replaces a file's content with stdin. Writing through the file keeps its mode: a hook that
-# loses its executable bit is skipped without a word on macOS and Linux.
-replace_file() {
-  local tmp
-  tmp=$(mktemp) && cat > "$tmp" && cat "$tmp" > "$1"
-  rm -f "$tmp"
+publish_edits() {
+  node "$template_dir/.github/managed-files.cjs" "$setup_journal" "$@"
 }
+
+record_edit() {
+  [ -z "$setup_journal" ] || publish_edits --record "$@"
+}
+
+# Publish only a complete edit and keep the original mode, including executable hooks.
+replace_file() ( # file, command producing its new contents
+  set -o pipefail
+  local file=$1 before tmp
+  shift
+  if [ "$file" = AGENTS.md ] && [ "$mode" = reconfigure ]; then
+    before=$agents_before
+  else
+    before=$(selection_version "$file") || exit 1
+  fi
+  tmp=$(mktemp "$file.XXXXXX") || exit 1
+  trap 'rm -f "$tmp"' EXIT
+  cp -p "$file" "$tmp" &&
+    "$@" | cat > "$tmp" || exit 1
+  record_edit "$file" "$before" "$tmp" &&
+    [ "$(selection_version "$file")" = "$before" ] && mv "$tmp" "$file"
+)
 
 # True until a new project's repo exists: before then there are no current answers to read.
 before_repo=false
@@ -189,16 +321,16 @@ description_placeholder="{One sentence: what this project is.}"
 current_description() { ! $before_repo && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vxF "$description_placeholder"; }
 
 write_agents_md() {
-  NAME=$name DESCRIPTION=$description awk '
+  NAME=$name DESCRIPTION=$description replace_file AGENTS.md awk '
     NR == 1 { print "# " ENVIRON["NAME"]; next }
     NR == 3 && ENVIRON["DESCRIPTION"] != "" { print ENVIRON["DESCRIPTION"]; next }
-    { print }' AGENTS.md | replace_file AGENTS.md
+    { print }' AGENTS.md || die "Cannot update AGENTS.md."
 }
 
 # Adds a line to the end of the section that starts with the given heading.
 add_line_to_section() { # file, heading, line
   grep -qxF -- "$3" "$1" && return 0
-  HEADING=$2 LINE=$3 awk '
+  HEADING=$2 LINE=$3 replace_file "$1" awk '
     { lines[NR] = $0 }
     END {
       for (i = 1; i <= NR; i++) if (lines[i] == ENVIRON["HEADING"]) start = i
@@ -206,12 +338,16 @@ add_line_to_section() { # file, heading, line
       if (start) for (i = start + 1; i <= NR; i++) if (lines[i] ~ /^## /) { last = i - 1; break }
       while (last > start && lines[last] == "") last--
       for (i = 1; i <= NR; i++) { print lines[i]; if (i == last) print ENVIRON["LINE"] }
-    }' "$1" | replace_file "$1"
+    }' "$1" || die "Cannot update $1."
 }
 
-remove_line() { grep -vxF -- "$2" "$1" | replace_file "$1"; }
+remove_line() { replace_file "$1" grep -vxF -- "$2" "$1" || die "Cannot update $1."; }
 
-create_label() { gh label create "$1" --force >/dev/null || die "could not create the $1 label (gh's error is above)."; }
+create_label() {
+  recheck_destination
+  gh label create "$1" --force >/dev/null 2>&1 ||
+    die "Cannot create the $1 label. Check write access to Issues and retry."
+}
 
 # --- Choices ---------------------------------------------------------------------------
 
@@ -227,8 +363,6 @@ set_auto_merge() {
     remove_line docs/agents/issue-tracker.md "$door_line"
   fi
 }
-
-doors_file=docs/agents/one-way-doors.md
 
 render_one_way_doors() (
   set -o pipefail
@@ -257,7 +391,7 @@ current_one_way_doors() {
 ask_one_way_doors() {
   local saved original
   saved=$(current_one_way_doors) || die "Cannot read $doors_file."
-  ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$saved"
+  [ "$wizard" = yes ] || ask one_way_doors "What can a revert not undo here, such as database migrations? Separate with \";\", or none" "$saved"
   change_doors=false
   [ "$one_way_doors" = "$saved" ] && return 0
   if [ "$one_way_doors" != none ]; then
@@ -277,14 +411,20 @@ ask_one_way_doors() {
 
 set_one_way_doors() {
   local tmp
+  if [ "$mode" != existing ]; then
+    [ "$(selection_version "$doors_file")" = "$doors_before" ] ||
+      die "$doors_file changed during setup. Review your edits before retrying."
+  fi
   $change_doors || return 0
   if [ "$one_way_doors" = none ]; then
-    rm -f "$doors_file" || die "Cannot remove $doors_file."
+    record_edit "$doors_file" "$doors_before" - && rm -f "$doors_file" || die "Cannot remove $doors_file."
   else
     tmp=$(mktemp -d "$doors_file.XXXXXX") || die "Cannot prepare $doors_file."
     # Keep existing permissions. New files use the project's normal creation mode.
     { [ ! -f "$doors_file" ] || cp -p "$doors_file" "$tmp/doors"; } &&
-      printf '%s\n' "$requested_doors" > "$tmp/doors" && mv "$tmp/doors" "$doors_file" || {
+      printf '%s\n' "$requested_doors" > "$tmp/doors" &&
+      record_edit "$doors_file" "$doors_before" "$tmp/doors" &&
+      mv "$tmp/doors" "$doors_file" || {
       rm -f "$tmp/doors"
       rmdir "$tmp"
       die "Cannot write $doors_file."
@@ -293,12 +433,16 @@ set_one_way_doors() {
   fi
 }
 
-# List responses omit conditions and rules. Read each active policy before
-# adding anything. Leave overlapping or broader event policies to the owner.
-actions_api() {
-  gh api "$@" -H 'X-GitHub-Api-Version: 2026-03-10'
+settings_api() {
+  gh api "$@" 2>/dev/null
 }
 
+actions_api() {
+  settings_api "$@" -H 'X-GitHub-Api-Version: 2026-03-10'
+}
+
+# List responses omit conditions and rules. Read each active policy before
+# adding anything. Leave overlapping or broader event policies to the owner.
 event_policy() {
   local ids id state found=no
   ids=$(actions_api 'repos/{owner}/{repo}/actions/policies' --paginate \
@@ -327,10 +471,11 @@ event_policy() {
 
 enable_harness_event() {
   local visibility
-  visibility=$(gh api 'repos/{owner}/{repo}' --jq .visibility) || return 1
+  visibility=$(settings_api 'repos/{owner}/{repo}' --jq .visibility) || return 1
   case "$visibility" in private|internal) return 0 ;; public) ;; *) return 1 ;; esac
   event_policy && return 0
   [ "$?" = 2 ] || return 1
+  recheck_destination
   actions_api -X POST "repos/{owner}/{repo}/actions/policies" --input - >/dev/null <<'EOF' || return 1
 {"name":"Harness events","enforcement":"active","conditions":{"workflow_path":{"include":[".github/workflows/harness.yml"],"exclude":[]}},"rules":[{"type":"restrict_action_events","parameters":{"allowed_events":["pull_request_target"]}}]}
 EOF
@@ -341,13 +486,13 @@ EOF
 # ruleset must not satisfy a missing protection in another.
 effective_rules() {
   local rules id active_without_bypass
-  rules=$(gh api "repos/{owner}/{repo}/rules/branches/$1" --paginate --jq '
+  rules=$(settings_api "repos/{owner}/{repo}/rules/branches/$1" --paginate --jq '
     .[] | select(.ruleset_source_type == "Repository") |
     .ruleset_id as $id |
     (if .type == "required_status_checks" then .parameters.required_status_checks[].context | "check:" + .
      else .type end) as $rule | [$id,$rule] | @tsv') || return 1
   for id in $(printf '%s\n' "$rules" | cut -f1 | sort -u); do
-    active_without_bypass=$(gh api "repos/{owner}/{repo}/rulesets/$id" --jq '.bypass_actors == [] and .enforcement == "active"') || return 1
+    active_without_bypass=$(settings_api "repos/{owner}/{repo}/rulesets/$id" --jq '.bypass_actors == [] and .enforcement == "active"') || return 1
     if [ "$active_without_bypass" = true ]; then
       printf '%s\n' "$rules" | awk -F '\t' -v id="$id" '$1 == id { print $2 }'
     fi
@@ -363,9 +508,10 @@ has_protections() {
 }
 
 set_required_checks() {
-  [ "$required_checks" = yes ] || return 0
+  [ "$required_checks" = yes ] || { detail "Branch protection unchanged and unverified."; return 0; }
   local default_branch rulesets required
-  default_branch=$(gh api 'repos/{owner}/{repo}' --jq .default_branch) || die "Cannot determine the default branch."
+  default_branch=$(settings_api 'repos/{owner}/{repo}' --jq .default_branch) ||
+    die "Cannot determine the default branch. Check GitHub repository access and retry."
   [ -n "$default_branch" ] || die "No default branch."
   # Adoption deliberately defers remote settings until the workflow is on the default branch.
   if [ -z "$(git ls-tree --name-only "origin/$default_branch" -- .github/workflows/harness.yml)" ]; then
@@ -373,13 +519,14 @@ set_required_checks() {
     say "Required checks deferred. Run bash scripts/setup --required-checks yes after the pull request merges."
     return 0
   fi
-  rulesets=$(gh api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || protection_error
+  rulesets=$(settings_api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || protection_error
   required=$(effective_rules "$default_branch") || protection_error
   if ! enable_harness_event; then
     say "Settings > Actions > Policies: review existing policies. Allow only pull_request_target for .github/workflows/harness.yml in an active event policy. Check a fresh pull request."
     protection_error
   fi
   if has_protections "$required"; then
+    rules_status=verified
     say "Verified default branch rules. Confirm Harness passes on a fresh pull request."
     return 0
   fi
@@ -387,7 +534,8 @@ set_required_checks() {
     say "Existing $ruleset_name is incomplete or inactive on $default_branch. Review it before retrying."
     protection_error
   fi
-  gh api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
+  recheck_destination
+  settings_api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
 {
   "name": "$ruleset_name",
   "target": "branch",
@@ -416,19 +564,21 @@ set_required_checks() {
 EOF
   required=$(effective_rules "$default_branch") || protection_error
   has_protections "$required" || protection_error
+  rules_status=verified
   say "Verified default branch protection. Check that Check and Harness pass on the first pull request."
 }
 
 # Security updates need alerts, so enable alerts first.
 set_dependabot() {
-  local endpoint error
+  local endpoint
   if [ "$dependabot" = no ]; then
-    say "Dependabot settings unchanged. To disable an existing protection, get approval first, then turn it off in the repository's Settings under Code security."
+    detail "Dependabot settings unchanged. To disable an existing protection, get approval first, then turn it off in the repository's Settings under Code security."
     return 0
   fi
   for endpoint in vulnerability-alerts automated-security-fixes; do
-    error=$(gh api -X PUT "repos/{owner}/{repo}/$endpoint" 2>&1 >/dev/null) ||
-      { say "Dependabot: GitHub refused to change $endpoint: $error"; return 0; }
+    recheck_destination
+    gh api -X PUT "repos/{owner}/{repo}/$endpoint" >/dev/null 2>&1 ||
+      { say "Dependabot: GitHub refused to change $endpoint. Check admin access and repository settings."; return 0; }
   done
 }
 
@@ -436,16 +586,16 @@ set_dependabot() {
 dependabot_state() {
   local enabled error
   enabled=$(gh api "repos/{owner}/{repo}/automated-security-fixes" --jq .enabled 2>&1) ||
-    case $enabled in *"(HTTP 404)"*) enabled=false ;; *) say "$enabled"; return 1 ;; esac
+    case $enabled in *"(HTTP 404)"*) enabled=false ;; *) return 1 ;; esac
   case $enabled in
     true) say on; return ;;
     false) ;;
-    *) say "unexpected security updates response: $enabled"; return 1 ;;
+    *) return 1 ;;
   esac
   if error=$(gh api "repos/{owner}/{repo}/vulnerability-alerts" 2>&1); then
     say alerts
   else
-    case $error in *"(HTTP 404)"*) say off ;; *) say "$error"; return 1 ;; esac
+    case $error in *"(HTTP 404)"*) say off ;; *) return 1 ;; esac
   fi
 }
 
@@ -482,10 +632,11 @@ py_format='uv run --frozen ruff format --check .'
 py_lint='uv run --frozen ruff check .'
 py_types='uv run --frozen basedpyright'
 py_tests='uv run --frozen pytest -q || [ $? -eq 5 ]' # 5: no tests collected yet
-ts_format='npx --no -- prettier --check "**/*.{js,jsx,mjs,cjs,ts,tsx}"'
-ts_lint='npx --no -- eslint .'
+# The harness runs its CommonJS tests with Node, independently of project checks.
+ts_format='npx --no -- prettier --check "**/*.{js,jsx,mjs,cjs,ts,tsx}" "!.github/*.cjs"'
+ts_lint='npx --no -- eslint . --ignore-pattern ".github/*.cjs"'
 ts_types='! git ls-files --cached --others --exclude-standard -- "*.ts" "*.tsx" | grep -q . || npx --no -- tsc' # tsc fails when there is no .ts file
-ts_tests='npx --no -- vitest run --passWithNoTests'
+ts_tests='npx --no -- vitest run --passWithNoTests --exclude ".github/*.cjs"'
 
 check_marker="# type checker, module boundaries, dead code, security scan, and the full test suite."
 ci_marker="      # Add the project's setup here (language runtime, dependencies)."
@@ -493,21 +644,49 @@ hook_marker="# Formatter: add the project's formatter here, fixing staged files 
 
 current_language() { ! $before_repo && [ -f scripts/check ] && sed -n 's/^# setup: \([a-z]*\).*/\1/p' scripts/check | head -1; }
 
-slug() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//'; }
+slug() {
+  local -x LC_ALL=C
+  printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//; s/^$/project/'
+}
 
 # Adds stdin's lines after the marker line, which must be in the file.
 insert_after() { # file, marker
   local lines
-  lines=$(cat)
+  lines=$(cat) || die "Cannot read the check for $1."
   grep -qxF -- "$2" "$1" || die "$1 no longer has the line setup adds the tools after: $2"
-  LINES=$lines MARKER=$2 awk '{ print } !done && $0 == ENVIRON["MARKER"] { print ENVIRON["LINES"]; done = 1 }' "$1" | replace_file "$1"
+  LINES=$lines MARKER=$2 replace_file "$1" awk '
+    { print }
+    !done && $0 == ENVIRON["MARKER"] { print ENVIRON["LINES"]; done = 1 }
+  ' "$1" || die "Cannot update $1."
 }
 
 append_missing_lines() { # file, line...
   local file=$1 line
   shift
-  touch "$file"
-  for line in "$@"; do grep -qxF -- "$line" "$file" || printf '%s\n' "$line" >> "$file"; done
+  [ -f "$file" ] || touch "$file" || return 1
+  for line in "$@"; do
+    grep -qxF -- "$line" "$file" ||
+      LINE=$line replace_file "$file" awk '{ print } END { print ENVIRON["LINE"] }' "$file" || return 1
+  done
+}
+
+python_ignores=(".venv/" "__pycache__/")
+typescript_ignores=("node_modules/")
+
+# Projects extend .gitignore. Check only the release and active tool rules.
+check_ignore_rules() {
+  local source=$1 active=$2 line
+  local rules=()
+  [ -f "$source" ] && [ ! -L "$source" ] || die "Restore .gitignore."
+  while IFS= read -r line; do rules+=("$line"); done < "$template_dir/.gitignore" || die "Cannot read the release .gitignore."
+  if [ "$active" = catalogue ]; then
+    active=$(node "$template_dir/.github/tooling.cjs" plan < .github/tooling.json) || die "Review the saved tooling choices."
+  fi
+  case "$active" in python|*'"python":'*) rules+=("${python_ignores[@]}") ;; esac
+  case "$active" in typescript|*'"typescript":'*) rules+=("${typescript_ignores[@]}") ;; esac
+  for line in "${rules[@]}"; do
+    grep -Fxq -- "$line" "$source" || die "Restore the $line rule in .gitignore before retrying."
+  done
 }
 
 # Check settings change in a harness PR. They remain editable on work branches.
@@ -573,9 +752,10 @@ EOF
 { $py_types; } || problem "type errors above."
 { $py_tests; } || problem "tests failed above."
 EOF
-  printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
-  formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" | insert_after .githooks/pre-commit "$hook_marker"
-  append_missing_lines .gitignore ".venv/" "__pycache__/"
+  printf '%s\n' "$uv_ci_step" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
+  formatter_hook python "uv run --frozen ruff format --quiet" "'*.py'" |
+    insert_after .githooks/pre-commit "$hook_marker" || die "Cannot wire the formatter."
+  append_missing_lines .gitignore "${python_ignores[@]}"
   register_check_settings ruff.toml pyrightconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing ruff, basedpyright and pytest with uv..."
@@ -636,10 +816,10 @@ EOF
 { $ts_types; } || problem "type errors above."
 { $ts_tests; } || problem "tests failed above."
 EOF
-  printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker"
-  formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx'" |
-    insert_after .githooks/pre-commit "$hook_marker"
-  append_missing_lines .gitignore "node_modules/"
+  printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
+  formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' ':(exclude,glob).github/*.cjs'" |
+    insert_after .githooks/pre-commit "$hook_marker" || die "Cannot wire the formatter."
+  append_missing_lines .gitignore "${typescript_ignores[@]}"
   register_check_settings .prettierrc.json eslint.config.js tsconfig.json
   [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] && return 0
   say "Installing prettier, eslint, typescript and vitest with npm..."
@@ -651,11 +831,152 @@ EOF
   prove "Tests (vitest)" "$ts_tests" setup-canary.test.js $'import { expect, test } from "vitest";\ntest("canary", () => expect(1).toBe(2));'
 }
 
+catalogue_files() {
+  local digest
+  digest=$(git hash-object .github/tooling.json) &&
+    grep -Fxq "# setup: catalogue $digest" scripts/check &&
+    node .github/provision.cjs --verify
+}
+
+check_catalogue_prerequisites() {
+  case "$1" in *'"python":'*) command -v uv >/dev/null || die "Install uv for the approved Python checks." ;; esac
+  case "$1" in *'"typescript":'*) command -v npm >/dev/null || die "Install npm for the approved TypeScript checks." ;; esac
+}
+
+provision_catalogue() {
+  # A wizard confirmation authorizes retrieval for this run only.
+  local downloads=${HARNESS_ALLOW_TOOL_DOWNLOADS:-no}
+  [ "$wizard" != yes ] || downloads=yes
+  printf '%s' "$tooling_policy" | HARNESS_ALLOW_TOOL_DOWNLOADS=$downloads node "$template_dir/.github/provision.cjs" "$(slug "$name")" "$@" ||
+    die "Tooling preparation failed. Restore the local dependencies before retrying."
+}
+
+prove_boundaries() {
+  node "$template_dir/.github/tooling.cjs" prove || die "Review the selected module boundaries before continuing."
+}
+
+wire_catalogue() {
+  local file hash plan settings digest ci="" enabled
+  [ -n "$template_dir" ] || die "Load the recorded release before configuring tooling."
+  local receipt=.github/harness-configured before="$template_dir/.git/before-tooling"
+  local inputs=($language_files .gitignore "$receipt" AGENTS.md)
+  mkdir "$before" || die "Cannot save the current check settings."
+  for file in "${inputs[@]}"; do
+    if [ "$file" = "$receipt" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
+    [ -f "$file" ] && [ ! -L "$file" ] && cp "$file" "$before/${file##*/}" ||
+      die "Review $file before configuring tooling."
+  done
+  check_ignore_rules "$before/.gitignore" "$1"
+  case "$1" in
+    catalogue)
+      [ -s .github/tooling-files.json ] && [ -s .github/tooling.json ] ||
+        die "Restore the recorded tooling files before retrying."
+      [ -n "$tooling_policy" ] || tooling_policy=$(cat .github/tooling.json)
+      for file in $language_files; do
+        hash=$(git hash-object --path="$file" "$before/${file##*/}") && grep -Fxq "$hash $file" "$before/harness-configured" ||
+          die "Review changes to $file before configuring tooling."
+      done ;;
+    "") for file in $language_files; do
+          cmp -s "$template_dir/$file" "$before/${file##*/}" || die "Review $file before configuring tooling."
+        done ;;
+    *) die "Review existing language checks before changing tool sets." ;;
+  esac
+  plan=$(printf '%s' "$tooling_policy" | node .github/tooling.cjs plan) ||
+    die "Supply explicit tooling choices."
+  enabled=$(printf '%s' "$tooling_policy" | node -e '
+    const policy = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
+    console.log(policy.commit ? "yes" : "no")
+  ') || die "Check the commit choice."
+  [ "$enabled" = no ] || [ "$pre_commit" = yes ] ||
+    die "Resolve the conflicting commit choices before configuring tooling."
+  check_catalogue_prerequisites "$plan"
+  if [ "$mode" = new ]; then
+    provision_catalogue --prepare
+  else
+    provision_catalogue --reconfigure "$setup_journal" "${inputs[@]}"
+  fi
+  local boundary_check=""
+  case "$plan" in *'"boundaries"'*)
+    boundary_check='
+else
+  node .github/tooling.cjs boundaries || problem "Review the module boundary rules."' ;;
+  esac
+  digest=$(git hash-object .github/tooling.json) || die "Cannot record the tooling choices."
+  node .github/provision.cjs --verify >/dev/null || die "Review the prepared tooling files before retrying."
+  # Provisioning and boundary proof can take minutes. Check even an unchanged
+  # policy before apply_choices records the files as configured.
+  for file in "${inputs[@]}"; do
+    if [ "$file" = "$receipt" ] && [ ! -e "$before/harness-configured" ] && [ ! -e "$file" ] && [ ! -L "$file" ]; then continue; fi
+    [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$before/${file##*/}" "$file" ||
+      die "$file changed during tooling setup. Save your edits separately, restore the previous file and retry the same choices. For a new installation, retry in an empty clone."
+  done
+  if [ "$1" = catalogue ]; then
+    grep -Fxq "# setup: catalogue $digest" scripts/check && return 0
+    for file in scripts/check .githooks/pre-commit .github/harness-paths .github/workflows/check.yml; do
+      replace_file "$file" cat "$template_dir/$file" || die "Cannot restore $file from the release."
+    done
+  fi
+  settings=$(printf '%s' "$plan" | node -e '
+    const plan = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
+    // When a manifest holds check settings, keep its lock file in the same PR.
+    for (const config of Object.values(plan).flatMap(entry => entry.configs)) {
+      console.log(config)
+      if (config === "pyproject.toml") console.log("uv.lock")
+      if (config === "package.json") console.log("package-lock.json")
+    }
+  ') || die "Cannot read the selected tooling settings."
+  while IFS= read -r file; do
+    [ -n "$file" ] || continue
+    [ -s "$file" ] || die "Restore $file before wiring checks."
+    register_check_settings "$file"
+  done <<< "$settings"
+  case "$plan" in *'"python":'*)
+    append_missing_lines .gitignore "${python_ignores[@]}" || die "Cannot ignore the Python environment."
+    ci="$uv_ci_step" ;;
+  esac
+  case "$plan" in *'"typescript":'*)
+    append_missing_lines .gitignore "${typescript_ignores[@]}" || die "Cannot ignore npm dependencies."
+    ci="${ci:+$ci
+}$npm_ci_step --ignore-scripts --no-audit --no-fund" ;;
+  esac
+  ci="      - name: Check tooling choices before restoring dependencies
+        run: git hash-object .github/tooling.json | grep -Fxq $digest
+$ci"
+  printf '%s\n' "$ci" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
+  if [ "$enabled" = yes ]; then
+    insert_after .githooks/pre-commit "$hook_marker" <<'HOOK' || die "Cannot wire staged checks."
+node .github/tooling.cjs commit || fail=1
+HOOK
+  fi
+  insert_after scripts/check "$check_marker" <<CHECK || die "Cannot wire CI checks."
+# setup: catalogue $digest
+if [ -n "\${CI:-}" ]; then
+  snapshot=ci
+  [ "\${1:-}" != --setup ] || snapshot=verify
+  node .github/tooling.cjs "\$snapshot" || problem "Restore the enabled application checks."$boundary_check
+fi
+CHECK
+}
+
 set_language() {
   local wired
   wired=$(current_language)
+  if [ -n "$release" ] && [ "$mode" != existing ] && { [ -n "$tooling_policy" ] || [ "$wired" = catalogue ]; }; then
+    wire_catalogue "$wired"
+    return
+  fi
   [ "$language" = other ] || [ -n "$wired" ] && return 0
   "wire_$language"
+  if [ -n "$release" ]; then
+    insert_after .githooks/pre-commit "$hook_marker" <<HOOK || die "Cannot wire staged language detection."
+node .github/tooling.cjs detect commit $language || fail=1
+HOOK
+    insert_after scripts/check "$check_marker" <<CHECK || die "Cannot wire language detection."
+snapshot=verify
+if [ -n "\${CI:-}" ] && [ "\${1:-}" != --setup ]; then snapshot=ci; fi
+node .github/tooling.cjs detect "\$snapshot" $language || problem "Review the fixed $language preset and the application languages."
+CHECK
+  fi
 }
 
 # --- Existing projects ------------------------------------------------------------------
@@ -675,8 +996,7 @@ merge_settings() { # project file, template file
       elif $a == null then $b
       else $a end;
     merge(.[0]; .[1])' "$1" "$2") || die "could not merge the harness's settings into $1 (jq's error is above)."
-  printf '%s
-' "$merged" | replace_file "$1"
+  replace_file "$1" printf '%s\n' "$merged" || die "Cannot update $1."
 }
 
 copy_template() {
@@ -769,8 +1089,10 @@ $uv_ci_step"
     say "Tools: none recognised, so scripts/check has no project checks yet. Add your formatter, linter, type checker and tests under \"Project checks\" in scripts/check."
     return 0
   fi
-  printf '\n# setup: existing (found:%s)%s\n' "$found" "$checks" | insert_after scripts/check "$check_marker"
-  [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker"
+  printf '\n# setup: existing (found:%s)%s\n' "$found" "$checks" |
+    insert_after scripts/check "$check_marker" || die "Cannot wire project checks."
+  [ -z "$ci" ] || printf '%s\n' "${ci#?}" | insert_after .github/workflows/check.yml "$ci_marker" ||
+    die "Cannot wire CI dependencies."
   for config in ruff.toml .ruff.toml pyrightconfig.json mypy.ini eslint.config.js eslint.config.mjs eslint.config.cjs \
     .eslintrc.json .eslintrc.js .eslintrc.cjs tsconfig.json .prettierrc .prettierrc.json prettier.config.js; do
     [ -f "$config" ] && register_check_settings "$config"
@@ -798,6 +1120,7 @@ adopt_existing() {
     die "could not commit the line-ending change."
   git -C "$template_dir" rev-parse HEAD > .github/harness-version
   apply_choices
+  configure_repository
   git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
   choose push "Push the adopt-harness branch and open the pull request?" yes yes no
   if [ "$push" = yes ]; then
@@ -825,7 +1148,9 @@ ask_choices() {
   ask name "Project name" "$(current_name || { $before_repo && say "${repo##*/}"; } || basename "$(pwd)")"
   ask description "One sentence: what is this project?" "$(current_description || true)"
   wired=$(current_language)
-  if [ -n "$wired" ]; then
+  if [ -n "$release" ] && [ "$mode" != existing ] && [ -n "$tooling_policy" ]; then
+    language=catalogue
+  elif [ -n "$wired" ]; then
     [ -z "$language" ] || [ "$language" = "$wired" ] || say "Language: already set up for $wired; change its tools by hand."
     language=$wired
   elif [ "$mode" = existing ]; then
@@ -833,8 +1158,14 @@ ask_choices() {
   else
     choose language "Language (installs a formatter, linter, type checker and test runner):" other python typescript other
   fi
-  choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
-    "$(! $before_repo && [ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
+  if [ "$mode" = new ] || [ -n "$release" ]; then
+    auto_merge=${auto_merge:-no}
+    [ "$auto_merge" = no ] ||
+      die "Automatic merging needs an independent risk assessment on every pull request. Use --auto-merge no until that check is available."
+  else
+    choose auto_merge "Merge two-way-door pull requests automatically once checks pass?" \
+      "$([ -f .github/workflows/auto-merge.yml ] && say yes || say no)" no yes
+  fi
   ask_one_way_doors
   choose required_checks "Protect the default branch with a PR, Check and Harness, block force pushes and deletion, and allow pull_request_target for harness.yml in public repos?" yes yes no
   if $before_repo; then
@@ -846,14 +1177,48 @@ ask_choices() {
     "$enable_dependabot" yes no
 }
 
+language_files="scripts/check .github/workflows/check.yml .githooks/pre-commit .github/harness-paths .claude/settings.json"
+
+activate_hooks() {
+  local previous
+  if [ "$pre_commit" = yes ]; then
+    if [ -n "$setup_journal" ]; then
+      if previous=$(git config --get core.hooksPath); then
+        [ "$previous" = .githooks ] || die "Review the changed core.hooksPath before retrying."
+        return 0
+      else
+        [ "$?" = 1 ] || die "Cannot inspect core.hooksPath."
+      fi
+    fi
+    git config core.hooksPath .githooks || die "Cannot activate .githooks in this clone."
+    activated_here=yes
+    [ "$(git config --get core.hooksPath)" = .githooks ] || die "Cannot activate .githooks in this clone."
+  fi
+}
+
 apply_choices() {
-  write_agents_md
-  git config core.hooksPath .githooks
-  agent_trust
+  local previous_language
+  previous_language=$(current_language)
   set_language
-  for label in $labels; do create_label "$label"; done
+  write_agents_md
+  [ -n "$release" ] || activate_hooks
+  [ "$wizard" = yes ] || agent_trust
+  if [ -n "$release" ] && { [ -z "$previous_language" ] || [ "$previous_language" = catalogue ]; } && [ -n "$(current_language)" ]; then
+    local file hash configured_plan="$template_dir/.git/configured-plan"
+    for file in $language_files; do
+      hash=$(git hash-object "$file") || die "Cannot record $file."
+      printf '%s %s\n' "$hash" "$file" || die "Cannot record $file."
+    done > "$configured_plan" || die "Cannot prepare configured files."
+    publish_edits .github/harness-configured "$configured_before" "$configured_plan" ||
+      die "Cannot record configured files."
+  fi
   set_auto_merge
   set_one_way_doors
+}
+
+configure_repository() {
+  local label
+  for label in $labels; do create_label "$label"; done
   set_dependabot
 }
 
@@ -862,14 +1227,53 @@ apply_choices() {
 # Every line of each template file must still be in the project's copy; setup only adds lines.
 verify() {
   local problems="" file target lost label placeholder check_output state
-  fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
+  if [ -n "$release" ]; then
+    [ -n "$template_dir" ] || load_release
+    if [ "$(current_language)" = catalogue ]; then
+      catalogue_files >/dev/null || die "Review the saved tooling choices and settings."
+      # Reruns check pending edits. Only the initial install has committed them.
+      if [ "$mode" != new ]; then set -- --setup; fi
+      # Installs and reruns exercise the checks before publishing their choices.
+      if [ "$mode" = verify ]; then
+        node "$template_dir/.github/tooling.cjs" verify || die "Restore the enabled checks and retry --verify."
+      fi
+    fi
+    [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
+      die "The recorded commit disagrees with $release. Review the release before continuing."
+  else
+    fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
+  fi
   for file in $(template_files); do
+    if [ -n "$release" ]; then
+      case "$file" in
+        .agents/skills/*|.claude/skills/*)
+          local skill=${file#*/skills/}
+          selected_skill "${skill%%/*}" || continue ;;
+      esac
+    fi
     target=$file
     [ "$file" = .github/optional/auto-merge.yml ] && [ -f .github/workflows/auto-merge.yml ] && target=.github/workflows/auto-merge.yml
     if [ ! -f "$target" ]; then
       problems="$problems
   - $target is missing."
       continue
+    fi
+    if [ -n "$release" ]; then
+      case "$file" in
+        .gitignore) check_ignore_rules "$target" "$(current_language)"; continue ;;
+        AGENTS.md|docs/agents/issue-tracker.md) ;; # Project description and door labels.
+        *)
+          if [[ " $language_files " = *" $file "* ]] && [ -n "$(current_language)" ]; then
+            grep -Fxq "$(git hash-object "$file") $file" .github/harness-configured ||
+              die "$file differs from the configured $release installation."
+          elif ! cmp -s "$template_dir/$file" "$target"; then
+            [ "$file" = CLAUDE.md ] || die "$target differs from $release."
+            # Keep the exact release comparison. scripts/check explains the repair.
+            problems="$problems
+  - $target differs from $release."
+          fi
+          continue ;;
+      esac
     fi
     lost=$(PLACEHOLDER=$description_placeholder awk '
       function norm(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); sub(/,$/, "", s); return s }
@@ -881,11 +1285,14 @@ verify() {
   - $target lost these lines from the template:
 $lost"
   done
+  local available
+  available=$(gh label list --limit 200 --json name --jq '.[].name' 2>/dev/null) ||
+    die "Cannot list repository labels. Check Issues read access and retry --verify."
   for label in $labels; do
-    gh label list --limit 200 --json name --jq '.[].name' | grep -qxF "$label" || problems="$problems
+    grep -qxF "$label" <<< "$available" || problems="$problems
   - The $label label is missing. Create it: gh label create $label --force"
   done
-  check_output=$(bash scripts/check 2>&1) || problems="$problems
+  check_output=$(bash scripts/check "$@" 2>&1) || problems="$problems
   - bash scripts/check fails. Its failures are below; run it to see the output they refer to.
 $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
@@ -895,60 +1302,499 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
     if [ "$mode" = verify ]; then problems="$problems
   - $placeholder"; else say "Warning: $placeholder" >&2; fi
   fi
-  if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings: $state"
-  elif [ "$state" = on ]; then say "Dependabot alerts and security updates: on."
+  if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings. Check admin access and retry --verify."
+  elif [ "$state" = on ]; then dependabot_status=verified; detail "Dependabot alerts and security updates: on."
   elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
-  else say "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
+  else detail "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
+  case "$state" in on|alerts|off) dependabot_observed=$state ;; esac
   [ -z "$problems" ] || die "the harness check found problems:$problems"
-  say "Verified: the harness is installed intact, and bash scripts/check passes."
+  installation_status=verified
+  if [ "$pre_commit" = no ]; then
+    hook_status=disabled
+  elif [ "$(git config --get core.hooksPath)" = .githooks ] && [ -x .githooks/pre-commit ]; then
+    hook_status=verified
+  fi
+  [ "$required_checks" != no ] || rules_status=disabled
+  [ "$dependabot" != no ] || dependabot_status=disabled
+  detail "Verified: the harness is installed intact, and bash scripts/check passes."
 }
 
 # --- Modes -----------------------------------------------------------------------------
 
+choices_file=.github/harness-choices
+reviewer_file=.github/reviewer-settings
+doors_file=docs/agents/one-way-doors.md
+choices_before=absent reviewer_before=absent doors_before=absent configured_before=absent
+reviewer_previous=- reviewer_saved=-
+reviewer_claude=session reviewer_codex=session
+reviewer_changes=()
+saved_choice() { sed -n "s/^$1=//p" "$choices_file"; }
+
+selection_version() {
+  [ ! -L "$1" ] || return 1
+  if [ ! -e "$1" ]; then say absent
+  else [ -f "$1" ] && git hash-object --no-filters "$1"; fi
+}
+
+selected_skill() {
+  case "$1" in
+    grill|retro|maintain) [[ ",$skills," = *",$1,"* ]] ;;
+    *) return 0 ;;
+  esac
+}
+
+validate_selection() {
+  case "$agents" in ""|codex|claude|both) ;; *) die "Choose claude, codex or both." ;; esac
+  [ "$skills" = none ] || [[ "$skills" =~ ^(grill|retro|maintain)(,(grill|retro|maintain))*$ ]] ||
+    die "Choose grill, retro, maintain or none. The implementation and review skills are required."
+}
+
+load_reviewers() {
+  local provider value
+  if ! grep -Eq '^reviewers=|^reviewer_hash=' "$choices_file" &&
+     [ ! -e "$reviewer_file" ] && [ ! -L "$reviewer_file" ] &&
+     ! git cat-file -e "HEAD:$reviewer_file" 2>/dev/null; then
+    return 0 # Older installations inherit session settings on their first rerun.
+  fi
+  reviewer_previous=$(saved_choice agents)
+  reviewer_saved=$reviewer_file
+  verify_reviewers "$reviewer_previous"
+  while IFS='=' read -r provider value; do
+    case "$provider" in
+      claude) reviewer_claude=$value ;;
+      codex) reviewer_codex=$value ;;
+    esac
+  done < "$reviewer_saved"
+}
+
+verify_reviewers() {
+  local selected=$1 hash
+  shift
+  cmp -s "$template_dir/.github/reviewer.cjs" .github/reviewer.cjs ||
+    die ".github/reviewer.cjs differs from $release."
+  node "$template_dir/.github/reviewer.cjs" verify "$selected" "$reviewer_file" "$@" &&
+    hash=$(git hash-object --no-filters "$reviewer_file") &&
+    [ "$(saved_choice agents)" = "$selected" ] &&
+    [ "$(grep '^reviewers=' "$choices_file")" = reviewers=1 ] &&
+    [ "$(grep '^reviewer_hash=' "$choices_file")" = "reviewer_hash=$hash" ] ||
+    die "Review $reviewer_file and $choices_file before retrying."
+}
+
+plan_reviewers() {
+  reviewer_plan="$template_dir/.git/reviewer-plan"
+  node "$template_dir/.github/reviewer.cjs" plan "$agents" "$reviewer_previous" "$reviewer_saved" \
+    ${reviewer_changes[@]+"${reviewer_changes[@]}"} > "$reviewer_plan" ||
+    die "Review the reviewer choices before retrying."
+}
+
+save_selection() {
+  local hash choices_plan="$template_dir/.git/choices-plan"
+  hash=$(git hash-object --no-filters "$reviewer_plan") || die "Cannot read the proposed reviewer settings."
+  printf 'source=%s\nrelease=%s\nagents=%s\nskills=%s\nrequired_checks=%s\ndependabot=%s\npre_commit=%s\nreviewers=1\nreviewer_hash=%s\n' \
+    "$template_repo" "$release" "$agents" "$skills" "$required_checks" "$dependabot" "$pre_commit" "$hash" > "$choices_plan" &&
+    publish_edits "$reviewer_file" "$reviewer_before" "$reviewer_plan" \
+      "$choices_file" "$choices_before" "$choices_plan" || die "Cannot save $reviewer_file and $choices_file."
+}
+
+load_release() {
+  [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Give the README tag with --release vX.Y.Z."
+  git --no-lazy-fetch --no-replace-objects --version >/dev/null 2>&1 ||
+    die "Update Git to a version supporting --no-lazy-fetch and --no-replace-objects for independent door review."
+  fetch_template "refs/tags/$release"
+  [ -f "$template_dir/.codex/hooks.json" ] && [ -f "$template_dir/.agents/skills/standards-review/SKILL.md" ] ||
+    die "$release predates the shared agent guardrails. Choose a compatible release."
+}
+
+require_origin() {
+  [ -z "${GH_REPO:-}" ] && [ "$(git remote)" = origin ] ||
+    die "Unset GH_REPO and use a clone with only origin so Git and GitHub target the same repository."
+}
+
+branch="" origin_url=""
+require_destination() {
+  local current url push_url
+  current=$(git symbolic-ref --short HEAD) || die "Choose a branch before running setup."
+  require_origin
+  url=$(git remote get-url origin) && push_url=$(git remote get-url --push --all origin) &&
+    [ "$url" = "$push_url" ] || die "Use one origin for fetching and pushing."
+  if [ -n "$branch" ]; then
+    [ "$branch" = "$current" ] && [ "$origin_url" = "$url" ] ||
+      die "The branch or origin changed during setup. Check the clone and start again."
+  else
+    branch=$current
+    origin_url=$url
+  fi
+}
+
+# Release installs and reruns pin a destination before prompting or provisioning.
+recheck_destination() {
+  [ -z "$branch" ] || require_destination
+}
+
+require_empty_clone() {
+  local refs files
+  [ -d .git ] && [ -n "$top" ] && [ -z "$(git rev-parse --show-prefix)" ] ||
+    die "Run setup in the root of an empty clone."
+  files=$(find . -mindepth 1 -maxdepth 1 ! -name .git -print) || die "Cannot inspect the clone."
+  refs=$(git for-each-ref) && [ -z "$refs$files" ] && git diff --cached --quiet ||
+    die "Setup needs an empty clone with no files, staged changes or refs."
+  require_destination
+}
+
+require_empty_origin() {
+  local refs
+  refs=$(git ls-remote origin 2>/dev/null) || die "Cannot read origin. Check the clone and your access."
+  [ -z "$refs" ] || die "Origin is not empty. Inspect the clone and origin before retrying. Nothing was pushed."
+}
+
+# The push can require an absent target branch, but cannot reserve other names.
+# Confirm the single branch and remote HEAD before setting local defaults.
+confirm_first_push() {
+  (set -o pipefail
+   git ls-remote --symref origin 2>/dev/null |
+     awk -F '\t' -v branch="refs/heads/$branch" -v sha="$1" '
+       $1 == "ref: " branch && $2 == "HEAD" { symbolic++ }
+       $1 == sha && $2 == "HEAD" { head++ }
+       $1 == sha && $2 == branch { tip++ }
+       END { exit !(NR == 3 && symbolic && head && tip) }
+     ') || die "Cannot confirm origin/$branch as the only branch and default at $1. Inspect origin. Check has not been dispatched."
+}
+
+validate_policy() {
+  local plan
+  plan=$(printf '%s' "$requested_policy" | node -e '
+    const {plan} = require(process.argv[1])
+    try {
+      const policy = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+      console.log(JSON.stringify(plan(policy)))
+      if (policy.commit && process.argv[2] !== "yes") process.exit(2)
+    } catch { process.exit(1) }
+  ' "$template_dir/.github/tooling.cjs" "$pre_commit") || {
+    [ "$?" != 2 ] || die "Resolve the conflicting commit choices before configuring tooling."
+    die "Supply complete tooling choices."
+  }
+  if [ "$mode" = new ]; then check_catalogue_prerequisites "$plan"; fi
+}
+
+load_installer() {
+  load_release
+  [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
+    die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
+}
+
+# The terminal writes prompts to stderr. Only an approved plan reaches stdout.
+run_wizard() {
+  local answers row key value code
+  answers=$(node "$template_dir/.github/setup-wizard.cjs" "$mode" "$release" "$@") || {
+    code=$?
+    [ "$code" = 2 ] && exit 2
+    die "Cannot load the setup wizard. Check Node.js and the selected release."
+  }
+  [ -n "$answers" ] || die "The wizard returned no choices."
+  while IFS= read -r row; do
+    key=${row%%=*}
+    value=${row#*=}
+    case "$key" in
+      name|description|agents|skills|requested_policy|pre_commit|required_checks|dependabot|one_way_doors|auto_merge)
+        printf -v "$key" '%s' "$value" ;;
+      reviewer_claude|reviewer_codex) reviewer_changes+=("${key#reviewer_}=$value") ;;
+      *) die "Unexpected wizard output. Check the selected release." ;;
+    esac
+  done <<< "$answers"
+  validate_selection
+  case "$requested_policy" in
+    python|typescript)
+      [ "$mode" = reconfigure ] && [ "$requested_policy" = "$(current_language)" ] ||
+        die "The fixed preset changed. Review scripts/check and retry."
+      requested_policy="" ;;
+    *) validate_policy ;;
+  esac
+  tooling_policy=$requested_policy
+  wizard=yes
+}
+
+install_release() {
+  local commit skill
+  local exclude=(':(exclude)README.md')
+  for skill in grill retro maintain; do
+    selected_skill "$skill" || exclude+=(":(exclude).agents/skills/$skill" ":(exclude).claude/skills/$skill")
+  done
+  plan_reviewers
+  commit=$(git -C "$template_dir" rev-parse HEAD) || die "Cannot identify the release."
+  git -C "$template_dir" ls-files -s -- . "${exclude[@]}" > "$template_dir/.git/release-files" ||
+    die "Cannot list the selected release files."
+  # Configure a private copy. The clone is never the source of a planned blob.
+  local project=$PWD
+  git init -q "$prepared" && cd "$prepared" || die "Cannot prepare $release."
+  (set -o pipefail
+   git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xkf -) ||
+    die "Could not prepare $release."
+  printf '%s\n' "$commit" > .github/harness-version || die "Cannot record the release."
+  save_selection
+  apply_choices
+  plan_installation
+  # Store only the intended bytes in the clone's object database. Use release
+  # modes even on Windows, where the filesystem cannot supply executable bits.
+  (set -o pipefail
+   git --git-dir="$project/.git" hash-object -w --no-filters --stdin-paths < "$planned" |
+     awk -v paths="$planned" '
+       NR == FNR { mode[$4] = $1; next }
+       (getline file < paths) == 1 { printf "%s %s 0\t%s\n", (file in mode ? mode[file] : "100644"), $1, file }
+     ' "$template_dir/.git/release-files" - > "$entries" &&
+   cut -f2- "$entries" | cmp -s - "$planned") || die "Cannot record the planned files."
+  cd "$project" || die "Cannot return to the empty clone."
+  require_destination
+  require_empty_origin
+  require_empty_clone
+  (set -o pipefail
+   (cd "$prepared" && tar -cf - -T "$planned") | tar -xkf -) ||
+    die "Could not install $release. Preserve any files added to the clone before retrying."
+  activate_hooks
+  check_installation_files
+  case "$language" in
+    catalogue)
+      provision_catalogue
+      check_installation_files
+      prove_boundaries
+      node "$template_dir/.github/tooling.cjs" verify ||
+        die "Restore the enabled checks before retrying. Nothing was pushed." ;;
+    python) [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || uv sync --quiet --locked || die "Cannot restore the locked Python environment." ;;
+    typescript) [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || npm ci --silent || die "Cannot restore the locked TypeScript environment." ;;
+  esac
+}
+
+plan_installation() {
+  local file
+  local generated=(.github/harness-version "$choices_file" "$reviewer_file")
+  [ "$one_way_doors" = none ] || generated+=("$doors_file")
+  [ "$language" = other ] || generated+=(.github/harness-configured)
+  case "$language" in
+    catalogue)
+      local managed
+      managed=$(catalogue_files) || die "Review the saved tooling choices and settings."
+      while IFS= read -r file; do generated+=("$file"); done <<< "$managed" ;;
+    python)
+      generated+=(pyproject.toml ruff.toml pyrightconfig.json)
+      [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || generated+=(uv.lock) ;;
+    typescript)
+      generated+=(package.json eslint.config.js tsconfig.json .prettierrc.json)
+      [ -n "${HARNESS_SETUP_NO_INSTALL:-}" ] || generated+=(package-lock.json) ;;
+  esac
+  (set -o pipefail
+   export LC_ALL=C
+   cut -f2- "$template_dir/.git/release-files" > "$planned" &&
+     printf '%s\n' "${generated[@]}" >> "$planned" &&
+     sort -u -o "$planned" "$planned") || die "Cannot list the installation files."
+}
+
+check_installation_files() {
+  local changed
+  changed=$(set -o pipefail
+    git hash-object --no-filters --stdin-paths < "$planned" | awk '
+      NR == FNR { expected[NR] = $2; file[NR] = $4; next }
+      $1 != expected[FNR] { print file[FNR] }
+    ' "$entries" -) || die "Cannot read the planned files. Inspect git status. Nothing was pushed."
+  [ -z "$changed" ] ||
+    die "$changed changed during setup. Save your edits separately and retry in an empty clone. Nothing was pushed."
+  if [ -n "${configured:-}" ]; then
+    git diff --quiet "$configured" -- && git diff --cached --quiet "$configured" -- ||
+      die "Files changed during setup. Inspect git status and save your edits before retrying. Nothing was pushed."
+  fi
+}
+
+stage_installation() {
+  local staged="$template_dir/.git/staged"
+  check_installation_files
+  git diff --cached --quiet || die "The index changed during setup. Inspect git status."
+  # Intersect with non-ignored names, then stage only prepared blobs and modes.
+  (set -o pipefail
+   git ls-files --others --exclude-standard | awk -F '\t' '
+     NR == FNR { entry[$2] = $0; next }
+     $0 in entry { print entry[$0] }
+   ' "$entries" - > "$staged") || die "Cannot inspect the planned files. Nothing was pushed."
+  configured=$(export GIT_INDEX_FILE="$template_dir/.git/stage-index"
+    git update-index --index-info < "$staged" && git write-tree) ||
+    die "Cannot record the installation plan. Nothing was pushed."
+  git update-index --index-info < "$staged" || die "Cannot stage the planned files. Inspect git status. Nothing was pushed."
+  check_installation_files
+}
+
+first_check() {
+  local sha=$1 id endpoint row expected jobs deadline link
+  require_destination
+  # A lost POST response is ambiguous. Never dispatch again or guess from a run list.
+  id=$(actions_api 'repos/{owner}/{repo}/actions/workflows/check.yml/dispatches' \
+    -X POST -f "ref=$branch" --jq .workflow_run_id 2>/dev/null) &&
+    [[ "$id" =~ ^[1-9][0-9]*$ ]] ||
+    die "Check dispatch unconfirmed for $sha. Inspect Actions before retrying. Branch protection is unverified."
+  endpoint="repos/{owner}/{repo}/actions/runs/$id"
+  expected="$id workflow_dispatch .github/workflows/check.yml $branch $sha"
+  deadline=$((SECONDS + 1200))
+  say "Waiting for Check run $id on $sha."
+  while :; do
+    row=$(actions_api "$endpoint" --jq '[.html_url,.id,.event,.path,.head_branch,.head_sha,.status,(.conclusion // "-"),.run_attempt] | map(tostring) | join(" ")' 2>/dev/null) ||
+      die "Cannot read Check run $id. Inspect Actions and your permissions."
+    link=${row%% *}
+    [[ "$link" =~ ^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+/actions/runs/$id$ ]] ||
+      die "Cannot confirm the link for Check run $id. Inspect Actions."
+    row=${row#* }
+    case "$row" in
+      "$expected completed success 1") break ;;
+      "$expected queued - 1"|"$expected in_progress - 1"|"$expected waiting - 1"|"$expected pending - 1"|"$expected requested - 1")
+        [ "$SECONDS" -lt "$deadline" ] || die "Check run $id is still pending after 20 minutes."
+        sleep 5 ;;
+      *) die "Check run $id failed or does not match the first dispatch on $sha. Inspect Actions." ;;
+    esac
+  done
+  jobs=$(actions_api "$endpoint/attempts/1/jobs" --paginate --jq '.jobs[] | [.name,.conclusion] | join(" ")' 2>/dev/null) &&
+    [ "$jobs" = "Check success" ] || die "Check run $id has no confirmed successful Check job."
+  first_status=verified
+  say "Check run $id passed on $sha. $link"
+}
+
 start_new_project() {
-  ask repo "GitHub repo name for the new project" ""
-  [ -n "$repo" ] || die "a repo name is needed. Give it as a flag: --new <repo>"
-  choose visibility "Repo visibility:" private private public
+  local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
+  require_empty_clone
+  require_empty_origin
+  skills=${skills:-none}
+  validate_selection
+  repo=$(basename "$PWD")
   before_repo=true
+  if ! $assume_yes && [ "$scripted" = no ]; then
+    load_installer
+    run_wizard "$repo" "" "$branch"
+    check_hook_path
+  fi
   ask_choices
   before_repo=false
   check_language_prerequisites
-  fetch_template "$template_ref"
-  gh repo create "$repo" --template "$template_repo" "--$visibility" --clone || die "could not create $repo."
-  cd "${repo##*/}" || die "gh did not clone $repo into ./${repo##*/}."
-  # GitHub copies the template in the background; wait for the files to arrive.
-  local tries=0
-  while [ ! -f .github/harness-paths ] && [ "$tries" -lt 10 ]; do
-    sleep 3
-    git pull -q origin HEAD 2>/dev/null
-    tries=$((tries + 1))
-  done
-  [ -f .github/harness-paths ] || die "the new repo is still empty. Wait a minute, then run bash scripts/setup inside it."
-  git -C "$template_dir" rev-parse HEAD > .github/harness-version
-  apply_choices
-  git add -A && git commit -qm "Configure project-harness" || die "could not commit the setup."
-  git push -q origin HEAD || die "could not push the setup to $repo."
+  git var GIT_AUTHOR_IDENT >/dev/null 2>&1 && git var GIT_COMMITTER_IDENT >/dev/null 2>&1 ||
+    die "Configure your Git identity for author and committer before installing."
+  say "Installing $template_repo $release."
+  if [ "$wizard" = no ]; then
+    load_installer
+    [ -z "$requested_policy" ] || validate_policy
+  fi
+  local planned="$template_dir/.git/planned" entries="$template_dir/.git/entries" prepared="$template_dir/.git/prepared" configured=""
+  install_release
+  stage_installation
+  configure_repository
+  check_installation_files
+  say "Committing the initial project."
+  git commit -qm "Configure project-harness" >/dev/null 2>&1 ||
+    die "Commit failed. Check Git identity and run bash .githooks/pre-commit locally for diagnostics. Nothing was pushed."
+  local sha
+  sha=$(git rev-parse HEAD) || die "Cannot identify the initial commit."
+  (set -o pipefail
+   git ls-tree -r --name-only "$sha" | LC_ALL=C sort | cmp -s - "$planned") || {
+    local missing
+    missing=$(git ls-tree -r --name-only "$sha" | grep -Fvxf - "$planned" | head -1)
+    [ -z "$missing" ] || die "The initial commit lacks $missing. Inspect Git ignore rules. Nothing was pushed."
+    die "The initial commit differs from the installation plan. Inspect git status and the commit. Nothing was pushed."
+  }
+  verify_reviewers "$agents" "$reviewer_plan"
+  [ "$(git rev-list --parents -1 "$sha")" = "$sha" ] && [ "$(git rev-parse "$sha^{tree}")" = "$configured" ] ||
+    die "The commit changed the planned files. Inspect the initial commit. Nothing was pushed."
+  check_installation_files
+  require_destination
+  require_empty_origin
+  git push -q --force-with-lease="refs/heads/$branch:" origin "$sha:refs/heads/$branch" >/dev/null 2>&1 ||
+    die "Push unconfirmed. Check origin and write access before retrying. Check has not been dispatched."
+  recovery="The initial push completed. Verify branch protection before accepting changes."
+  require_destination
+  confirm_first_push "$sha"
+  git branch --set-upstream-to="origin/$branch" "$branch" >/dev/null || die "Cannot set the upstream branch."
+  git remote set-head origin "$branch" || die "Cannot set the local origin HEAD."
+  first_check "$sha"
   set_required_checks
+  recovery=""
   verify
   finish
 }
 
+review_saved_choices() {
+  local branch active=no policy
+  branch=$(git symbolic-ref --short refs/remotes/origin/HEAD) ||
+    die "Cannot identify the default branch. Run git remote set-head origin --auto and retry."
+  [ "$(git config --get core.hooksPath)" != .githooks ] || active=yes
+  case "$(current_language)" in
+    catalogue) policy=$(cat .github/tooling.json) || die "Restore the saved tooling choices." ;;
+    "") policy='{"languages":[],"features":{},"commit":false}' ;;
+    python|typescript) policy=$(current_language) ;;
+    *) die "Review the language settings in scripts/check before retrying." ;;
+  esac
+  run_wizard "$(current_name || basename "$PWD")" "$(current_description || true)" "${branch#origin/}" \
+    "$agents" "$skills" "$pre_commit" "$required_checks" "$dependabot" "$(current_one_way_doors)" \
+    "$policy" "${reviewer_claude:-session}" "${reviewer_codex:-session}" "$active"
+  check_hook_path
+}
+
 reconfigure() {
-  local before after
+  local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
+  local before after agents_before
+  agents_before=$(selection_version AGENTS.md) || die "Cannot read AGENTS.md."
+  if ! $assume_yes && [ "$scripted" = no ] && [ -n "$release" ]; then review_saved_choices; fi
   ask_choices
+  [ "$(selection_version AGENTS.md)" = "$agents_before" ] ||
+    die "AGENTS.md changed during setup. Review the project details and retry."
   check_language_prerequisites
+  if [ -n "$release" ]; then
+    plan_reviewers
+    # Keep previous environments on the project's volume and outside its worktree.
+    local git_dir saved
+    git_dir=$(git rev-parse --absolute-git-dir) && saved=$(mktemp -d "$git_dir/setup-XXXXXX") ||
+      die "Cannot reserve space for setup recovery."
+    setup_journal="$saved/changes"
+    : > "$setup_journal" || die "Cannot record setup changes."
+  fi
   before=$(worktree_tree)
   apply_choices
+  configure_repository
   set_required_checks
   # Taken before verify, whose scripts/check run can leave files of its own.
+  if [ -n "$release" ]; then
+    save_selection
+    verify_reviewers "$agents" "$reviewer_plan"
+    activate_hooks
+  fi
   after=$(worktree_tree)
   verify
-  # Without both snapshots, say it anyway: a needless reminder beats a missed review.
   if [ -z "$before" ] || [ "$after" != "$before" ]; then
-    say ""
-    say "Changed files are left for you to review: git status. Commit them on a branch and open a pull request."
+    explain_setup_changes "$before" "$after"
   fi
   finish
+}
+
+explain_setup_changes() {
+  local changed base registry file other=""
+  local unavailable="Cannot list files for the application pull request."
+  say ""
+  say "Changed files are left for you to review. Run git status."
+  say "For separate pull requests, follow 'Harness issue' in docs/agents/issue-tracker.md."
+  # Only these top-level paths can move between the two groups. A registry
+  # entry on either branch puts the path in the harness pull request.
+  if [ -z "$1" ] || [ -z "$2" ] ||
+     ! changed=$(git diff --name-only --no-renames "$1" "$2" -- .gitignore package.json package-lock.json pyproject.toml uv.lock); then
+    say "$unavailable Git could not compare the setup changes. Check git status and git diff."
+    return 0
+  fi
+  [ -n "$changed" ] || return 0
+  # Git Bash treats the slash and colon in origin/HEAD:path as a path list.
+  if ! base=$(git rev-parse --verify --quiet origin/HEAD); then
+    say "$unavailable Cannot resolve origin/HEAD. Run git remote set-head origin --auto and compare .github/harness-paths on both branches."
+    return 0
+  fi
+  if ! registry=$(git show "$base:.github/harness-paths" 2>/dev/null && cat .github/harness-paths); then
+    say "$unavailable Check that .github/harness-paths is readable locally and on origin/HEAD."
+    return 0
+  fi
+  for file in $changed; do
+    grep -Fxq "$file" <<< "$registry" || other="$other $file"
+  done
+  if [ -n "$other" ]; then
+    say "Review these files in the application pull request —$other"
+    say "Merge new dependencies and ignore rules before enabling checks. Remove unused dependencies after disabling checks."
+  fi
 }
 
 # The tree of every file in the working tree that git does not ignore, committed or not.
@@ -964,7 +1810,9 @@ worktree_tree() {
 agent_trust() {
   say "Manual configuration for every worktree and account:"
   say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
-  say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
+  [ -z "$git_bash" ] || say "  - In PowerShell run & '$git_bash' scripts/check. Put its bin directory ahead of WSL for agent sessions."
+  [ "$agents" = codex ] || say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
+  [ "$agents" != claude ] || return 0
   cat <<'EOF'
 Codex skips untrusted hooks. Orca dispatch and project trust alone do not enable them.
 On each machine, approval applies to the project, account home and hook definition hash.
@@ -992,21 +1840,77 @@ EOF
 }
 
 finish() {
+  if [ "$wizard" = yes ]; then
+    local request=rerun
+    [ "$mode" != new ] || request=new
+    say ""
+    capability_report 0 schema=2 risk_assessment=pending |
+      node "$template_dir/.github/setup-outcome.cjs" "$request" "$agents" 0 ||
+      die "Run bash scripts/setup --verify to inspect the installation."
+    say ""
+    say "Review the project hook in /hooks for each selected agent."
+    [ "$agents" = claude ] || say "In Codex, approve the hook again if its definition changes."
+    say "For verification and full trust instructions, run bash scripts/setup --verify."
+    say "To change your choices, run bash scripts/setup."
+    return
+  fi
   say ""
   say "Done. Next:"
-  say "  - Optional: schedule /maintain with Claude Code's /schedule. It files issues; add \"settle\" to the"
-  say "    scheduled prompt to also let it fix up to 5 findings per run, each in its own pull request."
   say "  - To change a choice, run: bash scripts/setup"
 }
 
 # --- Main ------------------------------------------------------------------------------
 
-mode="" repo="" visibility="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
+check_hook_path() {
+  local hook_path
+  hook_path=$(git config --get core.hooksPath) || [ "$?" = 1 ] || die "Cannot inspect core.hooksPath."
+  case "$pre_commit:$hook_path" in
+    yes:|yes:.githooks|no:) ;;
+    *) hook_status=unsupported
+       die "Review the existing core.hooksPath before changing pre-commit activation." ;;
+  esac
+}
+
+wizard=no scripted=no
+agents="" skills="" pre_commit="" requested_policy=""
+mode="" repo="" release="" name="" description="" language="" auto_merge="" one_way_doors="" required_checks="" dependabot="" push=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --new) mode=new; repo=${2:-}; shift ;;
-    --existing) mode=existing ;;
-    --visibility) visibility=${2:-}; shift ;;
+    --new|--release|--capabilities|--capabilities=2) ;;
+    *) scripted=yes ;;
+  esac
+  case "$1" in
+    --new|--existing|--verify)
+      [ -z "$mode" ] || [ "--$mode" = "$1" ] || die "Choose one of --new, --existing or --verify."
+      mode=${1#--} ;;
+    --capabilities|--capabilities=2)
+      : >&3 || die "Open descriptor 3 for setup results."
+      [ "$capabilities" = no ] || die "Request one capability report."
+      capabilities=yes
+      # Setup cannot attest to an independent review.
+      [ "$1" != --capabilities=2 ] || capability_header=(schema=2 risk_assessment=pending) ;;
+    --command-guardrails|--protected-files)
+      protection_option=yes
+      case "${2:-}" in
+        yes) ;;
+        no)
+          if [ "$1" = --command-guardrails ]; then command_status=unsupported
+          else files_status=unsupported; fi ;;
+        *) die "Choose yes or no for $1." ;;
+      esac
+      shift ;;
+    --pre-commit)
+      case "${2:-}" in yes|no) pre_commit=$2 ;; *) die "Choose yes or no for --pre-commit." ;; esac
+      shift ;;
+    --tooling-policy)
+      [ -z "$requested_policy" ] && [ -n "${2:-}" ] || die "Supply one complete tooling policy."
+      requested_policy=$2; shift ;;
+    --agents) agents=${2:?select agents}; shift ;;
+    --reviewer) reviewer_changes+=("${2:?supply provider=session or provider=model:effort}"); shift ;;
+    --skills) skills=${2:?select skills}; shift ;;
+    --release)
+      [ -z "$release" ] || die "Give exactly one release tag."
+      release=${2:?give a release tag}; shift ;;
     --name) name=${2:-}; shift ;;
     --description) description=${2:-}; shift ;;
     --language) language=${2:-}; shift ;;
@@ -1016,26 +1920,102 @@ while [ $# -gt 0 ]; do
     --dependabot) dependabot=${2:-}; shift ;;
     --push) push=${2:-}; shift ;;
     --yes) assume_yes=true ;;
-    --verify) mode=verify ;;
     -h | --help) usage; exit 0 ;;
     *) usage >&2; die "unknown option: $1" ;;
   esac
   shift
 done
 
+if [ "$command_status" = unsupported ] || [ "$files_status" = unsupported ]; then
+  die "This release requires command guardrails and protected files. Keep both enabled."
+fi
 top=$(git rev-parse --show-toplevel 2>/dev/null || true)
 if [ -z "$mode" ]; then
-  if [ -n "$top" ] && [ -f "$top/.github/harness-paths" ]; then
+  if [ -n "$top" ] && [ -f "$top/.github/harness-version" ]; then
     mode=reconfigure
-  elif [ -n "$top" ]; then
+  # An interactive choice can include project details. Never infer adoption
+  # from --yes alone, which would also accept the default push.
+  elif [ -z "$release" ] && [ -n "$top" ] && { ! $assume_yes || [ -n "$push" ]; } &&
+       git rev-parse --verify --quiet HEAD >/dev/null; then
     choose mode "Start a new project, or add the harness to this one ($top)?" existing new existing
   else
     mode=new
   fi
 fi
+if [ "$mode" = existing ] && [ -n "$release" ]; then
+  die "Cannot combine --existing with --release. Adoption uses the template branch. Use a release only for an empty clone."
+fi
+if [ -n "$requested_policy" ]; then
+  case "$mode" in new|reconfigure) ;; *) die "Supply tooling choices only on installation or reconfiguration." ;; esac
+  [ -z "$language" ] || die "Choose either --tooling-policy or --language."
+fi
+if [ "$mode" = verify ] || [ "$mode" = reconfigure ]; then
+  cd "${top:?run setup inside the project}" || exit 1
+  if [ "$mode" = reconfigure ]; then
+    doors_before=$(selection_version "$doors_file") || die "Cannot read $doors_file."
+    configured_before=$(selection_version .github/harness-configured) || die "Cannot read .github/harness-configured."
+  fi
+  if [ ! -f "$choices_file" ] && git cat-file -e "HEAD:$choices_file" 2>/dev/null; then
+    die "Restore $choices_file before rerunning setup."
+  fi
+  if [ -f "$choices_file" ]; then
+    choices_before=$(selection_version "$choices_file") || die "Cannot read $choices_file."
+    reviewer_before=$(selection_version "$reviewer_file") || die "Cannot read $reviewer_file."
+    if [ "$mode" = verify ] && [ -n "$pre_commit$required_checks$dependabot$agents$skills$auto_merge" ]; then
+      die "Verification reads saved choices. Change options on a setup rerun."
+    fi
+    if [ "$mode" = reconfigure ]; then require_destination; else require_origin; fi
+    [ "$(saved_choice source)" = "$template_repo" ] || die "The saved release source differs."
+    [ -z "$release" ] || [ "$release" = "$(saved_choice release)" ] || die "Cannot switch releases during a rerun."
+    release=$(saved_choice release)
+    agents=${agents:-$(saved_choice agents)}
+    skills=${skills:-$(saved_choice skills)}
+    [ -n "$agents" ] && [ "$skills" = "$(saved_choice skills)" ] ||
+      die "Keep the recorded skills on a rerun. Review skill changes separately."
+    validate_selection
+    for choice in required_checks dependabot; do
+      case "$(saved_choice "$choice")" in
+        yes|no) ;;
+        *) die "Restore $choice in $choices_file from the reviewed installation before retrying." ;;
+      esac
+    done
+    recorded_hook=$(saved_choice pre_commit)
+    case "$recorded_hook" in
+      yes|no) pre_commit=${pre_commit:-$recorded_hook} ;;
+      "") [ -n "$pre_commit" ] || die "Missing pre_commit in $choices_file. Supply --pre-commit yes or no on the rerun." ;;
+      *) die "Restore pre_commit in $choices_file before retrying." ;;
+    esac
+    required_checks=${required_checks:-$(saved_choice required_checks)}
+    dependabot=${dependabot:-$(saved_choice dependabot)}
+    load_release
+    [ "$(git -C "$template_dir" rev-parse HEAD)" = "$(cat .github/harness-version)" ] ||
+      die "The recorded commit disagrees with $release."
+    load_reviewers
+  fi
+fi
+if [ "${#reviewer_changes[@]}" -gt 0 ] && [ "$mode" != new ] &&
+   { [ "$mode" != reconfigure ] || [ -z "$template_dir" ]; }; then
+  die "Change reviewers only during release installation or reconfiguration."
+fi
+if [ "$mode" != new ] && { [ -z "$release" ] || [ "$mode" = existing ]; } &&
+   { [ -n "$pre_commit" ] || [ "$protection_option" = yes ] || [ "$capabilities" = yes ]; }; then
+  die "These options apply only to release installations."
+fi
+pre_commit=${pre_commit:-yes}
+if [ -n "$requested_policy" ] && [ "$mode" = reconfigure ]; then
+  [ -n "$template_dir" ] || die "Tooling choices require a recorded release."
+  validate_policy
+fi
+if [ "$mode" = new ] || [ -n "$release" ]; then
+  # Fixed presets run uv in the prepared project and then in the installed clone.
+  export UV_PROJECT_ENVIRONMENT=.venv
+  # The independent risk decision needs both labels even with manual merging.
+  labels="$labels one-way-door two-way-door"
+  check_hook_path
+fi
 case "$mode" in
-  new) start_new_project ;;
+  new) start_new_project "$requested_policy" ;;
   verify) cd "${top:?run setup --verify inside the project}" && verify && agent_trust ;;
-  reconfigure) cd "$top" && reconfigure ;;
+  reconfigure) cd "$top" && reconfigure "$requested_policy" ;;
   existing) adopt_existing ;;
 esac
