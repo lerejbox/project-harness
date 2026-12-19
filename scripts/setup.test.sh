@@ -6,6 +6,9 @@ set -u
 # setup --verify runs scripts/check, which runs this file: stop there instead of recursing.
 [ -n "${HARNESS_SETUP_TESTING:-}" ] && exit 0
 export HARNESS_SETUP_TESTING=1
+# The outer PR can target dev. These disposable origins start with main only.
+# Let each case use its own origin/HEAD or set its own explicit base.
+unset BASE_REF
 here=$(cd "$(dirname "$0")/.." && pwd)
 # These tests set up projects from this checkout, so they need the template, not a project set up from it.
 if [ -f "$here/.github/harness-version" ]; then
