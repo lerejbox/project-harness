@@ -522,7 +522,7 @@ function verifyEdit(first, body, harness) {
     -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
     --jq '.data.repository.pullRequest'`, first.pr)
   requireThat(run.run_attempt === 1 &&
-    checksum('body', edit.body) === body && Date.parse(run.created_at) >= Date.parse(edit.lastEditedAt),
+    checksum('body', edit.body) === body && Date.parse(run.created_at) > Date.parse(edit.lastEditedAt),
     'unverified Harness run for the evidence edit.')
 }
 
