@@ -288,12 +288,16 @@ function history(pass, final, fixes) {
       }
       regression = changed
     } else {
+      const required = new Set()
       for (const file of changed) {
         const keys = locations(pass.head, commit, file, fixes)
+        const added = fixes.filter(fix => keys.has(fix.key) && !covered.get(file)?.has(fix.key))
+        requireThat(added.length, 'no new reported location in ' + file)
+        for (const fix of added) for (const test of fix.tests) required.add(test)
         covered.set(file, keys)
-        requireThat(fixes.some(fix => keys.has(fix.key) && fix.tests.some(test => regression.has(test))),
-          'expected a test-first repair for ' + file)
       }
+      requireThat(required.size === regression.size && [...required].every(test => regression.has(test)),
+        'regression paths do not match these findings.')
       regression = undefined
     }
     previous = commit
