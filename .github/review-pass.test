@@ -302,3 +302,14 @@ test('An adjacent edit cannot borrow the first line of a reported hunk', () => {
   const final = repo.commit('also change the next line')
   assert.match(repo.call('seal', proofOfRepair, 3, final), /outside reported locations/)
 })
+
+test('A reviewer can identify a contiguous source range for one finding', () => {
+  const repo = fixture('Lightweight', 'codex', 'change\n// repeated hint\n')
+  collect(repo, [{...finding, endLine: 2}])
+  repo.call('plan', plan)
+  regression(repo)
+  repo.edit('app', 'module.exports = "once"\n')
+  const final = repo.commit('remove repeated hint')
+  repo.call('seal', proofOfRepair, 0, final)
+  assert.equal(JSON.parse(repo.call('publish')).final, final)
+})
