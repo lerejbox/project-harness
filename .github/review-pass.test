@@ -413,3 +413,13 @@ test('An insertion next to another finding consumes only the tested location', (
   repo.call('seal', bothResults, 0, final)
   assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
+
+test('One test commit cannot cover two distinct fixes just because the test file is shared', () => {
+  const repo = fixture('Lightweight', 'codex', 'change\n// middle\n// wrong label\n')
+  collect(repo, [finding, {...finding, line: 3, description: 'Wrong label.'}])
+  repo.call('plan', {...plan, 'Combined.Issue.2': repair})
+  regression(repo)
+  repo.edit('app', bothFixed)
+  const final = repo.commit('bundle two fixes')
+  assert.match(repo.call('seal', bothResults, 3, final), /regression/)
+})
