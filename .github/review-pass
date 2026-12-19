@@ -175,7 +175,15 @@ function collect(pass, {proof, reports}) {
     }
   }
   const security = take('Security')
-  requireThat(!security.findings.length && reports.length === consumed, 'check the list of assignments.')
+  security.findings.forEach((_, i) => {
+    const result = take('Refute.' + (i + 1))
+    const verified = result.status === 'complete'
+    requireThat(!result.findings.length && (!verified || Number.isInteger(result.score) &&
+      result.score >= 1 && result.score <= 10), 'invalid verification result.')
+    // Keep the full record for disclosure. Only confirmed items enter triage.
+    if (!verified || result.score < 8) delete findings['Security.' + (i + 1)]
+  })
+  requireThat(reports.length === consumed, 'check the list of assignments.')
   write(path.join(pass.dir, 'evidence'), {id: pass.id, proof, reports, decision, bug, findings})
   console.log(JSON.stringify(findings))
 }
