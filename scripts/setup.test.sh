@@ -1796,6 +1796,24 @@ check_later_language pyproj added.ts typescript
 check_later_language tsproj added.py python
 [ "$?" = 0 ] || fail "TypeScript preset misses later Python in the hook or CI"
 
+# A fixed preset keeps its tools while exposing the saved project settings.
+(
+  set -e
+  cd "$work/pyproj"
+  printf 'yes\n' | bash scripts/setup >"$work/fixed-review" 2>&1
+  grep -Fq 'Python (fixed preset)' "$work/fixed-review"
+  grep -Fq 'Advanced' "$work/fixed-review"
+  if grep -Eq 'download the selected tools|Merge two-way-door' "$work/fixed-review"; then exit 1; fi
+  test -z "$(git status --porcelain)"
+  printf 'A\nsample:high\nsession\nNotify users\nyes\n' | bash scripts/setup >"$work/fixed-review" 2>&1
+  grep -Fxq 'claude=sample:high' .github/reviewer-settings
+  grep -Fxq 'codex=session' .github/reviewer-settings
+  grep -Fxq -- '- Notify users' docs/agents/one-way-doors.md
+  test ! -e .github/tooling.json
+  git diff --exit-code HEAD -- scripts/check .githooks .github/workflows pyproject.toml ruff.toml pyrightconfig.json
+)
+[ "$?" = 0 ] || fail "fixed preset rerun must retain its tools and offer reviewers and one-way doors in Advanced"
+
 # --- Existing projects ------------------------------------------------------------------
 
 # A project with its own README, .gitignore, Claude settings, npm scripts, Python tools and a CRLF file.
