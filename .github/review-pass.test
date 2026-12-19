@@ -517,3 +517,16 @@ test('Adjacent fixes can share the same test file with an explicit test-first or
   repo.call('seal', {...bothResults, regression: 'node app.test.js failed then passed on each pair'}, 0, final)
   assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
+
+test('A linked branch cannot restart a head spent under the old review counter', () => {
+  const repo = fixture()
+  repo.edit('app', 'legacy review\n')
+  const spent = repo.commit('last reviewed revision')
+  const common = repo.git('rev-parse', '--path-format=absolute', '--git-common-dir')
+  fs.writeFileSync(path.join(common, 'review-rounds-' + 'a'.repeat(40)), spent + '\n')
+  repo.git('switch', '-qc', 'another')
+  const result = spawnSync(process.execPath, [gate, 'begin', spent, repo.base, 'origin/main', '987',
+    'codex', 'Comprehensive', 'author'], {cwd: repo.git('rev-parse', '--show-toplevel')})
+  assert.equal(result.status, 3)
+  assert.match(result.stderr.toString(), /previous review/)
+})
