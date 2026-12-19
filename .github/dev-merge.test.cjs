@@ -90,3 +90,9 @@ test('latest successful run replaces a prior startup failure',()=>{
   merge(f,{repo,tip,enabled:true},f.run)
   assert.equal(f.calls.length,1)
 })
+test('a newer run for a different PR cannot displace this PR result',()=>{
+  const f=fixture()
+  f.runs.push({...f.runs[0],id:51,pull_requests:[{...f.pull,number:8}]})
+  merge(f,{repo,tip,enabled:true},f.run)
+  assert.equal(f.calls.length,1)
+})
