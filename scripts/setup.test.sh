@@ -1482,6 +1482,22 @@ grep -Fq 'first Check (unconfirmed this run)' <<< "$out" || fail "rerun did not 
 [ -z "$(git -C "$work/typed" status --porcelain)" ] || fail "accepting saved choices changed files"
 [ "$(grep -c 'check.yml/dispatches' "$GH_LOG")" = 1 ] || fail "saved wizard dispatched again"
 
+# Failing to create labels must leave one usable set of choices and check files.
+(
+  set -e
+  cd "$work/typed"
+  policy='{"languages":[],"commit":true,"features":{"format":false,"lint":false,"types":false,"tests":false}}'
+  if GH_STUB_LABEL_ERROR=temporary bash scripts/setup --yes --pre-commit yes --tooling-policy "$policy" \
+      --description Pending --one-way-doors 'Deliver payments' >"$work/labels" 2>&1; then exit 1; fi
+  grep -Fq 'Cannot create the feature label' "$work/labels"
+  test -z "$(git config --get core.hooksPath)"
+  git diff --exit-code HEAD
+  test -z "$(git status --porcelain)"
+  bash scripts/setup --yes >"$work/labels"
+  test -z "$(git status --porcelain)"
+)
+[ "$?" = 0 ] || fail "failed label creation left incomplete check settings or blocked a saved retry"
+
 # Accepting a saved wizard needs no more input even if a door contains a semicolon.
 typed_doors="$work/typed/docs/agents/one-way-doors.md"
 printf '%s\n' '# Notifications' '- Deploy; notify customers' '  - Include the migration notes' > "$work/typed-original" || exit 1
