@@ -39,7 +39,8 @@ function requireGreen({repo,pr,head,tip},run) {
   if ([...byWorkflow.values()].some(r=>r.conclusion==='startup_failure')) throw Error('Workflow failed to start')
   for (const [name,event] of [['Check','pull_request'],['Harness','pull_request_target']]) {
     const path = '.github/workflows/'+name.toLowerCase()+'.yml'
-    const latest = runs.filter(r=>r.path===path && r.event===event)
+    const latest = runs.filter(r=>r.path===path && r.event===event &&
+      (!r.pull_requests?.length || r.pull_requests.some(p=>p.number===pr)))
       .sort((a,b)=>b.id-a.id)[0]
     const matches = checks.filter(c=>c.name===name)
     if (!Number.isSafeInteger(latest?.id) || latest.head_sha!==head || latest.status!=='completed' ||
