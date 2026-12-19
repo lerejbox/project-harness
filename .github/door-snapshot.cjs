@@ -52,6 +52,12 @@ function definitionsAt(git, tip) {
   return text ? [text] : []
 }
 
+// Keep changes that can invalidate a ticket even if the visible state returns
+// to its earlier value. Assignment and other activity do not change the review.
+const reviewEvents = new Set([
+  'labeled', 'unlabeled', 'converted_to_draft', 'ready_for_review', 'closed', 'reopened',
+  'head_ref_force_pushed', 'base_ref_changed', 'synchronize'
+])
 function eventDigest(gh, repo, pr) {
   const pages = gh('api', 'repos/' + repo + '/issues/' + pr + '/events', '--paginate', '--slurp')
   if (!Array.isArray(pages) || !pages.length || !pages.every(Array.isArray)) {
@@ -67,7 +73,7 @@ function eventDigest(gh, repo, pr) {
         throw Error('invalid PR events')
       }
       seen.add(e.id)
-      digest.update(JSON.stringify([e.id, e.event, e.label?.name]))
+      if (reviewEvents.has(e.event)) digest.update(JSON.stringify([e.id, e.event, e.label?.name]))
     }
   }
   return digest.digest('hex')
@@ -87,7 +93,7 @@ function pullIdentity(p, repo, pr) {
   return {
     author: p.user.login, head, base, tip, state, draft,
     labels: p.labels.map(label => label.name).sort(),
-    headRepo: p.head.repo?.full_name, headRef: p.head.ref, updated: p.updated_at
+    headRepo: p.head.repo?.full_name, headRef: p.head.ref
   }
 }
 
