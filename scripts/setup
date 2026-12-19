@@ -996,11 +996,13 @@ merge_settings() { # project file, template file
 }
 
 copy_template() {
-  local file lines line
+  local file lines line source_file
   for file in $(template_files); do
+    source_file="$template_dir/$file"
+    if [ "$file" = .claude/settings.json ]; then source_file="$template_dir/.github/installed-settings.json"; fi
     if [ -e "$file" ]; then
       case "$file" in
-        .claude/settings.json) merge_settings "$file" "$template_dir/$file" ;;
+        .claude/settings.json) merge_settings "$file" "$source_file" ;;
         *) # the other mergeable files are line lists
           case " $mergeable " in *" $file "*) ;; *) continue ;; esac
           lines=$(cat "$template_dir/$file")
@@ -1012,7 +1014,7 @@ EOF
       continue
     fi
     mkdir -p "$(dirname "$file")"
-    cp "$template_dir/$file" "$file"
+    cp "$source_file" "$file"
     git add -- "$file"
     case "$(git -C "$template_dir" ls-files -s -- "$file")" in 100755*) git add --chmod=+x -- "$file" ;; esac
   done
@@ -1239,7 +1241,7 @@ verify() {
   else
     fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   fi
-  local check=scripts/check
+  local template_file check=scripts/check
   if [ -n "$project_config" ]; then
     node .harness/package.cjs verify || die "Restore the installed release."
     check=.harness/scripts/check
@@ -1253,6 +1255,10 @@ verify() {
       esac
     fi
     target=$file
+    template_file="$template_dir/$file"
+    if [ "$file" = .claude/settings.json ] && [ -f "$template_dir/.github/installed-settings.json" ]; then
+      template_file="$template_dir/.github/installed-settings.json"
+    fi
     if [ -n "$project_config" ] && [ ! -f "$target" ]; then
       case "$file" in
         .agents/skills/*|.claude/skills/*)
@@ -1274,7 +1280,7 @@ verify() {
           if [[ " $language_files " = *" $file "* ]] && [ -n "$(current_language)" ]; then
             grep -Fxq "$(git hash-object "$file") $file" .github/harness-configured ||
               die "$file differs from the configured $release installation."
-          elif ! cmp -s "$template_dir/$file" "$target"; then
+          elif ! cmp -s "$template_file" "$target"; then
             [ "$file" = CLAUDE.md ] || die "$target differs from $release."
             # Keep the exact release comparison. scripts/check explains the repair.
             problems="$problems
@@ -1288,7 +1294,7 @@ verify() {
       NR == FNR { have[norm($0)] = 1; next }
       { line = norm($0) }
       line == "" || line == "# {Project name}" || line == ENVIRON["PLACEHOLDER"] { next }
-      !(line in have) { print "      " line }' "$target" "$template_dir/$file")
+      !(line in have) { print "      " line }' "$target" "$template_file")
     [ -z "$lost" ] || problems="$problems
   - $target lost these lines from the template:
 $lost"
@@ -1542,7 +1548,10 @@ install_release() {
    git -C "$template_dir" archive "$commit" -- . "${exclude[@]}" | tar -xkf -) ||
     die "Could not prepare $release."
   printf '%s\n' "$commit" > .github/harness-version || die "Cannot record the release."
-  if [ -z "$project_config" ]; then save_selection; fi
+  if [ -z "$project_config" ]; then
+    cp .github/installed-settings.json .claude/settings.json || die "Cannot install Claude permissions."
+    save_selection
+  fi
   apply_choices
   if [ -n "$project_config" ]; then prepare_project; fi
   plan_installation

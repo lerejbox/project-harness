@@ -1,0 +1,38 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(**/.github/guardrail)",
+      "Edit(**/.github/run-hook)",
+      "Edit(**/.github/package.json)",
+      "Edit(**/.github/harness-paths)",
+      "Edit(**/.github/harness-files.sh)",
+      "Edit(**/.github/workflows/**)",
+      "Edit(**/.github/optional/auto-merge.yml)",
+      "Edit(**/.claude/settings.json)",
+      "Edit(**/.claude/settings.local.json)",
+      "Edit(**/.claude/hooks/git-guardrail.sh)",
+      "Edit(**/.codex/hooks.json)",
+      "Edit(**/.codex/config.toml)",
+      "Edit(**/.githooks/**)",
+      "Edit(**/.gitleaks.toml)",
+      "Edit(**/.gitleaksignore)",
+      "Edit(**/.semgrepignore)",
+      "Edit(**/.lycheeignore)",
+      "Edit(**/lychee.toml)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|PowerShell|Edit|Write)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel)}/.claude/hooks/git-guardrail.sh\" || exit 2",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

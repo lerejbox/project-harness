@@ -1,25 +1,6 @@
 {
   "permissions": {
-    "deny": [
-      "Edit(**/.github/guardrail)",
-      "Edit(**/.github/run-hook)",
-      "Edit(**/.github/package.json)",
-      "Edit(**/.github/harness-paths)",
-      "Edit(**/.github/harness-files.sh)",
-      "Edit(**/.github/workflows/**)",
-      "Edit(**/.github/optional/auto-merge.yml)",
-      "Edit(**/.claude/settings.json)",
-      "Edit(**/.claude/settings.local.json)",
-      "Edit(**/.claude/hooks/git-guardrail.sh)",
-      "Edit(**/.codex/hooks.json)",
-      "Edit(**/.codex/config.toml)",
-      "Edit(**/.githooks/**)",
-      "Edit(**/.gitleaks.toml)",
-      "Edit(**/.gitleaksignore)",
-      "Edit(**/.semgrepignore)",
-      "Edit(**/.lycheeignore)",
-      "Edit(**/lychee.toml)"
-    ]
+    "deny": []
   },
   "hooks": {
     "PreToolUse": [

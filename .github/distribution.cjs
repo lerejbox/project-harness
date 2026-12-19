@@ -56,7 +56,8 @@ function build(index, config, release, commit, source) {
     if (skill) locked.add(skill[1]+'/**')
     else if (destination(file) === file && !local.has(file)) locked.add(file)
   }
-  const settings = JSON.parse(files.get('.claude/settings.json'))
+  const settings = JSON.parse(files.get('.github/installed-settings.json'))
+  if (!files.get('.github/guardrail').includes('const installed = false')) throw Error('Missing installation flag')
   const policy = files.get('.github/guardrail')
   if (!/const enforcement = \[\n[^\]]+\n\]/.test(policy)) throw Error('Unsupported guardrail format')
   settings.permissions.deny = [...new Set([...settings.permissions.deny,...Array.from(locked,f=>'Edit(**/'+f+')')])]
