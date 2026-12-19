@@ -134,7 +134,11 @@ function classify(pass, report) {
   requireThat(only(report, [...identity, 'level', 'reason', 'sections']) && only(report.sections, axes) &&
     ['Lightweight', 'Comprehensive', 'uncertain'].includes(report.level) && text(report.reason),
     'missing level decision.')
-  for (const axis of axes) section(report.sections[axis], axis)
+  for (const axis of axes) {
+    if (pass.standalone && !Object.hasOwn(report.sections, axis) &&
+      (axis === 'Bug' || axis === 'Issue' && pass.issue === '-')) continue
+    section(report.sections[axis], axis)
+  }
   return report.level === 'Lightweight' ? 'Lightweight' : 'Comprehensive'
 }
 
@@ -148,7 +152,7 @@ function schedule(pass) {
   if (pass.level === 'Comprehensive') return {separate: axes}
   const decision = read(path.join(pass.dir, 'combined'))
   const separate = classify(pass, decision) === 'Lightweight' ? []
-    : axes.filter(axis => decision.sections[axis].status !== 'skipped')
+    : axes.filter(axis => decision.sections[axis]?.status === 'complete')
   return {decision, separate}
 }
 
