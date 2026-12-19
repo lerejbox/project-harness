@@ -22,7 +22,7 @@ function replace(file, text) {
   fs.renameSync(temp, file)
 }
 
-const slug = /^[a-z][a-z0-9-]*$/
+const slug = /^(?!index$)[a-z][a-z0-9-]*$/
 function refresh(folder) {
   const rows = []
   for (const name of fs.readdirSync(folder).sort()) {
