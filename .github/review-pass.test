@@ -336,3 +336,13 @@ test('A combined verdict cannot contradict or omit its own coverage', () => {
   }
   repo.call('combined', report)
 })
+
+test('The coordinator cannot clear outstanding work with a contradictory decision', () => {
+  const repo = fixture()
+  collect(repo)
+  const reportOnly = {rating: 'Report only', reason: 'A preference.'}
+  for (const extra of [{unresolved: true}, {reproduction: 'The defect is confirmed.'}]) {
+    repo.call('plan', {'Combined.Issue.1': {...reportOnly, ...extra}}, 3)
+  }
+  repo.call('plan', plan)
+})
