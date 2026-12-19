@@ -50,6 +50,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
     [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
     {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket,
       STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:46Z'}),
+      STUB_INITIAL: JSON.stringify(workflow(pr, 101)),
       STUB_RUN: JSON.stringify(workflow(pr, 102)),
       STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
   return {call, report, range, git, edit, commit, head, id, base, watch}
@@ -280,11 +281,22 @@ function workflow(pr, id) {
     status: 'completed', conclusion: 'success'}
 }
 
+function evidenceBlock(repo) {
+  const final = repo.git('rev-parse', 'HEAD')
+  const lines = ['- Reviewed #84 `' + repo.range + '`',
+    '- Combined-reader — Issue complete, Standards complete, Bug complete',
+    '- Security-reader — Security skipped']
+  if (final !== repo.head) lines.push('- Tested repairs `' + repo.head + '..' + final + '` without another AI review')
+  lines.push('- [Check](https://github.com/example/project/actions/runs/100/job/200) and ' +
+    '[Harness](https://github.com/example/project/actions/runs/101/job/201) passed')
+  return lines.join('\n')
+}
+
 function live(repo, harness = 'first') {
   const job = (name, run, id) => ({name, workflowName: name, status: 'COMPLETED', conclusion: 'SUCCESS',
     detailsUrl: 'https://github.com/example/project/actions/runs/' + run + '/job/' + id})
   return {number: 7, state: 'OPEN', baseRefName: 'main', headRefName: 'change', isCrossRepository: false,
-    body: harness === 'first' ? 'Pending' : 'Check passed',
+    body: harness === 'first' ? 'Pending' : evidenceBlock(repo),
     baseRefOid: repo.base, headRefOid: repo.git('rev-parse', 'HEAD'),
     statusCheckRollup: [job('Check', 100, 200), job('Harness', harness === 'edited' ? 102 : 101,
       harness === 'first' ? 201 : 202)]}
@@ -546,4 +558,16 @@ test('A successful Check on the same commit for a different PR or base cannot co
     const other = workflow({...pr, ...mismatch}, 100)
     assert.match(repo.watch(pr, 3, 'pass', {STUB_CHECK: JSON.stringify(other)}), /unverified Check/)
   }
+})
+
+test('A successful Harness edit without the reviewed range and test evidence cannot clear a repair', () => {
+  const repo = startRepair()
+  regression(repo)
+  repo.edit('app', 'module.exports = "once"\n')
+  const final = repo.commit('show one hint', 'green')
+  repo.call('seal', proofOfRepair, 0, final)
+  const first = repo.watch(live(repo))
+  const edited = {...live(repo, 'edited'), body: 'Check passed'}
+  assert.match(repo.watch(edited, 3), /missing PR evidence/)
+  assert.ok(first.includes(evidenceBlock(repo)))
 })

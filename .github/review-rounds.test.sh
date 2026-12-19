@@ -80,6 +80,7 @@ case "$*" in
   "api repos/{owner}/{repo}/actions/runs?head_sha=$STUB_HEAD"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
   "api graphql "*) echo "$STUB_EDIT" ;;
   "api repos/{owner}/{repo}/actions/runs/100") echo "$STUB_CHECK" ;;
+  "api repos/{owner}/{repo}/actions/runs/101") echo "$STUB_INITIAL" ;;
   "api repos/{owner}/{repo}/actions/runs/102") echo "$STUB_RUN" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
 esac
