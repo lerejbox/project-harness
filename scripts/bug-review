@@ -12,53 +12,6 @@ usage() {
   exit 2
 }
 
-# Both modes exit 3 when the local branch has no review rounds left.
-round_error() { printf 'bug-review: %s\n' "$1" >&2; exit 1; }
-extra_pattern='[1-9][0-9]{0,8}'
-
-# Keep one local history per branch, even across linked worktrees. Lock the
-# read and append together so two launches cannot spend the last round twice.
-review_round() (
-  local head=$1 expected=$2 extra=${3:-0} branch dir key log reviewed count=0 seen=no
-  [ "$head" = "$expected" ] || round_error "expected the pinned head."
-  local initial=4 allowed
-  allowed=$initial
-  branch=$(git symbolic-ref -q HEAD) || round_error "start the review on a branch."
-  dir=$(git rev-parse --path-format=absolute --git-common-dir) || round_error "cannot find Git metadata."
-  key=$(printf '%s\n' "$branch" | git hash-object --stdin) || round_error "cannot identify the branch."
-  log="$dir/review-rounds-$key"
-  mkdir "$log.lock" || round_error "review history busy. Check $log.lock before retrying."
-  trap 'rmdir "$log.lock"' EXIT
-  touch "$log" && [ -f "$log" ] || round_error "cannot open review history."
-  while IFS= read -r reviewed; do
-    if [[ $reviewed =~ ^\+($extra_pattern)$ ]]; then
-      (( count == allowed && initial + BASH_REMATCH[1] > allowed )) || round_error "invalid round extension."
-      allowed=$((initial + BASH_REMATCH[1]))
-      continue
-    fi
-    [[ $reviewed =~ ^[0-9a-f]+$ && ${#reviewed} = ${#head} ]] || round_error "invalid review history."
-    [ "$reviewed" != "$head" ] || seen=yes
-    count=$((count + 1))
-  done < "$log" || round_error "cannot read review history."
-  [[ -z $reviewed && $count -le $allowed ]] || round_error "incomplete review history."
-  # TOTAL is cumulative. Replaying a command cannot multiply an approval.
-  if (( initial + extra > allowed )); then
-    (( count == allowed )) || round_error "use the remaining rounds before extending the limit."
-    printf '+%s\n' "$extra" >> "$log" || round_error "cannot save round extension."
-    allowed=$((initial + extra))
-  fi
-  if [ "$seen" = yes ]; then
-    echo "round $count of $allowed (already counted)"
-    exit 0
-  fi
-  if [ "$count" -ge "$allowed" ]; then
-    echo "bug-review: review limit reached on ${branch#refs/heads/}. Keep unreviewed changes local." >&2
-    exit 3
-  fi
-  printf '%s\n' "$head" >> "$log" || round_error "cannot save review history."
-  echo "round $((count + 1)) of $allowed"
-)
-
 state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal; }
 if [ "${1:-}" = --begin-round ]; then
   shift
@@ -238,7 +191,8 @@ Return an empty findings array when there are no findings."
 
 # The review and its version lookup share one deadline.
 # Finish supplies the earlier reservation. Direct calls pin their own head.
-review_round "$before" "${BUG_REVIEW_HEAD-$before}" >/dev/null || exit $?
+[ "${BUG_REVIEW_HEAD-$before}" = "$before" ] || stop "expected the pinned head."
+pass=$(node "$checks/review-pass" bug "${BUG_REVIEW_PASS:-}" "$before" "$base" "$agent") || exit $?
 SECONDS=0
 "${agent}_review"
 after=$(state) || stop "could not verify the working tree."

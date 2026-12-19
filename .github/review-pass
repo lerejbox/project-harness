@@ -49,8 +49,36 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
   return id
 }
 
+function read(file) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'))
+}
+
+function reservation(id, head) {
+  const {common, branch, dir} = location()
+  const pass = read(path.join(dir, 'reservation'))
+  requireThat(id === pass.id && pass.branch === branch, 'different branch or pass.')
+  if (pass.issue !== '-') {
+    const original = read(path.join(common, 'review-issue-' + pass.issue))
+    requireThat(JSON.stringify(original) === JSON.stringify(pass), 'issue reservation mismatch.')
+  }
+  const start = pin(head ?? pass.head, pass.base, pass.ref)
+  requireThat(pass.range === start + '..' + pass.head, 'different merge base.')
+  return {...pass, dir}
+}
+
+function launchBug(id, head, base, provider) {
+  // Direct calls spend the branch's review but cannot open a repair.
+  if (!id) id = begin(head, base, base, '-', provider, 'Comprehensive', 'direct', 'standalone')
+  const pass = reservation(id)
+  requireThat(head === pass.head && base === pass.base && provider === pass.provider &&
+    pass.level === 'Comprehensive', 'wrong Bug assignment.')
+  write(path.join(pass.dir, 'bug-start'), {id, head, base, provider})
+  return id
+}
+
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
+  if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
   throw Error('invalid review command.')
 }
 
