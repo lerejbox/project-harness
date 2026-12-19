@@ -82,7 +82,9 @@ const protectionNote = {
   unknown:'Could not verify GitHub rules'
 }
 async function features(cfg, setup, fromMenu, protection) {
-  const heading = setup ? repository+'  ·  '+env.HARNESS_VISIBILITY+'  ·  main (empty)' : 'Project settings'
+  const heading = setup ?
+    repository+'  ·  '+env.HARNESS_VISIBILITY+'  ·  '+(env.HARNESS_BRANCH || 'main')+' (empty)' :
+    'Project settings  ·  '+process.cwd()
   const locked = text=>'    🔒  '+text
   const local = () => cfg.commitHook ? 'before commit and in CI' : 'in CI'
   const rows = [

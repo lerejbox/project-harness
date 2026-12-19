@@ -177,3 +177,70 @@ test('switching on local formatting provisions tools and surfaces failures after
   assert.match(result.stderr,/saved.*auto-checks.cjs setup/s)
   assert.equal(read().checks.format,true)
 })
+
+test('hide unsupported Claude and keep inheritance available without a provider', t => {
+  const {cwd,run} = installed(t)
+  const env = fakeCodex(cwd)
+  fs.renameSync(path.join(cwd,'bin','codex'),path.join(cwd,'bin','unsupported'))
+  fs.writeFileSync(path.join(cwd,'bin','claude'),'#!/bin/sh\necho "2.1.100 (Claude Code)"\n',{mode:0o755})
+  const result = run('config reviewers','\n\n\n',env)
+  assert.equal(result.status,0,result.stderr)
+  assert.match(result.stderr,/Inherit session \(default\)/)
+  assert.doesNotMatch(result.stderr,/Claude Code|Codex|unsupported/)
+})
+
+test('switch from Codex to Haiku without inheriting effort, surface sign-in and denied access', t => {
+  const {cwd,run,read} = installed(t)
+  const env = fakeCodex(cwd)
+  fs.appendFileSync(path.join(cwd,'bin','codex'),'if [ "$1" = login ]; then echo "403 Forbidden" >&2; exit 1; fi\n')
+  fs.writeFileSync(path.join(cwd,'bin','claude'),
+    '#!/bin/sh\nif [ "$1" = --version ]; then echo "2.1.345 (Claude Code)"; else echo \'{"loggedIn":false}\'; fi\n',
+    {mode:0o755})
+  const result = run('config reviewers','\n2\n1\n2\n5\n3\n3\n\n\nyes\n',env)
+  assert.equal(result.status,0,result.stderr)
+  assert.match(result.stderr,/access denied/i)
+  assert.match(result.stderr,/sign in required/i)
+  assert.match(result.stderr,/No effort control/)
+  assert.deepEqual(read().reviewers.security,{provider:'claude',model:'haiku',effort:null})
+})
+
+test('a conflict in the second skill copy rolls back the first copy and keeps local edits', t => {
+  const {cwd,settings,run} = installed(t)
+  const original = fs.readFileSync(settings,'utf8')
+  const conflict = path.join(cwd,'.github/disabled-skills/claude-grill')
+  fs.mkdirSync(conflict,{recursive:true})
+  fs.writeFileSync(path.join(conflict,'SKILL.md'),'local conflict')
+  const result = run('config','1\n\nyes\n')
+  assert.notEqual(result.status,0)
+  assert.match(result.stderr,/skill conflict/)
+  assert.equal(fs.readFileSync(settings,'utf8'),original)
+  assert.equal(fs.readFileSync(path.join(conflict,'SKILL.md'),'utf8'),'local conflict')
+  for (const provider of ['.agents','.claude']) {
+    assert.equal(fs.readFileSync(path.join(cwd,provider,'skills/grill/SKILL.md'),'utf8'),'local '+provider)
+  }
+})
+
+test('disabled skills retain working relative links to the project guide', t => {
+  const {cwd,run} = installed(t)
+  const source = path.join(cwd,'.agents/skills/grill/SKILL.md')
+  fs.writeFileSync(source,'[local draft](../../../docs/agents/issue-tracker.md#local-drafts)')
+  const target = path.join(cwd,'docs/agents/issue-tracker.md')
+  fs.mkdirSync(path.dirname(target),{recursive:true})
+  fs.writeFileSync(target,'# Local drafts')
+  const result = run('config','1\n\nyes\n')
+  assert.equal(result.status,0,result.stderr)
+  const find = dir => fs.readdirSync(dir,{withFileTypes:true}).flatMap(entry=>{
+    const name = path.join(dir,entry.name)
+    return entry.isDirectory() ? find(name) : [name]
+  })
+  const disabled = find(path.join(cwd,'.github/disabled-skills'))
+  const copy = disabled.find(file=>fs.readFileSync(file,'utf8').includes('issue-tracker.md'))
+  const [,relative] = fs.readFileSync(copy,'utf8').match(/\]\(([^)]*issue-tracker.md)/)
+  assert.equal(path.resolve(path.dirname(copy),relative),target)
+})
+
+test('show the original unborn branch before switching to main', t => {
+  const {run} = project(t)
+  const result = run('setup','yes\n',{...setup,HARNESS_BRANCH:'trunk'})
+  assert.match(result.stderr,/trunk \(empty\).*main/s)
+})
