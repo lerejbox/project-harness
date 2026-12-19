@@ -93,9 +93,13 @@ test('Escalation keeps combined findings and excludes a refused scope from the s
   const decision = report('Combined', {...combined, level: 'uncertain',
     sections: {Standards: {...clean, summary: 'One defect.', findings: [finding]}, Issue: skipped, Bug: clean}})
   assert.equal(call('combined', decision), 'Comprehensive')
-  const reports = [report('Security', clean), report('Standards', clean), report('Bug', skipped)]
+  const blocked = report('Bug', {...skipped, reviewer: 'author', beforeLaunch: true})
+  const reports = [report('Security', clean), report('Standards', clean), blocked]
   call('collect', {proof, reports: reports.slice(0, 2)}, 3)
   call('collect', {proof, reports: [...reports, report('Issue', clean)]}, 3)
+  for (const invalid of [report('Bug', skipped), {...blocked, findings: [finding]}, {...blocked, reviewer: 'other'}]) {
+    call('collect', {proof, reports: [...reports.slice(0, 2), invalid]}, 3)
+  }
   call('collect', {proof, reports: reports.map(r => r.axis === 'Bug' ? report('Bug', clean) : r)}, 3)
   assert.deepEqual(JSON.parse(call('collect', {proof, reports})), {'Combined.Standards.1': finding})
 })
