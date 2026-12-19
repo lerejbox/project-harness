@@ -9,6 +9,12 @@
 - **Check:** `bash scripts/check` is the full check; CI runs it on each pull request.
 {Add only what can't be found by looking, such as a non-standard build or run command.}
 
+## Working agreements
+
+- **Every task and step** including user requests, review findings and checks must justify its cost. Choose the fastest reliable way to meet the user's goal and constraints. Weigh the risk and benefit against time, cost and complexity. Skip optional work unless it prevents a concrete failure or changes a decision enough to justify the time.
+- **When work takes longer than expected**, reassess immediately. Stop redundant work and continue independent steps. If a required check dominates delivery time, explain the requirement, expected delay and cheapest compliant option early. Keep required checks intact.
+- **Durable lessons** belong in the repository so they follow the project across agents. Route reusable lessons through Project Harness and keep project-specific decisions in the affected project. Change personal or provider settings only when the user explicitly requests that scope.
+
 ## Workflow
 
 - **A problem or change:** once the user describes one, find or create its issue.
