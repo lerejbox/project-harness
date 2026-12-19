@@ -484,7 +484,7 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
     if (!keepWork) fs.rmSync(work,{recursive:true,force:true})
   }
 }
-module.exports = {provision}
+module.exports = {provision,templates}
 
 if (require.main===module) {
   const run=(cwd,tool,args)=>

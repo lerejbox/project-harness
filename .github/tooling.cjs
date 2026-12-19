@@ -47,7 +47,8 @@ function validRules(text) {
   function matcher(object,keys) {
     const [key,...rest]=Object.keys(object)
     if (!keys.includes(key) || rest.length || typeof object[key]!=='string' || !object[key].trim()) return false
-    new RegExp(object[key])
+    // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+    new RegExp(object[key]) // Syntax validation only. This validator never matches a string against the expression.
     return true
   }
   try {
@@ -63,7 +64,7 @@ function validRules(text) {
 function pythonRoot(text) {
   return /^root_package[ \t]*=[ \t]*([A-Za-z_]\w*)[ \t]*\r?$/m.exec(text)?.[1]
 }
-const excluded = /(^|\/)(vendor|vendored|third_party|node_modules|dist|coverage|generated|__generated__|\.venv)\/|\.generated\./i
+const excluded = /(^|\/)(vendor|vendored|build|venv|\.tox|\.next|third_party|node_modules|dist|coverage|generated|__generated__|\.venv)\/|\.generated\./i
 function initialPythonPackage(dir) {
   const roots=fs.readdirSync(dir,{withFileTypes:true}).filter(entry=>
     entry.isDirectory() && /^[A-Za-z_]\w*$/.test(entry.name) && entry.name!=='tests' &&
@@ -76,6 +77,27 @@ module.exports = {plan,knownCycles,projectRules,validRules,pythonRoot,initialPyt
 
 const {execFileSync} = require('node:child_process')
 const cycleFailure = config => 'cannot prove the cycle rule. Check '+config+' and locked dependencies.'
+function inventory(dir,list,rules,working) {
+  const files = {python:[],typescript:[]}
+  const unsupported = new Set()
+  for (const file of list.split('\0').filter(Boolean)) {
+    if (rules.some(rule => {
+      if (rule.endsWith('/')) return ('/'+file).includes('/'+rule)
+      const star = rule.indexOf('/*.')
+      if (star < 0) return ('/'+file).endsWith('/'+rule)
+      const suffix = rule.slice(star+2)
+      return ('/'+path.posix.dirname(file)).endsWith('/'+rule.slice(0,star)) &&
+        path.posix.basename(file).length > suffix.length && file.endsWith(suffix)
+    })) continue
+    if (working && !fs.existsSync(path.join(dir,file))) continue
+    if (excluded.test(file)) continue
+    const lang = Object.keys(catalogue).find(l => catalogue[l].source.test(file))
+    if (lang) files[lang].push(file)
+    else if (/\.(?:[mc]?js|jsx|go|rs|rb|php|java|swift|kt|cs|cpp|c|h|scala|vue|svelte)$/i.test(file))
+      unsupported.add(file.split('.').pop().toLowerCase())
+  }
+  return {files,unsupported}
+}
 function snapshot(dir, stage, proposed) {
   const boundariesOnly = stage === 'boundaries'
   const working = boundariesOnly || stage === 'prove' || stage === 'verify'
@@ -111,24 +133,7 @@ function snapshot(dir, stage, proposed) {
     for (const file of catalogue[lang].boundaries.slice(1))
       if (!rules.includes(file)) throw Error(lang+': register '+file+' in harness-paths.')
   }
-  const files = {python:[],typescript:[]}
-  const unsupported = new Set()
-  for (const file of list.split('\0').filter(Boolean)) {
-    if (rules.some(rule => {
-      if (rule.endsWith('/')) return ('/'+file).includes('/'+rule)
-      const star = rule.indexOf('/*.')
-      if (star < 0) return ('/'+file).endsWith('/'+rule)
-      const suffix = rule.slice(star+2)
-      return ('/'+path.posix.dirname(file)).endsWith('/'+rule.slice(0,star)) &&
-        path.posix.basename(file).length > suffix.length && file.endsWith(suffix)
-    })) continue
-    if (working && !fs.existsSync(path.join(dir,file))) continue
-    if (excluded.test(file)) continue
-    const lang = Object.keys(catalogue).find(l => catalogue[l].source.test(file))
-    if (lang) files[lang].push(file)
-    else if (/\.(?:[mc]?js|jsx|go|rs|rb|php|java|swift|kt|cs|cpp|c|h|scala|vue|svelte)$/i.test(file))
-      unsupported.add(file.split('.').pop().toLowerCase())
-  }
+  const {files,unsupported} = inventory(dir,list,rules,working)
   const jobs = []
   for (const [lang,paths] of Object.entries(files)) {
     if (boundariesOnly && !choices.boundaries.includes(lang)) continue
@@ -207,7 +212,7 @@ function check(dir,stage,run,proposed) {
   }
   return unsupported
 }
-module.exports.check = check
+module.exports = {...module.exports,check,inventory,catalogue,batches,local}
 
 // Run installed tools only. Never resolve a missing tool through a package manager.
 const fs = require('node:fs')
@@ -254,11 +259,11 @@ function proveCycle(py,cmd,config) {
     }
   } finally { fs.rmSync(cwd,{recursive:true,force:true}) }
 }
-function local({lang,feature,packages,config,files}) {
+function local({lang,feature,packages,config,files},environment) {
   const py = lang === 'python'
-  const venv = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python'
+  const venv = environment?.python ?? (process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python')
   const json = file => JSON.parse(fs.readFileSync(file,'utf8'))
-  const installed = packages.filter(pkg => {
+  const installed = environment ? packages : packages.filter(pkg => {
     try {
       if (py) {
         const query = [
@@ -285,7 +290,7 @@ function local({lang,feature,packages,config,files}) {
   const pkg = packages[0]
   let cmd = [venv,'-I','-m',pkg]
   if (!py) {
-    const root = 'node_modules/'+pkg
+    const root = path.join(environment?.modules || 'node_modules',pkg)
     const bin = json(root+'/package.json').bin
     cmd = [process.execPath,path.resolve(root,typeof bin === 'string' ? bin : bin[pkg === 'typescript' ? 'tsc' : pkg])]
   }
@@ -390,11 +395,12 @@ function local({lang,feature,packages,config,files}) {
       }
     }
     // pyproject.toml already requests -q. A second -q hides the collected test IDs.
-    const collected = pytest('--collect-only')
-    covered = reported(collected.split(/\r?\n/).filter(l => l.includes('::')).map(l => l.split('::')[0]))
+    const collected = environment ? null : pytest('--collect-only')
+    if (!environment) covered = reported(collected.split(/\r?\n/).filter(l => l.includes('::')).map(l => l.split('::')[0]))
     // Collection and a zero exit can both include files with only skipped tests.
-    cmd = [venv,'-I','-c',`
+    cmd = [venv,'-I','-B','-c',`
 import json, pytest, sys
+sys.path.insert(0, ".")
 passed = set()
 class Results:
     def pytest_runtest_logreport(self, report):
@@ -443,11 +449,11 @@ sys.exit(status)
     // local package with both CLI ignore paths before accepting its result.
     const inspect = `
       const path = require('node:path')
-      const prettier = require(path.resolve('node_modules/prettier'))
+      const prettier = require(path.resolve(process.argv[1],'prettier'))
       const ignorePath = ['.gitignore','.prettierignore']
       async function inspect() {
         const included = []
-        for (const file of process.argv.slice(1)) {
+        for (const file of process.argv.slice(2)) {
           const info = await prettier.getFileInfo(path.resolve(file),{ignorePath})
           if (info.ignored === false) included.push(file)
         }
@@ -457,7 +463,7 @@ sys.exit(status)
     `
     covered = []
     for (const batch of batches(inputs)) {
-      const included = JSON.parse(execute(process.execPath,['-e',inspect,'--',...batch]))
+      const included = JSON.parse(execute(process.execPath,['-e',inspect,'--',environment?.modules || 'node_modules',...batch]))
       covered.push(...reported(included))
       invoke('--config',config,'--check',...batch)
     }
