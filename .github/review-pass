@@ -3,7 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { createHash, randomBytes } = require('node:crypto')
 const parse = require('./review-json')
-const { execFileSync } = require('node:child_process')
+const { execFileSync, spawnSync } = require('node:child_process')
 
 function requireThat(ok, message) {
   if (!ok) throw Error(message)
@@ -278,6 +278,40 @@ function loadPlan(pass) {
 // Windows may resolve bare bash to WSL instead of Git Bash.
 const bash = process.platform === 'win32' ? path.resolve(git('--exec-path'), '../../../bin/bash.exe') : 'bash'
 
+// Only the implementer's explicit command line supplies the executable and
+// arguments. No command ever comes from a report or a saved plan.
+function runTest(id, stage, ...command) {
+  const head = git('rev-parse', 'HEAD')
+  const pass = reservation(id, head)
+  const plan = loadPlan(pass)
+  const record = path.join(pass.dir, 'run-' + head)
+  clean()
+  requireThat(head !== pass.head && !fs.existsSync(path.join(pass.dir, 'attempt')) &&
+    ['red', 'green'].includes(stage) && command.length > 1 &&
+    plan.fixes.some(fix => fix.tests.every(file => command.slice(1).includes(file))),
+    'give a planned regression command before submission.')
+  git('merge-base', '--is-ancestor', pass.head, head)
+  write(record + '-start', {id, head, stage, command})
+  const run = spawnSync(bash, ['-c', 'exec "$@"', 'regression', ...command], {stdio: 'inherit'})
+  requireThat(run.status === (stage === 'red' ? 1 : 0), 'unexpected ' + stage + ' result. Stop and report.')
+  reservation(id, head)
+  clean()
+  write(record, {id, head, stage, command, status: run.status})
+}
+
+function runs(pass, red, green, files) {
+  function checked(head, stage, status) {
+    const file = path.join(pass.dir, 'run-' + head)
+    requireThat(fs.existsSync(file), 'missing regression run for ' + head)
+    const run = read(file)
+    requireThat(run.id === pass.id && run.head === head && run.stage === stage && run.status === status &&
+      [...files].every(name => run.command.slice(1).includes(name)), 'wrong regression run for ' + head)
+    return run.command
+  }
+  requireThat(JSON.stringify(checked(red, 'red', 1)) === JSON.stringify(checked(green, 'green', 0)),
+    'regression command changed between test and fix.')
+}
+
 function hunks(before, after, file) {
   const patch = git(...diff, '--no-color', '-U0', '--inter-hunk-context=0', before, after, '--', ':(literal)' + file)
   return [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map(
@@ -320,6 +354,7 @@ function history(pass, final, fixes) {
   const source = new Set(fixes.map(fix => fix.file))
   const tests = new Set(fixes.flatMap(fix => fix.tests))
   const covered = new Set()
+  const pairs = []
   let previous = pass.head
   let regression
   for (const entry of git('rev-list', '--reverse', '--parents', pass.head + '..' + final).split('\n')) {
@@ -361,12 +396,14 @@ function history(pass, final, fixes) {
       }
       requireThat(required.size === regression.size && [...required].every(test => regression.has(test)),
         'regression paths do not match these findings.')
+      pairs.push({red: previous, green: commit, files: regression})
       regression = undefined
     }
     previous = commit
   }
   requireThat(!regression, 'unfinished test-first cycle.')
   for (const fix of fixes) requireThat(covered.has(fix.key), 'unresolved ' + fix.key)
+  for (const pair of pairs) runs(pass, pair.red, pair.green, pair.files)
 }
 
 function seal(id, final, proof) {
@@ -447,6 +484,7 @@ function run([command, ...args]) {
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
   if (command === 'plan' && args.length === 1) return plan(current(args[0]), input())
   if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
+  if (command === 'test') return runTest(...args)
   if (command === 'seal' && args.length === 2) return seal(args[0], args[1], input())
   if (command === 'ci' && args.length === 2) return checkPR(...args)
   throw Error('invalid review command.')
