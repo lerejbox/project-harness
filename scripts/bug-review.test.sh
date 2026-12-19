@@ -574,5 +574,13 @@ if skipped_bug "$reply" '' 'Invented.' 2>/dev/null; then problem "accepted an in
 found=$(skipped_bug "$reply" '' 'Value is lost.') || problem "lost the plain partial refusal"
 [[ $found == *'Value is lost.'* ]] || problem "lost the finding before a plain refusal"
 
+# Local status preferences must not hide an edit in a checked-out submodule.
+git -C "$repo" submodule add -q "$repo" child || exit 1
+git -C "$repo" config submodule.child.ignore all || exit 1
+revision submodule
+echo pending >> "$repo/child/app.py" || exit 1
+STUB_LOG="$work/hidden" expect codex nonzero none 'clean working tree'
+[ ! -e "$work/hidden.started" ] || problem "launched on a hidden submodule edit"
+
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
