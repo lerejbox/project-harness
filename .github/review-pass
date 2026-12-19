@@ -1,0 +1,599 @@
+// Local, append-only receipts shared by all linked worktrees in this clone.
+const fs = require('node:fs')
+const path = require('node:path')
+const { createHash, randomBytes } = require('node:crypto')
+const parse = require('./review-json')
+const { execFileSync, spawnSync } = require('node:child_process')
+
+function requireThat(ok, message) {
+  if (!ok) throw Error(message)
+}
+
+function git(...args) {
+  return execFileSync('git', ['--no-replace-objects', ...args], { encoding: 'utf8' }).trimEnd()
+}
+
+function location() {
+  const common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+  const branch = git('symbolic-ref', '-q', 'HEAD')
+  // Use the old counter's exact key. Existing histories stay spent.
+  const key = execFileSync('git', ['hash-object', '--stdin'], {input: branch + '\n'}).toString().trim()
+  return { common, branch, dir: path.join(common, 'review-rounds-' + key) }
+}
+
+// Detect damaged or misplaced local records. The clone and coordinator must be trusted.
+function checksum(file, record) {
+  return createHash('sha256').update(JSON.stringify([path.basename(file), record])).digest('hex')
+}
+
+function write(file, record) {
+  const data = JSON.stringify({record, checksum: checksum(file, record)})
+  fs.writeFileSync(file, data, {flag: 'wx', mode: 0o600})
+}
+
+function pin(head, base, ref) {
+  requireThat(git('rev-parse', '--verify', 'HEAD') === head, 'expected the pinned head.')
+  requireThat(git('rev-parse', '--verify', '--end-of-options', ref + '^{commit}') === base, 'base changed.')
+  const start = git('merge-base', '--all', base, head)
+  requireThat(start && !start.includes('\n'), 'ambiguous review range.')
+  return start
+}
+
+function begin(head, base, ref, issue, provider, level, author, mode = 'finish') {
+  const standalone = mode === 'standalone'
+  requireThat((standalone || mode === 'finish') && (standalone && issue === '-' || /^[1-9]\d*$/.test(issue)) &&
+    ['claude', 'codex'].includes(provider) && ['Lightweight', 'Comprehensive'].includes(level) &&
+    author?.trim() && author === author.trim() && (standalone || /^origin\/.+/.test(ref)), 'invalid review reservation.')
+  const start = pin(head, base, ref)
+  requireThat(standalone || start === base, 'merge the base before Finish.')
+  requireThat(git('rev-parse', start + '^{tree}') !== git('rev-parse', head + '^{tree}'), 'empty review.')
+  const {common, branch, dir} = location()
+  for (const entry of fs.readdirSync(common, {withFileTypes: true})) {
+    if (!entry.isFile() || !/^review-rounds-[0-9a-f]+$/.test(entry.name)) continue
+    const prior = fs.readFileSync(path.join(common, entry.name), 'utf8').split(/\r?\n/)
+    requireThat(!prior.includes(head), 'a previous review already used this commit.')
+  }
+  const id = randomBytes(16).toString('hex')
+  const record = {id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
+  fs.mkdirSync(dir, {mode: 0o700})
+  if (issue !== '-') write(path.join(common, 'review-issue-' + issue), record)
+  write(path.join(common, 'review-range-' + start + '-' + git('rev-parse', head + '^{tree}')), {id, head})
+  write(path.join(common, 'review-head-' + head), {id, head})
+  write(path.join(dir, 'reservation'), record)
+  return id
+}
+
+function read(file) {
+  const saved = parse(fs.readFileSync(file))
+  requireThat(saved.checksum === checksum(file, saved.record), 'changed record: ' + path.basename(file))
+  return saved.record
+}
+
+function reservation(id, head) {
+  const {common, branch, dir} = location()
+  const pass = read(path.join(dir, 'reservation'))
+  requireThat(id === pass.id && pass.branch === branch, 'different branch or pass.')
+  if (pass.issue !== '-') {
+    const original = read(path.join(common, 'review-issue-' + pass.issue))
+    requireThat(JSON.stringify(original) === JSON.stringify(pass), 'issue reservation mismatch.')
+  }
+  requireThat(read(path.join(common, 'review-head-' + pass.head)).id === id, 'missing original reservation.')
+  const start = pin(head ?? pass.head, pass.base, pass.ref)
+  requireThat(pass.range === start + '..' + pass.head, 'different merge base.')
+  return {...pass, common, dir}
+}
+
+function launchBug(id, head, base, provider) {
+  // Direct calls spend the branch's review but cannot open a repair.
+  if (!id) id = begin(head, base, base, '-', provider, 'Comprehensive', 'direct', 'standalone')
+  const pass = reservation(id)
+  requireThat(head === pass.head && base === pass.base && provider === pass.provider &&
+    schedule(pass).separate.includes('Bug') && !fs.existsSync(path.join(pass.dir, 'evidence')), 'wrong Bug assignment.')
+  write(path.join(pass.dir, 'bug-start'), {id, head, base, provider})
+  return id
+}
+
+function bugLaunch(pass) {
+  const launch = read(path.join(pass.dir, 'bug-start'))
+  requireThat(launch.id === pass.id && launch.provider === pass.provider &&
+    launch.head === pass.head && launch.base === pass.base, 'invalid Bug launch.')
+}
+
+exports.recordBug = function (id, provider, reviewer, review) {
+  const pass = reservation(id)
+  bugLaunch(pass)
+  requireThat(provider === pass.provider, 'wrong provider.')
+  write(path.join(pass.dir, 'bug'), {id, range: pass.range, reviewer, axis: 'Bug',
+    status: review.status, summary: review.reason, findings: review.findings, plain: review.plain === true})
+}
+
+const axes = ['Issue', 'Standards', 'Bug']
+const severities = require('./review-declaration.json').properties.findings.items.properties.severity.enum
+const text = value => typeof value === 'string' && value.trim().length > 0
+const input = () => parse(fs.readFileSync(0))
+
+const identity = ['id', 'range', 'axis', 'reviewer']
+
+function only(value, fields) {
+  return value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).every(key => fields.includes(key))
+}
+
+function identify(pass, report, axis, beforeLaunch = false) {
+  requireThat(report.id === pass.id && report.range === pass.range && report.axis === axis &&
+    text(report.reviewer) && report.reviewer === report.reviewer.trim() &&
+    (beforeLaunch ? report.reviewer === pass.author : report.reviewer !== pass.author),
+    'wrong range, assignment or reviewer for ' + axis)
+}
+
+function section(result, axis) {
+  const complete = result?.status === 'complete' && text(result.summary) && !Object.hasOwn(result, 'refusal')
+  const skipped = result?.status === 'skipped' && text(result.scope) && text(result.refusal)
+  requireThat((complete || skipped) && Array.isArray(result.findings), 'incomplete ' + axis + ' report.')
+  for (const item of result.findings) {
+    requireThat(text(item.file) && Number.isSafeInteger(item.line) && item.line > 0 && text(item.description) &&
+      (item.endLine === undefined || Number.isSafeInteger(item.endLine) && item.endLine >= item.line),
+      'invalid finding in ' + axis)
+    if (axis === 'Bug') requireThat(severities.includes(item.severity), 'invalid severity.')
+  }
+}
+
+function classify(pass, report) {
+  requireThat(pass.level === 'Lightweight', 'combined review was not scheduled.')
+  identify(pass, report, 'Combined')
+  requireThat(only(report, [...identity, 'level', 'reason', 'sections']) && only(report.sections, axes) &&
+    ['Lightweight', 'Comprehensive', 'uncertain', 'refused'].includes(report.level) && text(report.reason),
+    'missing level decision.')
+  for (const axis of axes) {
+    if (pass.standalone && !Object.hasOwn(report.sections, axis) &&
+      (axis === 'Bug' || axis === 'Issue' && pass.issue === '-')) continue
+    requireThat(only(report.sections[axis], ['status', 'summary', 'scope', 'refusal', 'findings']),
+      'expected one ' + axis + ' section under the combined identity.')
+    section(report.sections[axis], axis)
+  }
+  return report.level === 'Lightweight' ? 'Lightweight' : 'Comprehensive'
+}
+
+function combined(pass, report) {
+  const level = classify(pass, report)
+  write(path.join(pass.dir, 'combined'), report)
+  console.log(level)
+}
+
+function schedule(pass) {
+  if (pass.level === 'Comprehensive') return {separate: axes}
+  const decision = read(path.join(pass.dir, 'combined'))
+  const separate = classify(pass, decision) === 'Lightweight' ? []
+    : axes.filter(axis => decision.sections[axis]?.status === 'complete')
+  return {decision, separate}
+}
+
+function collect(pass, {proof, reports}) {
+  requireThat(!pass.standalone && text(proof) && Array.isArray(reports), 'need Finish reports and local proof.')
+  const {decision, separate} = schedule(pass)
+  const reviewers = new Set([pass.author])
+  let consumed = 0
+  const findings = {}
+  function include(key, result) {
+    result.findings.forEach((item, i) => { findings[key + '.' + (i + 1)] = item })
+  }
+  function take(axis, saved) {
+    const report = saved ?? reports.find(item => item.axis === axis)
+    const blocked = report?.beforeLaunch === true
+    requireThat(!blocked || axis === 'Security' || axis.startsWith('Refute.'), 'missing launch for ' + axis)
+    requireThat(report && (blocked ? report.status === 'skipped' && !report.findings.length :
+      !reviewers.has(report.reviewer)), 'missing independent ' + axis + ' report.')
+    identify(pass, report, axis, blocked)
+    reviewers.add(report.reviewer)
+    if (!saved) consumed++
+    section(report, axis)
+    include(axis, report)
+    return report
+  }
+
+  if (decision) {
+    reviewers.add(decision.reviewer)
+    for (const axis of axes) include('Combined.' + axis, decision.sections[axis])
+  }
+  let bug
+  for (const axis of separate) {
+    if (axis === 'Bug' && fs.existsSync(path.join(pass.dir, 'bug-start'))) {
+      bugLaunch(pass)
+      bug = read(path.join(pass.dir, 'bug'))
+      if (bug.status === 'incomplete') {
+        identify(pass, bug, axis)
+        const skip = take(axis)
+        requireThat(skip.status === 'skipped' && skip.reviewer === bug.reviewer &&
+          skip.refusal === bug.summary, 'unmatched Bug refusal.')
+        if (!bug.plain) {
+          requireThat(!skip.findings.length, 'use the findings in the incomplete declaration.')
+          include(axis, bug)
+        }
+      } else take(axis, bug)
+    } else {
+      requireThat(axis !== 'Bug', 'missing Bug receipt.')
+      take(axis)
+    }
+  }
+  const security = take('Security')
+  security.findings.forEach((_, i) => {
+    const result = take('Refute.' + (i + 1))
+    const verified = result.status === 'complete'
+    requireThat(!result.findings.length && (!verified || Number.isInteger(result.score) &&
+      result.score >= 1 && result.score <= 10), 'invalid verification result.')
+    // Keep the full record for disclosure. Only confirmed items enter triage.
+    if (!verified || result.score < 8) delete findings['Security.' + (i + 1)]
+  })
+  requireThat(reports.length === consumed, 'check the list of assignments.')
+  write(path.join(pass.dir, 'evidence'), {id: pass.id, proof, reports, decision, bug, findings})
+  console.log(JSON.stringify(findings))
+}
+
+const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', '--ignore-submodules=none']
+
+function clean() {
+  requireThat(!git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'),
+    'expected a clean working tree.')
+}
+
+function testPath(file) {
+  return text(file) && !file.includes('\\') && file.split('/').every(part => part && part !== '..' && part !== '.') &&
+    (/(^|\/)(__tests__|tests?)\//.test(file) ||
+      /^test_|[._-](test|spec)(\.|$)/.test(path.posix.basename(file)))
+}
+
+function plan(pass, decisions) {
+  const evidence = read(path.join(pass.dir, 'evidence'))
+  const items = Object.entries(evidence.findings)
+  requireThat(evidence.id === pass.id && only(decisions, Object.keys(evidence.findings)) &&
+    Object.keys(decisions).length === items.length, 'account for every finding on this pass.')
+  const paths = git(...diff, '--name-only', '-z', pass.range, '--').split('\0')
+  const fixes = []
+  for (const [key, item] of items) {
+    const choice = decisions[key]
+    requireThat(text(choice?.reason) && ['Always', 'Normal use', 'Report only'].includes(choice.rating),
+      'missing rating or reason for ' + key)
+    const common = ['rating', 'reason']
+    if (choice.rating === 'Report only') {
+      requireThat(only(choice, common), 'conflicting decision for ' + key)
+      continue
+    }
+    if (item.severity === 'pre_existing') {
+      requireThat(only(choice, [...common, 'related']) && Number.isSafeInteger(choice.related) &&
+        choice.related > 0 && String(choice.related) !== pass.issue, 'file a related issue for ' + key)
+      continue
+    }
+    requireThat(only(choice, [...common, 'reproduction', 'tests', 'pair']) &&
+      paths.includes(item.file) && text(choice.reproduction) && Array.isArray(choice.tests) &&
+      choice.tests.length && choice.tests.every(testPath), 'verify the finding and name its regression tests for ' + key)
+    fixes.push({key, file: item.file, line: item.line, end: item.endLine ?? item.line, tests: choice.tests, pair: choice.pair})
+  }
+  const order = new Set(fixes.map(fix => fix.pair))
+  const overlap = fixes.some(a => fixes.some(b =>
+    a !== b && a.file === b.file && a.line <= b.end && b.line <= a.end))
+  if (overlap || fixes.some(fix => fix.pair !== undefined)) {
+    requireThat([...order].every(n => Number.isInteger(n) && n >= 1 && n <= order.size),
+      'number every repair pair consecutively from 1.')
+  }
+  const targets = new Set(fixes.map(fix => fix.file))
+  requireThat(fixes.every(fix => fix.tests.every(name => !targets.has(name))),
+    'choose regression files separate from the repair targets.')
+  write(path.join(pass.dir, 'plan'), {evidence, decisions, fixes})
+  console.log(fixes.length ? 'repair' : 'reviewed')
+}
+
+function current(id, head) {
+  const pass = reservation(id, head)
+  requireThat(!pass.standalone, 'standalone review cannot clear Finish.')
+  const ref = 'refs/heads/' + pass.ref.slice('origin/'.length)
+  requireThat(git('ls-remote', '--exit-code', 'origin', ref) === pass.base + '\t' + ref, 'remote base changed.')
+  clean()
+  return pass
+}
+
+function loadPlan(pass) {
+  const plan = read(path.join(pass.dir, 'plan'))
+  const saved = read(path.join(pass.dir, 'evidence'))
+  requireThat(saved.id === pass.id && JSON.stringify(saved) === JSON.stringify(plan.evidence), 'evidence mismatch.')
+  return plan
+}
+
+// Windows may resolve bare bash to WSL instead of Git Bash.
+const bash = process.platform === 'win32' ? path.resolve(git('--exec-path'), '../../../bin/bash.exe') : 'bash'
+
+// Only the implementer's explicit command line supplies the executable and
+// arguments. No command ever comes from a report or a saved plan.
+function runTest(id, stage, ...command) {
+  const head = git('rev-parse', 'HEAD')
+  const pass = reservation(id, head)
+  const plan = loadPlan(pass)
+  const record = path.join(pass.dir, 'run-' + head)
+  clean()
+  requireThat(head !== pass.head && !fs.existsSync(path.join(pass.dir, 'attempt')) &&
+    ['red', 'green'].includes(stage) && command.length > 1 &&
+    plan.fixes.some(fix => fix.tests.every(file => command.slice(1).includes(file))),
+    'give a planned regression command before submission.')
+  const [, parent, merge] = git('rev-list', '--parents', '-1', head).split(' ')
+  requireThat(parent && !merge, 'expected a linear repair.')
+  if (parent === pass.head) requireThat(stage === 'red', 'start with the failing regression.')
+  else {
+    const prior = read(path.join(pass.dir, 'run-' + parent))
+    requireThat(prior.id === id && prior.head === parent && prior.stage !== stage,
+      'expected the next test-first commit.')
+  }
+  // Spend the transition from the parent before running. Amending the child
+  // or abandoning a failed run cannot give that parent another successor.
+  write(path.join(pass.dir, 'next-' + parent), {id, head, stage, command})
+  write(path.join(pass.common, 'review-head-' + head), {id, head})
+  const run = spawnSync(bash, ['-c', 'exec "$@"', 'regression', ...command], {stdio: 'inherit'})
+  requireThat(run.status === (stage === 'red' ? 1 : 0), 'unexpected ' + stage + ' result. Stop and report.')
+  reservation(id, head)
+  clean()
+  write(record, {id, head, stage, command, status: run.status})
+}
+
+function runs(pass, red, green, files) {
+  function checked(head, stage, status) {
+    const file = path.join(pass.dir, 'run-' + head)
+    requireThat(fs.existsSync(file), 'missing regression run for ' + head)
+    const run = read(file)
+    requireThat(run.id === pass.id && run.head === head && run.stage === stage && run.status === status &&
+      [...files].every(name => run.command.slice(1).includes(name)), 'wrong regression run for ' + head)
+    return run.command
+  }
+  requireThat(JSON.stringify(checked(red, 'red', 1)) === JSON.stringify(checked(green, 'green', 0)),
+    'regression command changed between test and fix.')
+}
+
+function hunks(before, after, file) {
+  const patch = git(...diff, '--no-color', '-U0', '--inter-hunk-context=0', before, after, '--', ':(literal)' + file)
+  return [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map(
+    ([, start, remove = '1', next, add = '1']) =>
+      ({start: Number(start), remove: Number(remove), next: Number(next), add: Number(add)}))
+}
+
+// Map an unchanged line back to its reviewed coordinate. Previously added or
+// replaced lines belong to an earlier fix and cannot authorize another edit.
+function original(line, prior) {
+  let offset = 0
+  for (const {next, add, remove} of prior) {
+    if (line < next || !add && line === next) break
+    if (line < next + add) return
+    offset += remove - add
+  }
+  return line + offset
+}
+
+function locations(head, previous, commit, file, fixes, regression) {
+  const prior = hunks(head, previous, file)
+  const covered = new Set()
+  function matches(position) {
+    const line = original(position, prior)
+    return fixes.filter(fix => fix.file === file && fix.line <= line && line <= fix.end)
+  }
+  for (const {start, remove} of hunks(previous, commit, file)) {
+    for (let i = 0; i < Math.max(1, remove); i++) {
+      const found = remove ? matches(start + i) : [...matches(start), ...matches(start + 1)]
+        .filter(fix => fix.tests.every(test => regression.has(test)))
+      requireThat(found.length, 'outside reported locations: ' + file)
+      for (const fix of found) covered.add(fix.key)
+    }
+  }
+  requireThat(covered.size, 'no text repair in ' + file)
+  return covered
+}
+
+function history(pass, final, fixes) {
+  const source = new Set(fixes.map(fix => fix.file))
+  const tests = new Set(fixes.flatMap(fix => fix.tests))
+  const covered = new Set()
+  const pairs = []
+  let previous = pass.head
+  let regression
+  for (const entry of git('rev-list', '--reverse', '--parents', pass.head + '..' + final).split('\n')) {
+    const [commit, ...parents] = entry.split(' ')
+    requireThat(parents.length === 1 && parents[0] === previous &&
+      git('log', '-1', '--format=%s', commit).endsWith('(#' + pass.issue + ')'), 'outside repair history.')
+    const changes = git(...diff, '--raw', '-z', previous, commit, '--').split('\0')
+    requireThat(changes.length > 1, 'empty repair commit.')
+    const changed = new Set()
+    for (let i = 0; i < changes.length - 1; i += 2) {
+      const [before, after] = changes[i].slice(1).split(' ')
+      const file = changes[i + 1]
+      changed.add(file)
+      requireThat((source.has(file) || tests.has(file)) && ['100644', '100755'].includes(after) &&
+        (before === after || before === '000000' && tests.has(file)), 'outside repair scope: ' + file)
+    }
+    if (!regression) {
+      for (const file of changed) {
+        const stat = git(...diff, '--numstat', previous, commit, '--', ':(literal)' + file)
+        requireThat(tests.has(file) && !source.has(file) && /^[1-9]\d*\t0\t/.test(stat),
+          'expected test-first additions in the named regression paths.')
+      }
+      regression = changed
+    } else {
+      const required = new Set()
+      let location
+      for (const file of changed) {
+        const pending = fixes.filter(fix => !covered.has(fix.key) && (!fix.pair || fix.pair === pairs.length + 1))
+        const keys = locations(pass.head, previous, commit, file, pending, regression)
+        for (const fix of pending) {
+          if (!keys.has(fix.key)) continue
+          // Different reviewers can describe the same fix at the same site.
+          location = location ? {
+            file: location.file, line: Math.max(location.line, fix.line), end: Math.min(location.end, fix.end)
+          } : fix
+          requireThat(location.file === fix.file && location.line <= location.end,
+            'distinct repairs require separate regression commits.')
+          for (const test of fix.tests) required.add(test)
+          covered.add(fix.key)
+        }
+      }
+      requireThat(required.size === regression.size && [...required].every(test => regression.has(test)),
+        'regression paths do not match these findings.')
+      pairs.push({red: previous, green: commit, files: regression})
+      regression = undefined
+    }
+    previous = commit
+  }
+  requireThat(!regression, 'unfinished test-first cycle.')
+  for (const fix of fixes) requireThat(covered.has(fix.key), 'unresolved ' + fix.key)
+  for (const pair of pairs) runs(pass, pair.red, pair.green, pair.files)
+}
+
+function seal(id, final, proof) {
+  const pass = current(id, final)
+  const plan = loadPlan(pass)
+  requireThat(plan.fixes.length && final !== pass.head, 'no repair to submit.')
+  const attempt = {id, final, plan, proof}
+  write(path.join(pass.dir, 'attempt'), attempt)
+  requireThat(text(proof.regression) && text(proof.integration) &&
+    Object.keys(proof.resolved).length === plan.fixes.length && plan.fixes.every(fix => text(proof.resolved[fix.key])),
+    'missing regression, integration or resolution evidence.')
+  git('merge-base', '--is-ancestor', pass.head, final)
+  history(pass, final, plan.fixes)
+  requireThat(read(path.join(pass.common, 'review-head-' + final)).id === id, 'missing repair record.')
+  git('diff', '--check', pass.head, final, '--')
+  execFileSync(bash, ['scripts/check'], {stdio: ['ignore', 'inherit', 'inherit']})
+  current(id, final)
+  write(path.join(pass.dir, 'tested'), attempt)
+}
+
+function publication(id, checking = false) {
+  const final = git('rev-parse', 'HEAD')
+  const pass = current(id, final)
+  requireThat(checking || !fs.existsSync(path.join(pass.dir, 'initial')), 'already submitted to CI.')
+  const plan = loadPlan(pass)
+  if (plan.fixes.length) {
+    requireThat(read(path.join(pass.common, 'review-head-' + final)).id === id, 'missing repair record.')
+    const tested = read(path.join(pass.dir, 'tested'))
+    const attempt = read(path.join(pass.dir, 'attempt'))
+    requireThat(tested.id === id && tested.final === final && JSON.stringify(attempt) === JSON.stringify(tested) &&
+      JSON.stringify(tested.plan) === JSON.stringify(plan), 'unverified repairs or edits.')
+    history(pass, final, plan.fixes)
+    return {reviewed: pass.range, tested: pass.head + '..' + final, final}
+  }
+  requireThat(final === pass.head, 'unreviewed edits.')
+  return {reviewed: pass.range, final}
+}
+
+function github(query, argument) {
+  return JSON.parse(execFileSync(bash, ['-c', query, 'read', argument], {encoding: 'utf8', timeout: 15000}))
+}
+
+function snapshot(pass, pr, final) {
+  const live = github('gh pr view "$1" --json number,state,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,body,statusCheckRollup', pr)
+  requireThat(String(live.number) === pr && live.state === 'OPEN' && live.isCrossRepository === false &&
+    'origin/' + live.baseRefName === pass.ref && live.baseRefOid === pass.base &&
+    'refs/heads/' + live.headRefName === pass.branch && live.headRefOid === final, 'PR scope changed.')
+  return live
+}
+
+function passed(jobs, name) {
+  const matching = jobs.filter(job => job.name === name && job.workflowName === name)
+  requireThat(matching.length && matching.every(job => job.status === 'COMPLETED' &&
+    job.conclusion === 'SUCCESS' && text(job.detailsUrl)), 'unverified ' + name + '.')
+  return matching.map(job => job.detailsUrl)
+}
+
+function runId(link) {
+  const match = link.match(/\/actions\/runs\/(\d+)\/job\/\d+$/)
+  requireThat(match, 'unverified workflow link.')
+  return match[1]
+}
+
+function verifyRun(id, name, expected) {
+  const run = github('gh api "repos/{owner}/{repo}/actions/runs/$1"', id)
+  const event = name === 'Check' ? 'pull_request' : 'pull_request_target'
+  requireThat(String(run.id) === id && run.path === '.github/workflows/' + name.toLowerCase() + '.yml' &&
+    run.event === event && run.status === 'completed' && run.conclusion === 'success' &&
+    run.head_sha === expected.final && run.pull_requests.some(pr => String(pr.number) === expected.pr &&
+      pr.head.sha === expected.final && pr.base.sha === expected.base), 'unverified ' + name + ' range.')
+  return run
+}
+
+function verifyEdit(first, body, harness) {
+  const fresh = harness.filter(run => !first.harness.includes(run))
+  requireThat(body !== first.body && fresh.length === 1, 'expected one new Harness run for the evidence edit.')
+  const run = verifyRun(fresh[0], 'Harness', first)
+  const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
+    -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
+    --jq '.data.repository.pullRequest'`, first.pr)
+  requireThat(run.run_attempt === 1 &&
+    checksum('body', edit.body) === body && Date.parse(run.created_at) > Date.parse(edit.lastEditedAt),
+    'unverified Harness run for the evidence edit.')
+}
+
+function evidenceBlock(pass, final, check, harness) {
+  const {decision, reports, bug} = loadPlan(pass).evidence
+  const lines = ['- Reviewed #' + pass.issue + ' `' + pass.range + '`']
+  function record(reviewer, result) {
+    lines.push('- ' + reviewer.replace(/[\r\n]/g, ' ') + ' — ' + result)
+  }
+  if (decision) record(decision.reviewer, axes.map(axis => axis + ' ' + decision.sections[axis].status).join(', '))
+  for (const entry of reports) record(entry.reviewer, entry.axis + ' ' + entry.status)
+  if (bug?.status === 'complete') record(bug.reviewer, 'Bug complete')
+  if (final !== pass.head) lines.push('- Tested repairs `' + pass.head + '..' + final + '` without another AI review')
+  lines.push('- [Check](' + check + ') and [Harness](' + harness + ') passed')
+  return lines.join('\n')
+}
+
+function checkPR(id, pr, work) {
+  requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
+  const final = git('rev-parse', 'HEAD')
+  const pass = reservation(id, final)
+  const results = path.join(pass.dir, 'checks')
+  const first = fs.existsSync(results) && read(results)
+  const phase = first ? 'edited' : 'initial'
+  write(path.join(pass.dir, phase), {id, pr, final})
+  if (first) requireThat(first.id === id && first.pr === pr && first.final === final, 'different PR.')
+  requireThat(publication(id, true).final === final, 'head changed before CI.')
+  snapshot(pass, pr, final)
+  const watcher = path.join(__dirname, '../scripts/wait-for-checks')
+  execFileSync(bash, ['-c', 'source "$2" "$1" && work="$3" && wait_for_checks', 'check', pr, watcher, work],
+    {stdio: 'inherit'})
+  const live = snapshot(pass, pr, final)
+  const check = passed(live.statusCheckRollup, 'Check')
+  for (const link of check) verifyRun(runId(link), 'Check', {pr, final, base: pass.base})
+  const links = passed(live.statusCheckRollup, 'Harness')
+  const harness = links.map(runId)
+  requireThat(text(live.body), 'missing PR evidence.')
+  const body = checksum('body', live.body)
+  const result = {id, pr, base: pass.base, final, check, harness, body}
+  if (first) {
+    verifyEdit(first, body, harness)
+    const visible = live.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
+    requireThat(check.includes(first.check[0]) && visible.includes(first.evidence),
+      'missing PR evidence or changed Check result.')
+  } else {
+    verifyRun(harness[0], 'Harness', result)
+    result.evidence = evidenceBlock(pass, final, check[0], links[0])
+  }
+  requireThat(publication(id, true).final === final, 'head changed during CI.')
+  write(first ? path.join(pass.dir, 'ready') : results, result)
+  console.log(first ? 'Checks passed, ready for owner.' :
+    'Checks passed, record results and verify the edit. Include these lines in Evidence.\n' + result.evidence)
+}
+
+function run([command, ...args]) {
+  if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
+  if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
+  if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
+  if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
+  if (command === 'plan' && args.length === 1) return plan(current(args[0]), input())
+  if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
+  if (command === 'test') return runTest(...args)
+  if (command === 'seal' && args.length === 2) return seal(args[0], args[1], input())
+  if (command === 'ci' && args.length === 3) return checkPR(...args)
+  throw Error('invalid review command.')
+}
+
+if (require.main === module) {
+  try {
+    run(process.argv.slice(2))
+  } catch (error) {
+    const message = error.code === 'EEXIST' ? 'review already reserved or consumed.' : error.message
+    console.error('review-pass: ' + message)
+    process.exitCode = 3
+  }
+}

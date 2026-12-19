@@ -1,9 +1,19 @@
 const { readFileSync } = require('node:fs')
 const schema = require('./review-declaration.json')
-const [source, reviewer, paths, agent] = process.argv.slice(2)
+const [source, reviewer, paths, agent, pass] = process.argv.slice(2)
 const raw = readFileSync(source)
 
+const {recordBug} = require('./review-pass')
+
+// A provider can decline before emitting a declaration. Preserve the full
+// reply for exact matching to a coordinator-confirmed skip. It cannot pass.
+function undeclared(answer) {
+  if (typeof answer !== 'string' || !answer.trim() || '[{'.includes(answer.trimStart()[0])) return
+  recordBug(pass, agent, reviewer, {status: 'incomplete', reason: answer.trimEnd(), plain: true, findings: []})
+}
+
 function reject(message) {
+  console.error('Reviewer: ' + reviewer)
   console.error('bug-review: ' + message)
   process.stderr.write(raw)
   console.error()
@@ -25,50 +35,37 @@ function valid(value, rule) {
   throw Error('Unsupported declaration schema')
 }
 
-// JSON.parse keeps the last of repeated keys. Each colon outside a string
-// in valid JSON must still have one corresponding property after parsing.
-function parseDeclaration(text) {
-  let retained = 0
-  const value = JSON.parse(text, (_, item) => {
-    if (item && typeof item === 'object' && !Array.isArray(item)) retained += Object.keys(item).length
-    return item
-  })
-  // Only integers are meaningful in a declaration. In the valid JSON above,
-  // skip strings and mask fractions that rounded to an integer on input.
-  const checked = text.replace(/"(?:[^"\\]|\\.)*"|:|-?\d[\d.eE+-]*/g, token => {
-    if (token === ':') retained--
-    if (token[0] === '"' || !/[.eE]/.test(token) || !Number.isSafeInteger(Number(token))) return token
-    const [mantissa, exponent = 0] = token.split(/[eE]/)
-    const [digits, fraction = ''] = mantissa.split('.')
-    const places = fraction.length - Number(exponent)
-    return places > 0 && /[1-9]/.test((digits + fraction).slice(-places)) ? 'null' : token
-  })
-  if (retained !== 0) throw Error('Duplicate keys')
-  return checked === text ? value : JSON.parse(checked)
-}
-
 function report() {
   let review
   try {
-    review = parseDeclaration(new TextDecoder('utf-8', { fatal: true }).decode(raw))
+    review = require('./review-json')(raw)
   } catch {
+    if (agent === 'codex' && require('node:buffer').isUtf8(raw)) undeclared(raw.toString('utf8'))
     return reject('format error. Expected a JSON declaration with unique keys.')
   }
   if (agent === 'claude') {
     if (review?.type !== 'result' || review.is_error !== false || review.subtype !== 'success' ||
         Object.hasOwn(review, 'local_command')) return reject('Claude Code returned a failed result.')
+    if (!Object.hasOwn(review, 'structured_output')) undeclared(review.result)
     review = review.structured_output
   }
-  if (!valid(review, schema)) return reject('format error. Invalid review declaration.')
-  if (review.status !== 'complete') return reject('incomplete review. ' + review.reason)
+  if (!valid(review, schema) || review.findings.some(item => item.endLine < item.line)) {
+    return reject('format error. Invalid review declaration.')
+  }
+  if (review.status !== 'complete') {
+    recordBug(pass, agent, reviewer, review)
+    return reject('incomplete review. ' + review.reason)
+  }
   const reviewed = new Set(review.reviewed_files)
   const changed = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(paths))
   for (const file of changed.split('\0')) {
     if (file && !reviewed.has(file)) return reject('missing changed file: ' + file)
   }
+  recordBug(pass, agent, reviewer, review)
   console.log(review.reason)
   for (const item of review.findings) {
-    console.log(item.file + ':' + item.line + ' — ' + item.severity + ' — ' + item.description)
+    const lines = item.line === item.endLine ? item.line : item.line + '-' + item.endLine
+    console.log(item.file + ':' + lines + ' — ' + item.severity + ' — ' + item.description)
   }
   const count = review.findings.length
   const result = count === 0 ? 'no findings' : count === 1 ? '1 finding' : count + ' findings'

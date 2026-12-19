@@ -45,9 +45,9 @@ export REPLY="$work/reply.cjs"
 cat > "$REPLY" <<'JS' || exit 1
 const { STUB } = process.env
 const review = {status:'complete', reason:'Reviewed app.py. No findings.', reviewed_files:['app.py'], findings:[]}
-function finding(description, severity='important', file='app.py', line=1) {
+function finding(description, severity='important', file='app.py', line=1, endLine=line) {
   review.reason = 'Reviewed app.py.'
-  review.findings.push({file, line, severity, description})
+  review.findings.push({file, line, endLine, severity, description})
 }
 switch (STUB) {
   case 'docs':
@@ -61,11 +61,13 @@ switch (STUB) {
     review.reviewed_files = ['README.md', 'app.py']
     review.reason = process.env.REVIEW_TEXT
     break
+  case 'range': finding('Saved twice.', 'important', 'app.py', 1, 2); break
+  case 'reverse': finding('Bad range.', 'important', 'app.py', 2, 1); break
   case 'missing': review.reviewed_files = ['App.py']; break
   case 'scope': review.reviewed_files = ['app.py','REVIEW.md']; break
   case 'quoted': finding('mishandles REVIEW.md was not followed: notices.'); break
   case 'listed': finding('open C:\\new.txt, not C:\\n.', 'nit'); break
-  case 'findings': finding('x is never "read".'); finding('name x better.', 'nit'); break
+  case 'findings': finding('x is never "read".'); finding('name x better.', 'nit', 'app.py', 1, 2); break
   case 'spaced': finding('missing guard.', 'important', 'src/My File.ts'); break
   case 'blank': finding(' '); break
   case 'severity': finding('Invalid severity.', 'minor'); break
@@ -78,6 +80,11 @@ switch (STUB) {
     finding('bug.')
     review.status = 'incomplete'
     review.reason = 'Could not inspect remaining files.'
+    break
+  case 'guardrail':
+    review.status = 'incomplete'
+    finding('Earlier finding.')
+    review.reason = 'A guardrail prevents further review.'
     break
   case 'refused':
     review.status = 'incomplete'
@@ -118,6 +125,7 @@ printf '%s\0' "$@" > "$STUB_LOG.claude" || exit 1
 cat > "$STUB_LOG.claude-stdin" || exit 1
 case "$STUB" in
   prose) echo '{"type":"result","subtype":"success","is_error":false,"result":"(none)"}'; exit ;;
+  plain-refusal) echo '{"type":"result","subtype":"success","is_error":false,"result":"A guardrail prevents review."}'; exit ;;
   empty) exit 0 ;;
   edit) echo 'y = 2' >> app.py ;;
   commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review || exit 1 ;;
@@ -156,6 +164,8 @@ cat > "$STUB_LOG.stdin" || exit 1
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   legacy) printf '(none)\r\n' > "$answer" ;;
+  plain-refusal) echo 'A guardrail prevents review.' > "$answer" ;;
+  partial-refusal) echo "$PARTIAL_REPLY" > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   empty) : > "$answer" ;;
   stdout) echo 'Review stopped. No declaration was written.' ;;
@@ -170,8 +180,26 @@ printf '#!/usr/bin/env bash\necho $$ >> "$STUB_LOG.sleep"\nexec "%s" "$@"\n' "$(
 chmod +x "$work"/claude/claude "$work"/codex/codex "$work"/timer/sleep
 export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
 
+revision() {
+  # Give independent client scenarios distinct diffs on the same changed path.
+  local sample=app.py
+  if [ ! -e "$repo/$sample" ]; then sample=README.md; fi
+  if [ -f "$repo/$sample" ] && git -C "$repo" diff --quiet -- "$sample"; then
+    printf '\n# %s\n' "$1" >> "$repo/$sample" || exit 1
+    git -C "$repo" add -- "$sample" || exit 1
+  fi
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
+}
+
 # expect <agents installed: claude, codex, "claude codex" or none> <exit: 0 or nonzero> <STUB> <text the output must contain> [options before the fixed point]
+scenario=0
 expect() {
+  # Each client response is a separate review unless testing a reservation.
+  if [ -z "${BUG_REVIEW_PASS:-}" ]; then
+    scenario=$((scenario + 1))
+    git -C "$repo" switch -qc "example-$scenario" || exit 1
+    revision "example-$scenario"
+  fi
   local agents=$1 want=$2 stub=$3 text=$4 path="$work/timer:$bare_path" agent out status
   shift 4
   if [ "$#" -eq 0 ] && [ "$agents" != 'claude codex' ]; then set -- --agent "$agents"; fi
@@ -207,12 +235,17 @@ check_schema() {
     const report = fields(schema, {status:"string", reason:"string", reviewed_files:"array", findings:"array"})
     assert.deepEqual(new Set(report.status.enum), new Set(["complete", "incomplete"]))
     assert.equal(report.reviewed_files.items.type, "string")
-    const item = fields(report.findings.items, {file:"string", line:"integer", severity:"string", description:"string"})
+    const item = fields(report.findings.items, {file:"string", line:"integer", endLine:"integer", severity:"string", description:"string"})
     assert.deepEqual(new Set(item.severity.enum), new Set(["important", "pre_existing", "nit"]))
   ' "$(dirname "$script")/../.github/review-declaration.json" || problem "wrong declaration schema for $1"
 }
 
 # --- Claude Code: direct review with the default branch scope -------------------------
+# Pass the reported line range to the repair plan without interpreting prose.
+for agent in claude codex; do
+  expect "$agent" 0 range 'app.py:1-2 — important — Saved twice.'
+  expect "$agent" nonzero reverse 'format error'
+done
 git -C "$repo" switch -q -c default main || exit 1
 echo 'CLAUDE-SCOPE-FROM-DEFAULT' > "$repo/REVIEW.md" || exit 1
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam scope || exit 1
@@ -241,8 +274,8 @@ expect claude nonzero error 'claude exited 1'
 expect claude nonzero error '{"type":"result","is_error":true,"result":"Review unavailable"}'
 
 base=$(git -C "$repo" rev-parse main) || exit 1
-tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 expect claude 0 none 'no findings'
+tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 # A multiline prompt and JSON schema are each one argument.
 node -e '
   const assert = require("node:assert/strict")
@@ -282,6 +315,7 @@ expect codex nonzero error '{"status":"incomplete","reason":"Output interrupted'
 # A fresh, read-only session with no user config, connectors, sub-agents, memories or browser, and nothing asked.
 rm -f "$work/args.codex"
 expect codex 0 none 'no findings'
+tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 want='exec
 --ephemeral
 --ignore-user-config
@@ -401,10 +435,6 @@ for agent in claude codex; do
   expect "$agent" 0 existing 'app.py:1 — pre_existing — I cannot access my profile.'
 done
 
-revision() {
-  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
-}
-
 docs=$(cat "$(dirname "$script")/../.github/bug-review-62.txt") || exit 1
 three=$(cat "$(dirname "$script")/../.github/bug-review-63.txt") || exit 1
 git -C "$repo" switch -q -c reports main || exit 1
@@ -474,25 +504,98 @@ out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" -
 
 # An independent launch reserved one commit, then another arrived before Bug started.
 git -C "$repo" switch -q -c moved || exit 1
+revision moved
 reserved=$(git -C "$repo" rev-parse HEAD) || exit 1
-(cd "$repo" && "$BASH" "$script" --begin-round "$reserved") || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$reserved" "$base" origin/main 84 codex Comprehensive author) || exit 1
 revision newer
 for agent in claude codex; do
-  STUB_LOG="$work/moved-$agent" BUG_REVIEW_HEAD="$reserved" expect "$agent" nonzero none 'expected the pinned head'
+  STUB_LOG="$work/moved-$agent" BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$reserved" expect "$agent" nonzero none 'expected the pinned head'
   [ ! -e "$work/moved-$agent.started" ] || problem "$agent started for a different head"
 done
 
-# One branch shares four distinct reviewed commits across providers.
+# One launch for the reserved range. A direct call cannot replay it with either provider.
 git -C "$repo" switch -q -c rounds || exit 1
-for agent in codex claude codex claude; do
-  revision change
+current=$(git -C "$repo" rev-parse HEAD) || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 85 claude Comprehensive author) || exit 1
+BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 findings '2 findings.'
+# A count or a hand-written Bug report cannot replace the wrapper's declaration.
+gate="$(dirname "$script")/../.github/review-pass"
+evidence=$(node -e '
+  const [id, range] = process.argv.slice(1)
+  const reports = ["Issue", "Standards", "Security"].map(axis => ({
+    id, range, axis, reviewer: axis + " reader", status: "complete", summary: "No findings.", findings: []
+  }))
+  console.log(JSON.stringify({reports, proof: "Integration tests passed."}))
+' "$pass" "$base..$current") || exit 1
+found=$(cd "$repo" && node "$gate" collect "$pass" <<< "$evidence") || problem "missing Bug evidence"
+node -e '
+  const assert = require("node:assert/strict")
+  const findings = JSON.parse(process.argv[1])
+  assert.deepEqual(Object.keys(findings), ["Bug.1", "Bug.2"])
+  assert.equal(findings["Bug.1"].description, "x is never \"read\".")
+  assert.equal(findings["Bug.2"].severity, "nit")
+  assert.equal(findings["Bug.2"].endLine, 2)
+' "$found" || problem "lost declared findings"
+no_launch() {
+  local agent=$1 out
+  out=$(cd "$repo" && PATH="$work/$agent:$bare_path" STUB=none STUB_LOG="$work/again" "$BASH" "$script" --agent "$agent" main 2>&1)
+  [ "$?" -eq 3 ] && [ ! -e "$work/again.started" ] || problem "expected to stop before a second $agent launch, got $out"
+}
+BUG_REVIEW_PASS="$pass" no_launch claude
+no_launch codex
+revision second
+no_launch claude
+no_launch codex
+# Preserve a refusal without accepting an invented reason or dropping the earlier result.
+git -C "$repo" switch -q -c refused || exit 1
+current=$(git -C "$repo" rev-parse HEAD) || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 86 codex Comprehensive author) || exit 1
+BUG_REVIEW_PASS="$pass" expect codex nonzero guardrail 'incomplete review'
+skipped_bug() {
+  node -e '
+    const [id, range, refusal, prior, reviewer, description] = process.argv.slice(1)
+    const data = JSON.parse(prior)
+    for (const item of data.reports) Object.assign(item, {id, range})
+    data.reports.push({id, range, axis: "Bug", reviewer,
+      status: "skipped", refusal, scope: "remaining review",
+      findings: description ? [{file: "app.py", line: 1, severity: "important", description}] : []})
+    console.log(JSON.stringify(data))
+  ' "$pass" "$base..$current" "$1" "$evidence" "${2:-Codex 0.177.4}" "${3:-}" | (cd "$repo" && node "$gate" collect "$pass")
+}
+if skipped_bug 'unknown' 2>/dev/null; then problem "accepted a different refusal"; fi
+found=$(skipped_bug 'A guardrail prevents further review.') || problem "lost the permitted skip"
+[[ $found == *'Earlier finding.'* ]] || problem "dropped findings from a partial refusal"
+
+for agent in codex claude; do
+  git -C "$repo" switch -qc "plain-$agent" || exit 1
+  revision "plain-$agent"
   current=$(git -C "$repo" rev-parse HEAD) || exit 1
-  BUG_REVIEW_HEAD="$current" expect "$agent" 0 none 'no findings.'
+  issue=87 reviewer="Codex 0.177.4"
+  if [ "$agent" = claude ]; then issue=88; reviewer="Claude Code 2.1.345"; fi
+  pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main "$issue" "$agent" Comprehensive author) || exit 1
+  BUG_REVIEW_PASS="$pass" expect "$agent" nonzero plain-refusal "Reviewer: $reviewer"
+  if skipped_bug 'other' "$reviewer" 2>/dev/null; then problem "accepted unrelated refusal"; fi
+  found=$(skipped_bug 'A guardrail prevents review.' "$reviewer") || problem "lost guardrail refusal from $agent"
+  [ "$found" = '{}' ] || problem "invalid retained result"
 done
-expect codex 0 none 'no findings.'
-revision fifth
-out=$(cd "$repo" && PATH="$work/codex:$bare_path" STUB=none STUB_LOG="$work/fifth" "$BASH" "$script" --agent codex main 2>&1)
-[ "$?" -eq 3 ] && [ ! -e "$work/fifth.started" ] || problem "expected to stop before reviewing a fifth commit, got $out"
+
+git -C "$repo" switch -qc partial-refusal || exit 1
+revision partial-refusal
+current=$(git -C "$repo" rev-parse HEAD) || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 89 codex Comprehensive author) || exit 1
+reply='Saving the new setting erases the old value in app.py. A guardrail prevents further review.'
+PARTIAL_REPLY="$reply" BUG_REVIEW_PASS="$pass" expect codex nonzero partial-refusal 'Reviewer: Codex 0.177.4'
+if skipped_bug 'A guardrail prevents further review.' 2>/dev/null; then problem "accepted a shortened reviewer reply"; fi
+found=$(skipped_bug "$reply" '' 'Saving settings loses the previous value.') || problem "could not hand off the full reply and the recorded finding"
+[[ $found == *'Saving settings loses the previous value.'* ]] || problem "lost the finding before a plain refusal"
+
+# Local status preferences must not hide an edit in a checked-out submodule.
+git -C "$repo" submodule add -q "$repo" child || exit 1
+git -C "$repo" config submodule.child.ignore all || exit 1
+revision submodule
+echo pending >> "$repo/child/app.py" || exit 1
+STUB_LOG="$work/hidden" expect codex nonzero none 'clean working tree'
+[ ! -e "$work/hidden.started" ] || problem "launched on a hidden submodule edit"
 
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"

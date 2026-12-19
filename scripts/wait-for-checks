@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Waits for every check on a pull request to finish, then prints the verdict as its last line.
-# Usage: bash scripts/wait-for-checks <pull request number>
+# Usage: bash scripts/wait-for-checks <pull request number> [review ID for Finish]
 # Exits 0 only when no check failed, was cancelled or is still pending, at least one was reported,
 # and no workflow on the head commit failed to start.
 # The verdict is the last line, so output trimmed with tail still shows a failure.
 set -u
 pr=${1:-}
+review_id=${2:-}
+[ "$#" -le 2 ] && { [ "$#" -lt 2 ] || [ -n "$review_id" ]; } || exit 2
 [ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
 # Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.
@@ -148,6 +150,17 @@ final_status() {
   fi
 }
 
+# Finish calls wait_for_checks inside this same timed process group.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
+
+verify() {
+  if [ -n "$review_id" ]; then
+    node "$(dirname "$0")/../.github/review-pass" ci "$review_id" "$pr" "$work"
+  else
+    wait_for_checks
+  fi
+}
+
 # Tests may shorten the deadline. Reserve the last 15 seconds for one bounded status read.
 limit_seconds=${WAIT_FOR_CHECKS_TIMEOUT_SECONDS:-1200}
 [[ $limit_seconds =~ ^[1-9][0-9]{0,3}$ ]] && [ "$limit_seconds" -ge 3 ] && [ "$limit_seconds" -le 1200 ] ||
@@ -157,7 +170,7 @@ trap 'rm -f "$work/check-error" "$work/expired"; rmdir "$work"' EXIT
 reserve=15
 [ "$limit_seconds" -gt 30 ] || reserve=2
 SECONDS=0
-bounded "$((limit_seconds - reserve))" wait_for_checks
+bounded "$((limit_seconds - reserve))" verify
 status=$?
 if [ ! -f "$work/expired" ]; then
   case $status in 0|1) exit "$status" ;; *) exit 3 ;; esac

@@ -9,39 +9,86 @@ trap 'rm -rf "$work"' EXIT
 git init -q -b main "$work/repo"
 cd "$work/repo"
 
-revision() {
-  git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m change
-  head=$(git rev-parse HEAD)
+commit() {
+  git -c user.name=t -c user.email=t@example.com commit -qm "$1 (#84)"
 }
 
+echo base > app
+git add app
+commit base
+base=$(git rev-parse HEAD)
+git remote add origin "$work/repo"
+git fetch -q origin main
+git switch -qc feature
+echo change > app
+git add app
+commit change
+head=$(git rev-parse HEAD)
+
+# Same repository, same issue, one reservation even across linked worktrees.
 begin() {
-  local expected=$1 status=0 out
-  shift
-  out=$(bash "$script" --begin-round "$head" "$@" 2>&1) || status=$?
-  if [ "$status" -ne "$expected" ] || [[ $out != *"$message"* ]]; then
-    echo "FAIL: expected exit $expected and '$message', got $status and '$out'" >&2
-    exit 1
-  fi
+  bash "$script" --begin-round "$head" "$base" origin/main 84 codex Comprehensive author
 }
 
-for n in 1 2 3 4; do
-  revision
-  message="round $n of 4"
-  begin 0
-  # Standalone reviews cover committed work even when unrelated edits remain.
-  printf '%s\n' "$n" > pending.txt
-  begin 0
-done
-revision
-message="review limit reached"
-begin 3
+pass=$(begin)
+[[ "$pass" =~ ^[0-9a-f]{32}$ ]] || { echo "expected one review ID, got $pass"; exit 1; }
+reject() {
+  local status=0 out
+  out=$("$@" 2>&1) || status=$?
+  [ "$status" -eq 3 ] || { echo "expected review stop, got $status: $out"; exit 1; }
+}
+reject begin
+git worktree add -q -b another "$work/linked" HEAD
+(
+  cd "$work/linked"
+  reject begin
+  git switch -qc standalone
+  echo next >> app
+  git add app
+  commit standalone
+  head=$(git rev-parse HEAD)
+  reject begin
+  git switch -qc unrelated
+  echo local >> app
+  bash "$script" --begin-round "$(git rev-parse HEAD)" "$base" origin/main - codex Comprehensive author standalone >/dev/null
+  grep -qx local app
+)
+echo later >> app
+git add app
+commit later
+head=$(git rev-parse HEAD)
+reject begin
+reject bash "$script" --begin-round "$head" --extra-rounds 1
+echo "review reservation: passed."
 
-# Replaying approval for one extra round must not grant a second one.
-message="round 5 of 5"
-begin 0 --extra-rounds 1
-begin 0
-revision
-message="review limit reached"
-begin 3 --extra-rounds 1
-begin 3
-echo "review rounds: passed."
+# The template suite runs the full transition matrix. Its nested setup tests
+# exercise reservation above and verify that the installed inputs are identical.
+if [[ ${HARNESS_SETUP_TESTING:-} == 1 && -n ${HARNESS_TEMPLATE_DIR:-} && -f "$here/harness-version" ]]; then
+  for file in .github/{offline.sh,review-rounds.test.sh,review-pass,review-pass.test,review-json,review-declaration,review-declaration.json} \
+    scripts/{bug-review,wait-for-checks} docs/agents/review-pass.md \
+    .{agents,claude}/skills/{implement/{SKILL,PR},standards-review/SKILL}.md; do
+    cmp "$HARNESS_TEMPLATE_DIR/$file" "$here/../$file"
+  done
+  echo "setup: installed review commands, tests and instructions match the template."
+  exit 0
+fi
+cd "$work"
+mkdir bin
+cat > bin/gh <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "pr view 7 --json headRefOid --jq .headRefOid") echo "$STUB_HEAD" ;;
+  "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
+  "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=$STUB_HEAD"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  "api graphql "*) echo "$STUB_EDIT" ;;
+  "api repos/{owner}/{repo}/actions/runs/100") echo "$STUB_CHECK" ;;
+  "api repos/{owner}/{repo}/actions/runs/101") echo "$STUB_INITIAL" ;;
+  "api repos/{owner}/{repo}/actions/runs/102") echo "$STUB_RUN" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x bin/gh
+export PATH="$work/bin:$PATH"
+offline_tools "$work/bin" gh
+REVIEW_BASH="$BASH" node --test "$here/review-pass.test"
