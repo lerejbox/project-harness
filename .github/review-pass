@@ -271,7 +271,9 @@ function plan(pass, decisions) {
     fixes.push({key, file: item.file, line: item.line, end: item.endLine ?? item.line, tests: choice.tests, pair: choice.pair})
   }
   const order = new Set(fixes.map(fix => fix.pair))
-  if (fixes.some(fix => fix.pair !== undefined)) {
+  const overlap = fixes.some(a => fixes.some(b =>
+    a !== b && a.file === b.file && a.line <= b.end && b.line <= a.end))
+  if (overlap || fixes.some(fix => fix.pair !== undefined)) {
     requireThat([...order].every(n => Number.isInteger(n) && n >= 1 && n <= order.size),
       'number every repair pair consecutively from 1.')
   }
