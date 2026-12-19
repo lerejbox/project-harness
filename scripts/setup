@@ -62,7 +62,7 @@ Scripted setup
                                For both GitHub options, no keeps current settings.
   --one-way-doors TEXT         Quote irreversible changes separated by ";"
                                or use none (default).
-  --auto-merge no              Automatic merging is unsupported for releases.
+  --auto-merge no              Scripted installs stay manual. The wizard offers reviewed dev merges.
                                The optional workflow is for legacy adoption only.
   --command-guardrails yes     Required for releases
   --protected-files yes        Required for releases
@@ -232,13 +232,18 @@ command_status=pending
 files_status=pending
 
 capability_report() {
-  local result=failed
+  local result=failed merge_status=unsupported
+  if [ -n "${project_config:-}" ]; then
+    merge_status=$(printf '%s' "$project_config" | node -e '
+      console.log(JSON.parse(require("node:fs").readFileSync(0,"utf8")).autoMerge===true?"pending":"disabled")
+    ') || return 1
+  fi
   [ "$1" != 0 ] || result=success
   shift
   [ "$rules_status" != verified ] || rules_observed=on
   printf '%s\n' "$@" "installation=$installation_status" "first_check=$first_status" \
     "pre_commit=$hook_status" "command_guardrails=$command_status" "protected_files=$files_status" \
-    "required_checks=$rules_status" "dependabot=$dependabot_status" auto_merge=unsupported \
+    "required_checks=$rules_status" "dependabot=$dependabot_status" "auto_merge=$merge_status" \
     "required_checks_observed=$rules_observed" "dependabot_observed=$dependabot_observed" "result=$result"
 }
 

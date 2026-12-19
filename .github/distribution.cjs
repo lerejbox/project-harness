@@ -49,7 +49,8 @@ function build(index, config, release, commit, source) {
   modes['.githooks/pre-push']='100755'
   files.set('scripts/check', files.get('scripts/check').replace(/^fail=0$/m,
     'fail=0\nnode .harness/package.cjs verify || exit 1'))
-  files.set('.github/harness-paths',files.get('.github/harness-paths')+'\n.harness/\n')
+  files.set('.github/harness-paths',files.get('.github/harness-paths')+
+    '\n.harness/\ndocs/one-way-doors.md\n.gitleaks.toml\n.gitleaksignore\n.semgrepignore\n.lycheeignore\nlychee.toml\n')
   const locked = new Set(['.harness/**','.github/harness.cjs'])
   for (const file of files.keys()) {
     const skill = file.match(/^(\.(?:agents|claude)\/skills\/[^/]+)\//)
