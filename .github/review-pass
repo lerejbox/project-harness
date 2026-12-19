@@ -278,21 +278,38 @@ function loadPlan(pass) {
 // Windows may resolve bare bash to WSL instead of Git Bash.
 const bash = process.platform === 'win32' ? path.resolve(git('--exec-path'), '../../../bin/bash.exe') : 'bash'
 
-// Compare each intermediate tree to the reviewed tree so insertions cannot
-// move the coordinates used by later fixes.
-function locations(head, commit, file, fixes) {
-  const patch = git(...diff, '--no-color', '-U0', '--inter-hunk-context=0', head, commit, '--', ':(literal)' + file)
+function hunks(before, after, file) {
+  const patch = git(...diff, '--no-color', '-U0', '--inter-hunk-context=0', before, after, '--', ':(literal)' + file)
+  return [...patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm)].map(
+    ([, start, remove = '1', next, add = '1']) =>
+      ({start: Number(start), remove: Number(remove), next: Number(next), add: Number(add)}))
+}
+
+// Map an unchanged line back to its reviewed coordinate. Previously added or
+// replaced lines belong to an earlier fix and cannot authorize another edit.
+function original(line, prior) {
+  let offset = 0
+  for (const {next, add, remove} of prior) {
+    if (line < next || !add && line === next) break
+    if (line < next + add) return
+    offset += remove - add
+  }
+  return line + offset
+}
+
+function locations(head, previous, commit, file, fixes) {
+  const prior = hunks(head, previous, file)
   const covered = new Set()
-  for (const [, start, count = '1'] of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+/gm)) {
-    const first = Number(start)
-    const last = count === '0' ? first + 1 : first + Number(count) - 1
-    const matches = fixes.filter(fix => fix.file === file && fix.end >= first && fix.line <= last)
-    // An insertion borders two lines. A replacement must cover every line it removes.
-    requireThat(matches.length, 'outside reported locations: ' + file)
-    for (let line = first; line < first + Number(count); line++) {
-      requireThat(matches.some(fix => fix.line <= line && line <= fix.end), 'outside reported locations: ' + file)
+  function matches(position) {
+    const line = original(position, prior)
+    return fixes.filter(fix => fix.file === file && fix.line <= line && line <= fix.end)
+  }
+  for (const {start, remove} of hunks(previous, commit, file)) {
+    for (let i = 0; i < Math.max(1, remove); i++) {
+      const found = remove ? matches(start + i) : [...matches(start), ...matches(start + 1)]
+      requireThat(found.length, 'outside reported locations: ' + file)
+      for (const fix of found) covered.add(fix.key)
     }
-    for (const fix of matches) covered.add(fix.key)
   }
   requireThat(covered.size, 'no text repair in ' + file)
   return covered
@@ -301,7 +318,7 @@ function locations(head, commit, file, fixes) {
 function history(pass, final, fixes) {
   const source = new Set(fixes.map(fix => fix.file))
   const tests = new Set(fixes.flatMap(fix => fix.tests))
-  const covered = new Map()
+  const covered = new Set()
   let previous = pass.head
   let regression
   for (const entry of git('rev-list', '--reverse', '--parents', pass.head + '..' + final).split('\n')) {
@@ -328,11 +345,13 @@ function history(pass, final, fixes) {
     } else {
       const required = new Set()
       for (const file of changed) {
-        const keys = locations(pass.head, commit, file, fixes)
-        const added = fixes.filter(fix => keys.has(fix.key) && !covered.get(file)?.has(fix.key))
-        requireThat(added.length, 'no new reported location in ' + file)
-        for (const fix of added) for (const test of fix.tests) required.add(test)
-        covered.set(file, keys)
+        const pending = fixes.filter(fix => !covered.has(fix.key))
+        const keys = locations(pass.head, previous, commit, file, pending)
+        for (const fix of pending) {
+          if (!keys.has(fix.key)) continue
+          for (const test of fix.tests) required.add(test)
+          covered.add(fix.key)
+        }
       }
       requireThat(required.size === regression.size && [...required].every(test => regression.has(test)),
         'regression paths do not match these findings.')
@@ -341,7 +360,7 @@ function history(pass, final, fixes) {
     previous = commit
   }
   requireThat(!regression, 'unfinished test-first cycle.')
-  for (const fix of fixes) requireThat(covered.get(fix.file)?.has(fix.key), 'unresolved ' + fix.key)
+  for (const fix of fixes) requireThat(covered.has(fix.key), 'unresolved ' + fix.key)
 }
 
 function seal(id, final, proof) {
