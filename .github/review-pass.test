@@ -92,19 +92,31 @@ test('Collect binds separate Security evidence, keeps partial findings and rejec
   call('collect', result, 3)
 })
 
+test('The author cannot skip the independent review before launch', () => {
+  const {call, report} = fixture('Comprehensive')
+  const blocked = axis => report(axis, {...skipped, reviewer: 'author', beforeLaunch: true})
+  const reports = ['Issue', 'Standards', 'Bug', 'Security'].map(blocked)
+  for (const axis of ['Issue', 'Standards', 'Bug']) {
+    assert.match(call('collect', {proof, reports}, 3), new RegExp(axis))
+    reports[reports.findIndex(r => r.axis === axis)] = report(axis, clean)
+  }
+  call('collect', {proof, reports}, 3)
+  call('collect', {proof, reports: reports.map(r => r.axis === 'Bug' ? report('Bug', skipped) : r)}, 3)
+})
+
 test('Escalation keeps combined findings and excludes a refused scope from the separate assignments', () => {
   const {call, report} = fixture()
   const decision = report('Combined', {...combined, level: 'uncertain',
-    sections: {Standards: {...clean, summary: 'One defect.', findings: [finding]}, Issue: skipped, Bug: clean}})
+    sections: {Standards: {...clean, summary: 'One defect.', findings: [finding]}, Issue: skipped, Bug: skipped}})
   assert.equal(call('combined', decision), 'Comprehensive')
-  const blocked = report('Bug', {...skipped, reviewer: 'author', beforeLaunch: true})
-  const reports = [report('Security', clean), report('Standards', clean), blocked]
-  call('collect', {proof, reports: reports.slice(0, 2)}, 3)
-  call('collect', {proof, reports: [...reports, report('Issue', clean)]}, 3)
-  for (const invalid of [report('Bug', skipped), {...blocked, findings: [finding]}, {...blocked, reviewer: 'other'}]) {
-    call('collect', {proof, reports: [...reports.slice(0, 2), invalid]}, 3)
+  const blocked = report('Security', {...skipped, reviewer: 'author', beforeLaunch: true})
+  const standard = report('Standards', clean)
+  const reports = [standard, blocked]
+  call('collect', {proof, reports: [standard]}, 3)
+  for (const axis of ['Issue', 'Bug']) call('collect', {proof, reports: [...reports, report(axis, clean)]}, 3)
+  for (const invalid of [{...blocked, findings: [finding]}, {...blocked, reviewer: 'other'}, {...blocked, ...clean}]) {
+    call('collect', {proof, reports: [standard, invalid]}, 3)
   }
-  call('collect', {proof, reports: reports.map(r => r.axis === 'Bug' ? report('Bug', clean) : r)}, 3)
   assert.deepEqual(JSON.parse(call('collect', {proof, reports})), {'Combined.Standards.1': finding})
 })
 
