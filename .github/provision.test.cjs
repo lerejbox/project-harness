@@ -881,6 +881,26 @@ test('first boundary opt-in for an existing application uses its one top-level P
   assert.equal(verify(dir).status,0)
 })
 
+test('prepare the Python baseline before first opt-in without overwriting an existing file',t=>{
+  const {dir,apply,read}=fixture(t)
+  apply(policy([]))
+  fs.mkdirSync(path.join(dir,'ledger'))
+  fs.writeFileSync(path.join(dir,'ledger','__init__.py'),'')
+  const prepare=()=>require('node:child_process').spawnSync(process.execPath,
+    [require.resolve('./provision.cjs'),'--python-baseline'],{cwd:dir,input:'',encoding:'utf8'})
+  const first=prepare()
+  assert.equal(first.status,0,first.stderr)
+  const text=read('.importlinter')
+  assert.match(text,/^root_package = ledger$/m)
+  assert.match(text,/^ancestors = ledger$/m)
+  assert.match(text,/^# ignore_imports =/m)
+  assert.doesNotMatch(text,/^ignore_imports =/m)
+  fs.appendFileSync(path.join(dir,'.importlinter'),'# local edit\n')
+  assert.match(prepare().stderr,/\.importlinter/)
+  assert.equal(read('.importlinter'),text+'# local edit\n')
+  assert.deepEqual(JSON.parse(read('.github/tooling.json')),policy([]))
+})
+
 test('first Python opt-in accepts a reviewed native cycle exception and keeps it on opt-out',t=>{
   const {dir,apply,read}=fixture(t)
   const selected={...policy(['python']),boundaries:['python']}
