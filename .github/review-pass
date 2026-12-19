@@ -1,0 +1,65 @@
+// Local, append-only receipts shared by all linked worktrees in this clone.
+const fs = require('node:fs')
+const path = require('node:path')
+const { randomBytes } = require('node:crypto')
+const { execFileSync } = require('node:child_process')
+
+function requireThat(ok, message) {
+  if (!ok) throw Error(message)
+}
+
+function git(...args) {
+  return execFileSync('git', ['--no-replace-objects', ...args], { encoding: 'utf8' }).trimEnd()
+}
+
+function location() {
+  const common = git('rev-parse', '--path-format=absolute', '--git-common-dir')
+  const branch = git('symbolic-ref', '-q', 'HEAD')
+  // Use the old counter's exact key. Existing histories stay spent.
+  const key = execFileSync('git', ['hash-object', '--stdin'], {input: branch + '\n'}).toString().trim()
+  return { common, branch, dir: path.join(common, 'review-rounds-' + key) }
+}
+
+function write(file, record) {
+  fs.writeFileSync(file, JSON.stringify(record), {flag: 'wx', mode: 0o600})
+}
+
+function pin(head, base, ref) {
+  requireThat(git('rev-parse', '--verify', 'HEAD') === head, 'expected the pinned head.')
+  requireThat(git('rev-parse', '--verify', '--end-of-options', ref + '^{commit}') === base, 'base changed.')
+  const start = git('merge-base', '--all', base, head)
+  requireThat(start && !start.includes('\n'), 'ambiguous review range.')
+  return start
+}
+
+function begin(head, base, ref, issue, provider, level, author, mode = 'finish') {
+  const standalone = mode === 'standalone'
+  requireThat((standalone || mode === 'finish') && (standalone && issue === '-' || /^[1-9]\d*$/.test(issue)) &&
+    ['claude', 'codex'].includes(provider) && ['Lightweight', 'Comprehensive'].includes(level) &&
+    author?.trim() && (standalone || /^origin\/.+/.test(ref)), 'invalid review reservation.')
+  const start = pin(head, base, ref)
+  requireThat(standalone || start === base, 'merge the base before Finish.')
+  requireThat(git('rev-parse', start + '^{tree}') !== git('rev-parse', head + '^{tree}'), 'empty review.')
+  const {common, branch, dir} = location()
+  const id = randomBytes(16).toString('hex')
+  const record = {id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
+  fs.mkdirSync(dir, {mode: 0o700})
+  if (issue !== '-') write(path.join(common, 'review-issue-' + issue), record)
+  write(path.join(dir, 'reservation'), record)
+  return id
+}
+
+function run([command, ...args]) {
+  if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
+  throw Error('invalid review command.')
+}
+
+if (require.main === module) {
+  try {
+    run(process.argv.slice(2))
+  } catch (error) {
+    const message = error.code === 'EEXIST' ? 'review already reserved or consumed.' : error.message
+    console.error('review-pass: ' + message)
+    process.exitCode = 3
+  }
+}

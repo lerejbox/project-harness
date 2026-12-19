@@ -8,7 +8,7 @@
 set -u
 usage() {
   echo "usage: bash scripts/bug-review --agent claude|codex [--model MODEL --effort EFFORT (Codex only)] <fixed point>" >&2
-  echo "       bash scripts/bug-review --begin-round <full head SHA> [--extra-rounds TOTAL]" >&2
+  echo "       bash scripts/bug-review --begin-round HEAD BASE REF ISSUE AGENT LEVEL IMPLEMENTER [standalone]" >&2
   exit 2
 }
 
@@ -61,14 +61,9 @@ review_round() (
 
 state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal; }
 if [ "${1:-}" = --begin-round ]; then
-  if [ "$#" -ne 2 ]; then
-    [[ $# -eq 4 && $3 = --extra-rounds && $4 =~ ^$extra_pattern$ ]] || usage
-  fi
-  head=$(git rev-parse --verify HEAD) || round_error "could not identify the current commit."
-  review_round "$head" "$2" "${4:-0}"
-  exit $?
+  shift
+  exec node "$(dirname "$0")/../.github/review-pass" begin "$@"
 fi
-
 [ "$#" -ge 3 ] && [ "$1" = --agent ] || usage
 agent=$2
 shift 2
