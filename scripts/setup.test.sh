@@ -1768,6 +1768,34 @@ STUB
 )
 [ "$?" = 0 ] || fail "typescript: project checks must skip harness CommonJS files and keep application files"
 
+# A fresh clone has no local hook configuration. Check the hook directly and
+# let CI see the committed file even after its deletion has been staged.
+check_later_language() {
+  local project=$1 file=$2 language=$3 output
+  git clone -q "$GH_REMOTES/$project.git" "$work/later-$project" || return 1
+  (
+    set -e
+    cd "$work/later-$project"
+    mkdir vendor
+    echo > "vendor/$file"
+    git add "vendor/$file"
+    bash .githooks/pre-commit
+    echo > "$file"
+    git add "$file"
+    if output=$(bash .githooks/pre-commit 2>&1); then exit 1; fi
+    [[ "$output" == *"Configure $language"* ]]
+    git commit -qm "Add $language"
+    git rm -q "$file"
+    bash .githooks/pre-commit
+    if output=$(CI=true bash scripts/check 2>&1); then exit 1; fi
+    [[ "$output" == *"Configure $language"* ]]
+  )
+}
+check_later_language pyproj added.ts typescript
+[ "$?" = 0 ] || fail "Python preset misses later TypeScript in the hook or CI"
+check_later_language tsproj added.py python
+[ "$?" = 0 ] || fail "TypeScript preset misses later Python in the hook or CI"
+
 # --- Existing projects ------------------------------------------------------------------
 
 # A project with its own README, .gitignore, Claude settings, npm scripts, Python tools and a CRLF file.
