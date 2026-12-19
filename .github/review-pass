@@ -472,6 +472,7 @@ function publication(id, checking = false) {
     const attempt = read(path.join(pass.dir, 'attempt'))
     requireThat(tested.id === id && tested.final === final && JSON.stringify(attempt) === JSON.stringify(tested) &&
       JSON.stringify(tested.plan) === JSON.stringify(plan), 'unverified repairs or edits.')
+    history(pass, final, plan.fixes)
     return {reviewed: pass.range, tested: pass.head + '..' + final, final}
   }
   requireThat(final === pass.head, 'unreviewed edits.')
