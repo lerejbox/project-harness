@@ -46,3 +46,7 @@ grep -E 'Building or fixing.*#local-drafts.*no matching draft.*live issue.*imple
   echo 'Direct builds need discovery and an empty-catalog path to a live issue' >&2
   exit 1
 }
+sed -n '/^### Capture/,/^### Publish/p' docs/agents/issue-tracker.md | grep -E 'Writing an issue.*text only.*publication' || {
+  echo 'Keep live issue actions outside the capture instructions' >&2
+  exit 1
+}
