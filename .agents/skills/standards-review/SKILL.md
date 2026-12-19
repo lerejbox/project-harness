@@ -12,6 +12,8 @@ Review the committed diff between a fixed point and `HEAD`. Apply these scope ru
 
 ## Process
 
+**Standalone PR review.** In a project with `.github/harness-choices`, the session coordinator starts [independent door review](../../../docs/agents/door-review.md) before step 1, even for drafts without an issue. Require its handoff check before delivering the review.
+
 ### 1. Pin the fixed point
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, run `git fetch origin`, use `origin/<default branch>`, and say so.
@@ -69,21 +71,16 @@ Read the full pinned diff on every revision. Trace callers and consumers. Record
 
 #### Reserve and schedule
 
-Prepare all applicable briefs before launching any reviewer.
+PR discovery and door reviews run outside the branch reservation. Prepare all applicable branch review briefs before launch.
 
 Before launching any reviewer, including a standalone review, [reserve the pass](../../../docs/agents/review-pass.md#reserve). Use the returned ID for all assignments on the pinned range. Stop on any error, including an existing reservation. At Finish follow the [blocked path](../implement/SKILL.md#finish).
 
-Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
-
-**Review selection.** Keep the provider defaults. Apply these overrides only when the caller requests a Codex review model or effort.
-
-- Require both together in a Codex session. Set both in every fresh launch, including each step 5 refuter (`fork_turns="none"`, `model` and `reasoning_effort` with `spawn_agent`).
-- Verify the selection from the launch or session metadata. Stop and report an incomplete, unsupported, unverified or mismatched selection.
+**Review selection.** [Read the reserved assignments and launch instructions](../../../docs/agents/review-pass.md#launch-reviewers). Use the returned level. If it changed to Comprehensive, finish the broader local checks before launch. Give each fresh reviewer only its brief and the applicable inputs below.
 
 **Scheduling.** At both levels launch an independent Security reviewer. Start all primary assignments together when capacity allows. With fewer slots, start as many as fit, Bug first (combined when applicable), and fill each opening. With one slot, run sequentially.
 
 - **Lightweight** — Start one independent sub-agent to cover the applicable Issue, Standards and Bug axes together. Give it the applicable briefs below, the level criteria and the local proof. Have it independently trace impact from the diff and return its own level and reasons, then a separate result for each applicable axis. When Bug applies, this reviewer covers it directly without a second launch. Allow at most 15 minutes for the combined review.
-- **Comprehensive** — Start an independent reviewer for each applicable Issue, Standards and Bug axis. Use the [separate Bug command](../../../docs/agents/review-pass.md#record-assignments) when Bug applies.
+- **Comprehensive** — Start an independent reviewer for each applicable Issue, Standards and Bug axis. Use the separate Bug command when Bug applies.
 
 **Decision for every assignment.** Attempt each applicable assignment once in this pass. Match each reply to its launch.
 
@@ -109,7 +106,7 @@ Ask every reviewer for all findings in this pass. Require the original file and 
 
 Completed Standards and Issue reports require findings or an explicit statement of no findings.
 
-**Combined Bug brief.** Require the project’s `REVIEW.md` at the pinned head. In Codex use that text. In Claude Code use `git show origin/HEAD:REVIEW.md` even for a child branch (prefix with `MSYS_NO_PATHCONV=1` in Git Bash). Stop before launch for any missing, unreadable or blank required brief.
+**Combined Bug brief.** Require the project’s `REVIEW.md` at the pinned head. For a Codex reviewer use that text. For a Claude Code reviewer use `git show origin/HEAD:REVIEW.md` even for a child branch (prefix with `MSYS_NO_PATHCONV=1` in Git Bash). Stop before launch for any missing, unreadable or blank required brief.
 
 Supply that scope for the Bug section alone, the pinned diff command and the severity definitions from the shared brief in `scripts/bug-review`. Require location, severity, trigger and impact per finding, or explicit no findings.
 

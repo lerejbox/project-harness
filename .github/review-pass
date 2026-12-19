@@ -39,6 +39,42 @@ function pin(head, base, ref) {
   return start
 }
 
+function pinnedReviewers(head, provider) {
+  const files = git('ls-tree', head, '--', '.github/harness-config.json',
+    '.github/harness-choices', '.github/reviewer-settings').split('\n')
+  function blob(name) {
+    const entry = files.find(line => line.endsWith('\t.github/' + name))
+    if (!entry) return null
+    const match = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec(entry)
+    requireThat(match, 'invalid settings file.')
+    return execFileSync('git', ['--no-replace-objects', 'cat-file', 'blob', match[1]])
+  }
+  const {roles, validateReviewers} = require('./review-settings.cjs')
+  let saved = {}
+  try {
+    const config = blob('harness-config.json')
+    const legacy = blob('reviewer-settings')
+    const choices = blob('harness-choices')?.toString('utf8') ?? ''
+    if (legacy || /^(reviewers|reviewer_hash)=/m.test(choices)) {
+      const setting = key => {
+        const lines = choices.split('\n').filter(line => line.startsWith(key + '='))
+        requireThat(lines.length === 1, 'ambiguous legacy settings.')
+        return lines[0].slice(key.length + 1)
+      }
+      const agents = setting('agents')
+      requireThat(!config && legacy && setting('reviewers') === '1' &&
+        setting('reviewer_hash') === git('rev-parse', head + ':.github/reviewer-settings'), 'legacy mismatch.')
+      const selected = agents === 'both' ? provider : agents
+      const pair = require('./reviewer.cjs').select(legacy.toString('utf8'), agents, selected, 'Standards')
+      const choice = pair.model ? {provider:selected, ...pair} : null
+      saved = validateReviewers({issue:choice, standards:choice, security:null, bug:null})
+    } else if (config) saved = validateReviewers(parse(config).reviewers)
+  } catch {
+    throw Error('Cannot verify committed reviewer settings. Check harness config reviewers and commit the correction.')
+  }
+  return Object.fromEntries(roles.map(role => [role, saved[role] ?? {provider}]))
+}
+
 function begin(head, base, ref, issue, provider, level, author, mode = 'finish') {
   const standalone = mode === 'standalone'
   requireThat((standalone || mode === 'finish') && (standalone && issue === '-' || /^[1-9]\d*$/.test(issue)) &&
@@ -54,7 +90,18 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
     requireThat(!prior.includes(head), 'a previous review already used this commit.')
   }
   const id = randomBytes(16).toString('hex')
-  const record = {id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
+  const reviewers = pinnedReviewers(head, provider)
+  const {isDeepStrictEqual} = require('node:util')
+  if (!isDeepStrictEqual(reviewers.standards, reviewers.bug) ||
+      issue !== '-' && !isDeepStrictEqual(reviewers.standards, reviewers.issue)) level = 'Comprehensive'
+  // Native reviewers can inherit directly. The separate Bug CLI needs the session metadata.
+  const {REVIEW_SESSION_MODEL:model, REVIEW_SESSION_EFFORT:effort} = process.env
+  if (!reviewers.bug.model && (model !== undefined || effort !== undefined)) {
+    requireThat(require('./review-settings.cjs').validEffort(provider, model, effort ?? null),
+      'Check the session model and effort before reserving the pass.')
+    reviewers.bug = {provider, model, effort:effort ?? null}
+  }
+  const record = {reviewers, id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
   fs.mkdirSync(dir, {mode: 0o700})
   if (issue !== '-') write(path.join(common, 'review-issue-' + issue), record)
   write(path.join(common, 'review-range-' + start + '-' + git('rev-parse', head + '^{tree}')), {id, head})
@@ -83,26 +130,65 @@ function reservation(id, head) {
   return {...pass, common, dir}
 }
 
-function launchBug(id, head, base, provider) {
+function selection(pass, axis) {
+  if (axis === 'Combined') {
+    requireThat(pass.level === 'Lightweight', 'combined review was not scheduled.')
+    return pass.reviewers.standards
+  }
+  if (axis === 'Security' || /^Refute\.[1-9]\d*$/.test(axis)) return pass.reviewers.security
+  requireThat(schedule(pass).separate.includes(axis) && (axis !== 'Issue' || pass.issue !== '-'),
+    'unscheduled review assignment.')
+  return pass.reviewers[axis.toLowerCase()]
+}
+
+function claim(pass, axis) {
+  const choice = selection(pass, axis)
+  requireThat(choice.model && axis !== 'Bug' && !fs.existsSync(path.join(pass.dir, 'evidence')),
+    'use the native session or separate Bug command.')
+  const reviewer = choice.provider + '-' + randomBytes(16).toString('hex')
+  write(path.join(pass.dir, axis + '-start'), {id:pass.id, range:pass.range, axis, reviewer, choice})
+  console.log([choice.provider, choice.model, choice.effort ?? '-', pass.base, pass.head].join(' '))
+}
+
+function reply(pass, axis, save) {
+  selection(pass, axis)
+  const launch = read(path.join(pass.dir, axis + '-start'))
+  requireThat(launch.id === pass.id && launch.range === pass.range && launch.axis === axis, 'wrong assignment.')
+  const file = path.join(pass.dir, axis + '-reply')
+  if (save) {
+    const body = new TextDecoder('utf-8', {fatal:true}).decode(fs.readFileSync(0))
+    requireThat(text(body), 'missing reviewer reply.')
+    write(file, {...launch, body})
+  }
+  const result = read(file)
+  requireThat(result.reviewer === launch.reviewer, 'wrong reviewer reply.')
+  return result
+}
+
+function launchBug(id, head, base, provider, model, effort) {
   // Direct calls spend the branch's review but cannot open a repair.
   if (!id) id = begin(head, base, base, '-', provider, 'Comprehensive', 'direct', 'standalone')
   const pass = reservation(id)
-  requireThat(head === pass.head && base === pass.base && provider === pass.provider &&
+  const choice = pass.reviewers.bug
+  requireThat(head === pass.head && base === pass.base && provider === choice.provider &&
+    (!model || !choice.model || model === choice.model && effort === choice.effort) &&
     schedule(pass).separate.includes('Bug') && !fs.existsSync(path.join(pass.dir, 'evidence')), 'wrong Bug assignment.')
-  write(path.join(pass.dir, 'bug-start'), {id, head, base, provider})
-  return id
+  model = choice.model ?? model
+  effort = choice.effort ?? effort
+  write(path.join(pass.dir, 'bug-start'), {id, head, base, provider, model, effort})
+  return [id, model, effort].join(' ').trim()
 }
 
 function bugLaunch(pass) {
   const launch = read(path.join(pass.dir, 'bug-start'))
-  requireThat(launch.id === pass.id && launch.provider === pass.provider &&
+  requireThat(launch.id === pass.id && launch.provider === pass.reviewers.bug.provider &&
     launch.head === pass.head && launch.base === pass.base, 'invalid Bug launch.')
 }
 
 exports.recordBug = function (id, provider, reviewer, review) {
   const pass = reservation(id)
   bugLaunch(pass)
-  requireThat(provider === pass.provider, 'wrong provider.')
+  requireThat(provider === pass.reviewers.bug.provider, 'wrong provider.')
   write(path.join(pass.dir, 'bug'), {id, range: pass.range, reviewer, axis: 'Bug',
     status: review.status, summary: review.reason, findings: review.findings, plain: review.plain === true})
 }
@@ -124,6 +210,11 @@ function identify(pass, report, axis, beforeLaunch = false) {
     text(report.reviewer) && report.reviewer === report.reviewer.trim() &&
     (beforeLaunch ? report.reviewer === pass.author : report.reviewer !== pass.author),
     'wrong range, assignment or reviewer for ' + axis)
+  if (beforeLaunch) {
+    requireThat(!fs.existsSync(path.join(pass.dir, axis + '-start')), 'already launched ' + axis)
+  } else if (axis !== 'Bug' && selection(pass, axis).model) {
+    requireThat(reply(pass, axis, false).reviewer === report.reviewer, 'wrong launch for ' + axis)
+  }
 }
 
 function section(result, axis) {
@@ -577,7 +668,16 @@ function checkPR(id, pr, work) {
 
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
-  if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
+  if (command === 'assignments' && args.length === 1) {
+    const {range, level, reviewers} = reservation(args[0])
+    return console.log(JSON.stringify({range, level, reviewers}))
+  }
+  if (command === 'claim' && args.length === 2) return claim(reservation(args[0]), args[1])
+  if (['save', 'reply'].includes(command) && args.length === 2) {
+    const result = reply(reservation(args[0]), args[1], command === 'save')
+    return console.log('Reviewer: ' + result.reviewer + '\n' + result.body.trimEnd())
+  }
+  if (command === 'bug' && [4, 6].includes(args.length)) return console.log(launchBug(...args))
   if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
   if (command === 'plan' && args.length === 1) return plan(current(args[0]), input())
