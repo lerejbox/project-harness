@@ -640,3 +640,13 @@ test('Evidence inside a hidden comment cannot clear handoff', () => {
   pr.body = '<!--\n' + pr.body + '\n-->'
   assert.match(repo.watch(pr, 3), /missing PR evidence/)
 })
+
+test('Ambiguous Harness timing stops handoff', () => {
+  const repo = fixture()
+  collect(repo, [])
+  repo.call('plan', {})
+  repo.watch(live(repo))
+  const pr = live(repo, 'edited')
+  const edit = {body: pr.body, lastEditedAt: workflow(pr, 102).created_at}
+  assert.match(repo.watch(pr, 3, 'pass', {STUB_EDIT: JSON.stringify(edit)}), /unverified Harness/)
+})
