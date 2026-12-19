@@ -222,7 +222,8 @@ function clean() {
 
 function testPath(file) {
   return text(file) && !file.includes('\\') && file.split('/').every(part => part && part !== '..' && part !== '.') &&
-    /(^|\/)(__tests__|tests?)\/|(^|\/)test_|[._-](test|spec)([._-]|$)/.test(file)
+    (/(^|\/)(__tests__|tests?)\//.test(file) ||
+      /^test_|[._-](test|spec)(\.|$)/.test(path.posix.basename(file)))
 }
 
 function plan(pass, decisions) {
@@ -251,6 +252,9 @@ function plan(pass, decisions) {
       choice.tests.length && choice.tests.every(testPath), 'verify the finding and name its regression tests for ' + key)
     fixes.push({key, file: item.file, line: item.line, end: item.endLine ?? item.line, tests: choice.tests})
   }
+  const targets = new Set(fixes.map(fix => fix.file))
+  requireThat(fixes.every(fix => fix.tests.every(name => !targets.has(name))),
+    'choose regression files separate from the repair targets.')
   write(path.join(pass.dir, 'plan'), {evidence, decisions, fixes})
   console.log(fixes.length ? 'repair' : 'reviewed')
 }
