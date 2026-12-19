@@ -581,3 +581,12 @@ test('Successful CI can hand off the exact receipt of one tested repair', () => 
   assert.ok(result.includes(edited.body))
   assert.match(repo.watch(edited), /ready for owner/)
 })
+
+test('A current combined report cannot include a section from another review', () => {
+  const {report, call} = fixture()
+  for (const stale of [{range: 'prior'}, {id: 'prior'}, {axis: 'Bug'}, {reviewer: 'other'}]) {
+    const sections = {...combined.sections, Issue: {...clean, ...stale, findings: [finding]}}
+    assert.match(call('combined', report('Combined', {...combined, sections}), 3), /Issue/)
+  }
+  assert.equal(call('combined', report('Combined', combined)), 'Lightweight')
+})
