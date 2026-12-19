@@ -384,3 +384,15 @@ test('Regression paths cannot name production files or overlap a planned repair'
     app.call('plan', {'Combined.Issue.1': {...repair, tests: [file]}}, 3)
   }
 })
+
+test('A later fix in the same file cannot rewrite an earlier repair', () => {
+  const repo = twoFindings()
+  repo.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
+  repo.commit('fix hint')
+  repo.edit('label.test.js', 'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
+  repo.commit('test label')
+  repo.edit('app', 'module.exports = "once" // other change\n// middle\n// corrected label\n')
+  const final = repo.commit('change hint again while correcting label')
+  assert.match(repo.call('seal', bothResults, 3, final), /outside reported locations/)
+  repo.call('publish', null, 3)
+})
