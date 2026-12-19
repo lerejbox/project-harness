@@ -50,10 +50,8 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
     [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
     {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket,
       STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:46Z'}),
-      STUB_RUN: JSON.stringify({id: 102, event: 'pull_request_target', run_attempt: 1,
-        path: '.github/workflows/harness.yml', head_sha: pr.headRefOid, created_at: '2026-12-19T07:22:49Z',
-        pull_requests: [{number: 7, head: {sha: pr.headRefOid}, base: {sha: pr.baseRefOid}}],
-        status: 'completed', conclusion: 'success'}), ...env})
+      STUB_RUN: JSON.stringify(workflow(pr, 102)),
+      STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
   return {call, report, range, git, edit, commit, head, id, base, watch}
 }
 
@@ -273,6 +271,14 @@ test('Every fix in a grouped submission needs its own planned regression coverag
   grouped.call('seal', bothResults, 0, final)
   assert.equal(JSON.parse(grouped.call('publish')).final, final)
 })
+
+function workflow(pr, id) {
+  return {id, event: id === 100 ? 'pull_request' : 'pull_request_target', run_attempt: 1,
+    path: '.github/workflows/' + (id === 100 ? 'check' : 'harness') + '.yml',
+    head_sha: pr.headRefOid, created_at: '2026-12-19T07:22:49Z',
+    pull_requests: [{number: pr.number, head: {sha: pr.headRefOid}, base: {sha: pr.baseRefOid}}],
+    status: 'completed', conclusion: 'success'}
+}
 
 function live(repo, harness = 'first') {
   const job = (name, run, id) => ({name, workflowName: name, status: 'COMPLETED', conclusion: 'SUCCESS',
@@ -529,4 +535,15 @@ test('A linked branch cannot restart a head spent under the old review counter',
     'codex', 'Comprehensive', 'author'], {cwd: repo.git('rev-parse', '--show-toplevel')})
   assert.equal(result.status, 3)
   assert.match(result.stderr.toString(), /previous review/)
+})
+
+test('A successful Check on the same commit for a different PR or base cannot count', () => {
+  for (const mismatch of [{number: 9}, {baseRefOid: 'different'}]) {
+    const repo = fixture()
+    collect(repo, [])
+    repo.call('plan', {})
+    const pr = live(repo)
+    const other = workflow({...pr, ...mismatch}, 100)
+    assert.match(repo.watch(pr, 3, 'pass', {STUB_CHECK: JSON.stringify(other)}), /unverified Check/)
+  }
 })
