@@ -485,3 +485,19 @@ test('Amending a failed green commit cannot erase the attempt', () => {
   repo.call('seal', proofOfRepair, 3, repo.git('rev-parse', 'HEAD'))
   repo.call('publish', null, 3)
 })
+
+test('Two reviewers can name the same defect at a line and its enclosing range', () => {
+  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// saved hint\n')
+  const narrow = {...clean, findings: [finding]}
+  const broad = {...clean, findings: [{...finding, endLine: 2}]}
+  repo.call('combined', repo.report('Combined', {...combined,
+    sections: {Issue: narrow, Standards: broad, Bug: clean}}))
+  repo.call('collect', {proof, reports: [repo.report('Security', clean)]})
+  repo.call('plan', {...plan, 'Combined.Standards.1': repair})
+  regression(repo)
+  repo.edit('app', 'module.exports = "once"\n// saved hint\n')
+  const head = repo.commit('fix both reports of one defect', 'green')
+  repo.call('seal', {...proofOfRepair, resolved: {...proofOfRepair.resolved,
+    'Combined.Standards.1': 'The same test covers both reports.'}}, 0, head)
+  assert.equal(JSON.parse(repo.call('publish')).final, head)
+})
