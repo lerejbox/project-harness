@@ -130,3 +130,24 @@ test('Plan freezes verified findings and regression paths before edits and only 
   dirty.edit('pending', 'changed')
   dirty.call('plan', plan, 3)
 })
+
+test('Publication with no local fixes requires the original head, live base and every disposition', () => {
+  const repo = fixture()
+  const {call, range, edit, commit, base, git} = repo
+  collect(repo, [finding, {...finding, severity: 'pre_existing'}])
+  call('publish', null, 3)
+  const decisions = {
+    'Combined.Issue.1': {rating: 'Report only', reason: 'Message preference.'},
+    'Combined.Issue.2': {rating: 'Always', reason: 'Unrelated pre-existing loss.'}
+  }
+  call('plan', decisions, 3)
+  decisions['Combined.Issue.2'].related = 99
+  assert.equal(call('plan', decisions), 'reviewed')
+  assert.deepEqual(JSON.parse(call('publish')), {reviewed: range, final: repo.head})
+  git('update-ref', 'refs/heads/main', repo.head)
+  call('publish', null, 3)
+  git('update-ref', 'refs/heads/main', base)
+  edit('app', 'later')
+  commit('later')
+  call('publish', null, 3)
+})
