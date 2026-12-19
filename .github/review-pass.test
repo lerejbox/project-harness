@@ -501,3 +501,19 @@ test('Two reviewers can name the same defect at a line and its enclosing range',
     'Combined.Standards.1': 'The same test covers both reports.'}}, 0, head)
   assert.equal(JSON.parse(repo.call('publish')).final, head)
 })
+
+test('Adjacent fixes can share the same test file with an explicit test-first order', () => {
+  const repo = fixture('Lightweight', 'codex', '// hint\n// wrong label\n')
+  collect(repo, [finding, {...finding, line: 2, description: 'Wrong label.'}])
+  repo.call('plan', {'Combined.Issue.1': {...repair, pair: 1}, 'Combined.Issue.2': {...repair, pair: 2}})
+  regression(repo)
+  repo.edit('app', '// hint\nmodule.exports = "once"\n// wrong label\n')
+  repo.commit('insert the hint', 'green')
+  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n' +
+    'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
+  repo.commit('test the adjacent label in the same suite', 'red')
+  repo.edit('app', '// hint\nmodule.exports = "once"\n// corrected label\n')
+  const final = repo.commit('fix adjacent label', 'green')
+  repo.call('seal', {...bothResults, regression: 'node app.test.js failed then passed on each pair'}, 0, final)
+  assert.equal(JSON.parse(repo.call('publish')).final, final)
+})
