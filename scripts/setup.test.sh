@@ -367,6 +367,12 @@ done
     grep -Fxq interrupted "$GH_LOG.interrupted"
     cmp .githooks/pre-commit "$work/$interrupt/.githooks/pre-commit"
     test -x "$work/$interrupt/.githooks/pre-commit"
+    (
+      cd "$work/$interrupt"
+      test -z "$(git status --porcelain)"
+      bash scripts/setup --yes >"$work/retry-log"
+      test -z "$(git status --porcelain)"
+    )
   done
   unset -f cat
   # Setup validates the pending policy even inside CI. The installed Check
