@@ -1991,11 +1991,12 @@ for flag in --new --release; do
     fail "$flag did not require an empty clone: $out"
 done
 
-adopt() { # name, then any extra flags
+adopt() { # name, then an optional replacement for the default choices
   local name=$1
   shift
+  if [ "$#" -eq 0 ]; then set -- --auto-merge no --required-checks yes --push yes; fi
   (cd "$work/$name" && bash "$setup" --existing --name "Proj" --description "An existing project." \
-    --auto-merge no --one-way-doors none --required-checks yes --push yes --yes "$@" 2>&1 </dev/null)
+    --one-way-doors none --yes "$@" 2>&1 </dev/null)
 }
 
 if ! command -v jq >/dev/null 2>&1; then
@@ -2040,7 +2041,7 @@ else
     set -e
     existing_project legacy
     : > "$GH_LOG"
-    adopt legacy --auto-merge yes --required-checks no --push no >"$work/legacy-log"
+    adopt legacy --auto-merge yes --required-checks no --push no >"$work/legacy-log" || { cat "$work/legacy-log"; exit 1; }
     cd "$work/legacy"
     template_workflow="$template/.github/optional/auto-merge.yml"
     cmp "$template_workflow" .github/workflows/auto-merge.yml
