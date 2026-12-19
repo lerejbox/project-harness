@@ -323,9 +323,10 @@ function seal(id, final, proof) {
   write(path.join(pass.dir, 'tested'), attempt)
 }
 
-function publication(id) {
+function publication(id, checking = false) {
   const final = git('rev-parse', 'HEAD')
   const pass = current(id, final)
+  requireThat(checking || !fs.existsSync(path.join(pass.dir, 'initial')), 'already submitted to CI.')
   const plan = loadPlan(pass)
   if (plan.fixes.length) {
     const tested = read(path.join(pass.dir, 'tested'))
@@ -356,7 +357,7 @@ function passed(jobs, name) {
 
 function checkPR(id, pr) {
   requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
-  const {final} = publication(id)
+  const {final} = publication(id, true)
   const pass = current(id, final)
   const results = path.join(pass.dir, 'checks')
   const first = fs.existsSync(results) && read(results)
@@ -369,7 +370,7 @@ function checkPR(id, pr) {
   const check = passed(jobs, 'Check')
   const harness = passed(jobs, 'Harness')
   if (first) requireThat(harness.some(link => !first.harness.includes(link)), 'no new Harness result.')
-  requireThat(publication(id).final === final, 'head changed during CI.')
+  requireThat(publication(id, true).final === final, 'head changed during CI.')
   write(first ? path.join(pass.dir, 'ready') : results, {id, pr, final, check, harness})
   console.log(first ? 'Checks passed, ready for owner.' : 'Checks passed, record results and verify the edit.')
 }
