@@ -204,5 +204,5 @@ if [ ! -s "$last_message" ]; then
   fi
   stop "format error. The review returned nothing."
 fi
-node "$checks/review-declaration" "$last_message" "$reviewer" "$work/paths" "$agent" ||
+node "$checks/review-declaration" "$last_message" "$reviewer" "$work/paths" "$agent" "$pass" ||
   stop "review declaration rejected."

@@ -76,6 +76,20 @@ function launchBug(id, head, base, provider) {
   return id
 }
 
+function bugLaunch(pass) {
+  const launch = read(path.join(pass.dir, 'bug-start'))
+  requireThat(launch.id === pass.id && launch.provider === pass.provider &&
+    launch.head === pass.head && launch.base === pass.base, 'invalid Bug launch.')
+}
+
+exports.recordBug = function (id, provider, reviewer, review) {
+  const pass = reservation(id)
+  bugLaunch(pass)
+  requireThat(provider === pass.provider, 'wrong provider.')
+  write(path.join(pass.dir, 'bug'), {id, range: pass.range, reviewer, axis: 'Bug',
+    status: review.status, summary: review.reason, findings: review.findings})
+}
+
 const axes = ['Issue', 'Standards', 'Bug']
 const text = value => typeof value === 'string' && value.trim().length > 0
 const input = () => JSON.parse(fs.readFileSync(0, 'utf8'))
@@ -128,12 +142,12 @@ function collect(pass, {proof, reports}) {
   function include(key, result) {
     result.findings.forEach((item, i) => { findings[key + '.' + (i + 1)] = item })
   }
-  function take(axis) {
-    const report = reports.find(item => item.axis === axis)
+  function take(axis, saved) {
+    const report = saved ?? reports.find(item => item.axis === axis)
     requireThat(report && !reviewers.has(report.reviewer), 'missing independent ' + axis + ' report.')
     identify(pass, report, axis)
     reviewers.add(report.reviewer)
-    consumed++
+    if (!saved) consumed++
     section(report, axis)
     include(axis, report)
     return report
@@ -143,14 +157,20 @@ function collect(pass, {proof, reports}) {
     reviewers.add(decision.reviewer)
     for (const axis of axes) include('Combined.' + axis, decision.sections[axis])
   }
+  let bug
   for (const axis of separate) {
-    const result = take(axis)
-    if (axis === 'Bug') requireThat(result.status === 'skipped' && !fs.existsSync(path.join(pass.dir, 'bug-start')),
-      'missing Bug receipt.')
+    if (axis === 'Bug' && fs.existsSync(path.join(pass.dir, 'bug-start'))) {
+      bugLaunch(pass)
+      bug = read(path.join(pass.dir, 'bug'))
+      take(axis, bug)
+    } else {
+      const result = take(axis)
+      if (axis === 'Bug') requireThat(result.status === 'skipped', 'missing Bug receipt.')
+    }
   }
   const security = take('Security')
   requireThat(!security.findings.length && reports.length === consumed, 'check the list of assignments.')
-  write(path.join(pass.dir, 'evidence'), {id: pass.id, proof, reports, decision, findings})
+  write(path.join(pass.dir, 'evidence'), {id: pass.id, proof, reports, decision, bug, findings})
   console.log(JSON.stringify(findings))
 }
 

@@ -1,6 +1,6 @@
 const { readFileSync } = require('node:fs')
 const schema = require('./review-declaration.json')
-const [source, reviewer, paths, agent] = process.argv.slice(2)
+const [source, reviewer, paths, agent, pass] = process.argv.slice(2)
 const raw = readFileSync(source)
 
 function reject(message) {
@@ -66,6 +66,7 @@ function report() {
   for (const file of changed.split('\0')) {
     if (file && !reviewed.has(file)) return reject('missing changed file: ' + file)
   }
+  require('./review-pass').recordBug(pass, agent, reviewer, review)
   console.log(review.reason)
   for (const item of review.findings) {
     console.log(item.file + ':' + item.line + ' — ' + item.severity + ' — ' + item.description)
