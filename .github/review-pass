@@ -244,9 +244,26 @@ function loadPlan(pass) {
 // Windows may resolve bare bash to WSL instead of Git Bash.
 const bash = process.platform === 'win32' ? path.resolve(git('--exec-path'), '../../../bin/bash.exe') : 'bash'
 
+// Compare each intermediate tree to the reviewed tree so insertions cannot
+// move the coordinates used by later fixes.
+function locations(head, commit, file, fixes) {
+  const patch = git(...diff, '--no-color', '-U0', '--inter-hunk-context=0', head, commit, '--', ':(literal)' + file)
+  const covered = new Set()
+  for (const [, start, count = '1'] of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+/gm)) {
+    const first = Number(start)
+    const last = count === '0' ? first + 1 : first + Number(count) - 1
+    const matches = fixes.filter(fix => fix.file === file && fix.line >= first && fix.line <= last)
+    requireThat(matches.length, 'outside reported locations: ' + file)
+    for (const fix of matches) covered.add(fix.key)
+  }
+  requireThat(covered.size, 'no text repair in ' + file)
+  return covered
+}
+
 function history(pass, final, fixes) {
   const source = new Set(fixes.map(fix => fix.file))
   const tests = new Set(fixes.flatMap(fix => fix.tests))
+  const covered = new Map()
   let previous = pass.head
   let regression
   for (const entry of git('rev-list', '--reverse', '--parents', pass.head + '..' + final).split('\n')) {
@@ -272,7 +289,9 @@ function history(pass, final, fixes) {
       regression = changed
     } else {
       for (const file of changed) {
-        requireThat(fixes.some(fix => fix.file === file && fix.tests.some(test => regression.has(test))),
+        const keys = locations(pass.head, commit, file, fixes)
+        covered.set(file, keys)
+        requireThat(fixes.some(fix => keys.has(fix.key) && fix.tests.some(test => regression.has(test))),
           'expected a test-first repair for ' + file)
       }
       regression = undefined
@@ -280,6 +299,7 @@ function history(pass, final, fixes) {
     previous = commit
   }
   requireThat(!regression, 'unfinished test-first cycle.')
+  for (const fix of fixes) requireThat(covered.get(fix.file)?.has(fix.key), 'unresolved ' + fix.key)
 }
 
 function seal(id, final, proof) {
