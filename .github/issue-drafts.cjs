@@ -104,7 +104,12 @@ function run([command, name, pin, ...args], gh = github, cwd = process.cwd()) {
   try {
     if (!fs.existsSync(folder)) fs.mkdirSync(folder, { mode: 0o700 })
     check(fs.lstatSync(folder).isDirectory(), 'Invalid draft directory')
-    if (command === 'list') return refresh(folder)
+    if (command === 'list') {
+      // The index is derived. Never discard a writer's draft temporary file.
+      const partial = path.join(folder, 'INDEX.md.tmp')
+      if (fs.existsSync(partial)) fs.unlinkSync(partial)
+      return refresh(folder)
+    }
     check(name && slug.test(name), 'Use a lowercase draft slug')
     const file = path.join(folder, name + '.md')
     const current = fs.existsSync(file) ? read(file) : null
