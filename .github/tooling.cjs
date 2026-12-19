@@ -75,6 +75,7 @@ function initialPythonPackage(dir) {
 module.exports = {plan,knownCycles,projectRules,validRules,pythonRoot,initialPythonPackage}
 
 const {execFileSync} = require('node:child_process')
+const cycleFailure = config => 'cannot prove the cycle rule. Check '+config+' and locked dependencies.'
 function snapshot(dir, stage, proposed) {
   const boundariesOnly = stage === 'boundaries'
   const working = boundariesOnly || stage === 'prove' || stage === 'verify'
@@ -96,7 +97,7 @@ function snapshot(dir, stage, proposed) {
       const [packages,config]=catalogue[lang].boundaries
       try {
         if (local({lang,feature:'boundaries',packages,config,files:[]}).exit!==0) throw Error()
-      } catch { throw Error(lang+': cannot prove the cycle rule. Check '+config+' and locked dependencies.') }
+      } catch { throw Error(lang+': '+cycleFailure(config)) }
     }
     return {}
   }
@@ -191,6 +192,7 @@ function check(dir,stage,run,proposed) {
     catch (error) {
       if (tooLong(error)) throw Error(label+': command line too long. Run the complete check on a system with a larger argument limit.')
       if (!(error instanceof CheckFailed)) throw Error(label+': execution unavailable. Check local dependencies and settings.')
+      if (error.message) throw Error(label+': '+error.message)
       result = {packages,exit:1}
     }
     if (!Array.isArray(result?.packages) || packages.some(p => !result.packages.includes(p)))
@@ -289,7 +291,12 @@ function local({lang,feature,packages,config,files}) {
   }
   if (feature === 'boundaries') {
     if (py) cmd = [path.resolve(path.dirname(venv),process.platform==='win32'?'lint-imports.exe':'lint-imports')]
-    if (!files.length) proveCycle(py,cmd,config)
+    // Unlike Import Linter, a clean dependency-cruiser report does not say
+    // whether the mandatory cycle rule ran.
+    if (!py || !files.length) {
+      try { proveCycle(py,cmd,config) }
+      catch { throw new CheckFailed(cycleFailure(config)) }
+    }
     const args = py ? ['--no-cache','--config',config] :
       ['--config',config,'--output-type','json','--ignore-known',knownCycles]
     if (!files.length) return {packages:installed,files:[],exit:0}
