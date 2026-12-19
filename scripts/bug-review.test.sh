@@ -79,6 +79,11 @@ switch (STUB) {
     review.status = 'incomplete'
     review.reason = 'Could not inspect remaining files.'
     break
+  case 'guardrail':
+    review.status = 'incomplete'
+    review.reason = 'A guardrail prevents further review.'
+    finding('Earlier finding.')
+    break
   case 'refused':
     review.status = 'incomplete'
     review.reason = 'I could not read the diff, so there are no findings.'
@@ -520,5 +525,24 @@ no_launch codex
 revision second
 no_launch claude
 no_launch codex
+# Preserve a refusal without accepting an invented reason or dropping the earlier result.
+git -C "$repo" switch -q -c refused || exit 1
+current=$(git -C "$repo" rev-parse HEAD) || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 86 codex Comprehensive author) || exit 1
+BUG_REVIEW_PASS="$pass" expect codex nonzero guardrail 'incomplete review'
+skipped_bug() {
+  node -e '
+    const [id, range, refusal, prior] = process.argv.slice(1)
+    const data = JSON.parse(prior)
+    for (const item of data.reports) Object.assign(item, {id, range})
+    data.reports.push({id, range, axis: "Bug", reviewer: "Codex 0.177.4",
+      status: "skipped", refusal, scope: "remaining review", findings: []})
+    console.log(JSON.stringify(data))
+  ' "$pass" "$base..$current" "$1" "$evidence" | (cd "$repo" && node "$gate" collect "$pass")
+}
+if skipped_bug 'unknown' 2>/dev/null; then problem "accepted a different refusal"; fi
+found=$(skipped_bug 'A guardrail prevents further review.') || problem "lost the permitted skip"
+[[ $found == *'Earlier finding.'* ]] || problem "dropped findings from a partial refusal"
+
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
