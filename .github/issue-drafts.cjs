@@ -66,9 +66,12 @@ function publish(gh, file, current, [repo, target, mode, ...extra]) {
   if (target === 'new') {
     check(/^(bug|feature|maintenance|research)(,harness)?$/.test(mode), 'Check template labels')
     check(!fs.existsSync(pending), 'Previous creation uncertain. Find the live issue before retrying.')
-    const open = JSON.parse(issue('list', ['--state', 'open', '--limit', '1000', '--json', 'title']))
-    check(open.length < 1000 && !open.some(i => i.title.toLowerCase() === title.toLowerCase()),
-      'Check for an existing issue before publishing')
+    for (let limit = 1000; ; limit *= 2) {
+      const open = JSON.parse(issue('list', ['--state', 'open', '--limit', String(limit), '--json', 'title']))
+      check(!open.some(i => i.title.toLowerCase() === title.toLowerCase()),
+        'Check for an existing issue before publishing')
+      if (open.length < limit) break
+    }
     unchanged()
     // A timeout may follow a successful write. Keep this marker until verified.
     fs.writeFileSync(pending, repo, { flag: 'wx' })
