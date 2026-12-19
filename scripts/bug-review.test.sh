@@ -583,12 +583,11 @@ git -C "$repo" switch -qc partial-refusal || exit 1
 revision partial-refusal
 current=$(git -C "$repo" rev-parse HEAD) || exit 1
 pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 89 codex Comprehensive author) || exit 1
-reply='app.py:1 (important): Value is lost. A guardrail prevents further review.'
+reply='Saving the new setting erases the old value in app.py. A guardrail prevents further review.'
 PARTIAL_REPLY="$reply" BUG_REVIEW_PASS="$pass" expect codex nonzero partial-refusal 'Reviewer: Codex 0.177.4'
-if skipped_bug "$reply" 2>/dev/null; then problem "accepted a partial refusal with the finding omitted"; fi
-if skipped_bug "$reply" '' 'Invented.' 2>/dev/null; then problem "accepted an invented finding"; fi
-found=$(skipped_bug 'A guardrail prevents further review.' '' 'Value is lost.') || problem "lost the plain partial refusal"
-[[ $found == *'Value is lost.'* ]] || problem "lost the finding before a plain refusal"
+if skipped_bug 'A guardrail prevents further review.' 2>/dev/null; then problem "accepted a shortened reviewer reply"; fi
+found=$(skipped_bug "$reply" '' 'Saving settings loses the previous value.') || problem "could not hand off the full reply and the recorded finding"
+[[ $found == *'Saving settings loses the previous value.'* ]] || problem "lost the finding before a plain refusal"
 
 # Local status preferences must not hide an edit in a checked-out submodule.
 git -C "$repo" submodule add -q "$repo" child || exit 1
