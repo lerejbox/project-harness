@@ -78,7 +78,14 @@ function merge(evidence,{repo,tip,enabled},run) {
       JSON.stringify(pull.labels.map(l=>l.name).sort())!==JSON.stringify(current.labels)) {
     throw Error('PR changed or blocked')
   }
-  const result = JSON.parse(run('gh',['api',route+'/merge','--method','PUT','-f','sha='+head,'-f','merge_method=squash']))
+  const options = JSON.parse(run('gh',['api','repos/'+repo]))
+  const method = options.allow_squash_merge===true ? 'squash' :
+    options.allow_merge_commit===true ? 'merge' : options.allow_rebase_merge===true ? 'rebase' : null
+  if (!method) throw Error('No confirmed merge method')
+  const identity = p=>JSON.stringify([p.state,p.draft,p.mergeable,p.mergeable_state,p.head.repo.full_name,
+    p.head.ref,p.head.sha,p.base.repo.full_name,p.base.ref,p.base.sha,p.labels.map(l=>l.name).sort()])
+  if (identity(JSON.parse(run('gh',['api',route])))!==identity(pull)) throw Error('PR changed or blocked')
+  const result = JSON.parse(run('gh',['api',route+'/merge','--method','PUT','-f','sha='+head,'-f','merge_method='+method]))
   if (result.merged!==true) throw Error('Merge not confirmed')
 }
 
