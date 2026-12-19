@@ -325,6 +325,13 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
       const text=read(file)
       if (text===null || hash(text)!==prior.digest) throw Error('Review changed or missing '+file)
       previous.set(file,text)
+    } else if (file==='.importlinter' && !previous.has(file)) {
+      const text=read(file)
+      if (text!==null) {
+        if (!pythonRules(text) || !/^ignore_imports[ \t]*=/m.test(text))
+          throw Error('Keep the .importlinter cycle contract and list only reviewed edges under ignore_imports.')
+        previous.set(file,text)
+      }
     }
   }
   for (const file of next)
