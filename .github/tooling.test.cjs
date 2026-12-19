@@ -194,9 +194,19 @@ for(const lang of ['python','typescript']) test('large lint inputs require every
   assert.match(run('commit','./'+files.at(-1)).stderr,/lint: incomplete file coverage/)
 })
 
+const cyclePair=`
+      const py=exe.includes('lint-imports')
+      const file=py?'app/b.py':'b.ts'
+      const broken=require('node:fs').readFileSync(require('node:path').join(opts.cwd,file),'utf8').includes('import')
+      const stdout=py?'No sibling cycles '+(broken?'BROKEN':'KEPT'):JSON.stringify({
+        summary:{error:broken?1:0,violations:broken?[{rule:{name:'no-cycles'}}]:[]},
+        modules:[{source:'a.ts'},{source:'b.ts'}]})
+      return {status:broken?1:0,stdout}`
+const tsProbe=`if(args.includes('--no-ignore-known')) { ${cyclePair} }`
+
 test('oversized boundary graphs fail explicitly without splitting the graph',t=>{
   const run=boundaryCLI(t,'typescript',longPaths('.ts'))
-  const result=run('boundaries',`
+  const result=run('boundaries',tsProbe+`
     const files=args.filter(a=>a.startsWith('./'))
     if(args.join(' ').length>32000) return {status:null,error:{code:'ENAMETOOLONG'}}
     return {status:0,stdout:JSON.stringify({summary:{error:0},modules:files.map(f=>({source:f.slice(2)}))})}
@@ -613,7 +623,7 @@ test('boundaries check only opted-in paths and reject missing or dirty native ba
   assert.throws(()=>check(dir,'commit',run),/unstaged/)
 })
 
-function boundaryCLI(t,lang,files) {
+function boundaryCLI(t,lang,files,config) {
   const c={...choices([lang]),boundaries:[lang]}
   const {dir,put,git}=project(t,c,files)
   if(lang==='python') {
@@ -624,11 +634,12 @@ function boundaryCLI(t,lang,files) {
     const packages=['dependency-cruiser','typescript']
     put('package.json',JSON.stringify({devDependencies:Object.fromEntries(packages.map(p=>[p,'*']))}))
     put('package-lock.json',JSON.stringify({packages:Object.fromEntries(packages.map(p=>['node_modules/'+p,{version:'1'}]))}))
-    put('.dependency-cruiser.cjs')
+    put('.dependency-cruiser.cjs',config)
     put('.dependency-cruiser-known-violations.json','[]')
     for(const name of packages) put('node_modules/'+name+'/package.json', JSON.stringify({name,version:'1',bin:{[name]:'stub.mjs'}}))
   }
   git('add','.')
+  git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','boundary settings')
   return (stage,stub,{root}={})=>{
     if(root) {
       put('.importlinter','[importlinter]\nroot_package = '+root+'\n')
@@ -642,9 +653,21 @@ function boundaryCLI(t,lang,files) {
       ['--require',path.join(dir,'inert.cjs'),path.join(__dirname,'tooling.cjs'),stage],{cwd:dir,encoding:'utf8'})
   }
 }
+test('a clean project report cannot replace proof of the mandatory TypeScript cycle rule',t=>{
+  const run=boundaryCLI(t,'typescript',['src/main.ts'],'module.exports = { forbidden: [] }')
+  const silent=`
+    const modules=args.filter(arg=>arg.endsWith('.ts')).map(arg=>({source:arg.replace(/^\\.\\//,'')}))
+    return {status:0,stdout:JSON.stringify({modules,summary:{error:0,violations:[]}})}`
+  for (const stage of ['commit','ci','boundaries','verify']) {
+    const result=run(stage,silent)
+    assert.equal(result.status,1,stage)
+    assert.match(result.stderr,/typescript boundaries: .*cycle rule/)
+  }
+})
+
 test('boundaries use native results and report missed files and violations',t=>{
   const ts=boundaryCLI(t,'typescript',['src/a.ts'])
-  const report=`if(!args.includes('--ignore-known') || !args.includes('.dependency-cruiser-known-violations.json')) throw Error()
+  const report=tsProbe+`if(!args.includes('--ignore-known') || !args.includes('.dependency-cruiser-known-violations.json')) throw Error()
     return {status:0,stdout:JSON.stringify({modules:[{source:'src/a.ts'}],summary:{error:0}})}`
   assert.equal(ts('commit',report).status,0)
   assert.match(ts('commit',report.replace('src/a','src/b')).stderr,/coverage/)
@@ -662,14 +685,7 @@ test('boundaries use native results and report missed files and violations',t=>{
 test('boundaries prove a clean pair then a specific cycle, never an arbitrary error',t=>{
   for(const lang of ['python','typescript']) {
     const run=boundaryCLI(t,lang,[])
-    const stub=`
-      const py=exe.includes('lint-imports')
-      const file=py?'app/b.py':'b.ts'
-      const broken=require('node:fs').readFileSync(require('node:path').join(opts.cwd,file),'utf8').includes('import')
-      const stdout=py?'No sibling cycles '+(broken?'BROKEN':'KEPT'):JSON.stringify({
-        summary:{error:broken?1:0,violations:broken?[{rule:{name:'no-cycles'}}]:[]},
-        modules:[{source:'a.ts'},{source:'b.ts'}]})
-      return {status:broken?1:0,stdout}`
+    const stub=cyclePair
     assert.equal(run('prove',stub).status,0)
     if(lang==='typescript') {
       const jsonExit=stub.replace('status:broken?1:0','status:0')
