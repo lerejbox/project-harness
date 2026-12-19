@@ -108,3 +108,17 @@ test('a draft changed during verification remains recoverable', t => {
   assert.match(main('', 'list'), /review.md/)
   assert.ok(!main('', 'list').includes(pin))
 })
+
+test('interrupted index replacement recovers pending drafts without a second write', t => {
+  const { folder, pin, live, publish, main, calls } = publication(t)
+  fs.writeFileSync(path.join(folder, 'unrelated.txt'), 'keep')
+  const temporary = path.join(folder, 'INDEX.md.tmp')
+  live.body = '## To-dos\n\n- [ ] Use Claude'
+  assert.throws(() => publish(['review', pin, 'acme/tool', '12', 'verify'], () => {
+    fs.writeFileSync(temporary, 'interrupted')
+    return JSON.stringify(live)
+  }), /EEXIST/)
+  assert.match(main('', 'list'), /^\- \[setup\].*$/)
+  assert.equal(fs.readFileSync(path.join(folder, 'unrelated.txt'), 'utf8'), 'keep')
+  assert.deepEqual(calls, ['view'])
+})
