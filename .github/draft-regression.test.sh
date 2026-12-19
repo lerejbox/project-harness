@@ -50,3 +50,4 @@ sed -n '/^### Capture/,/^### Publish/p' docs/agents/issue-tracker.md | grep -E '
   echo 'Keep live issue actions outside the capture instructions' >&2
   exit 1
 }
+check_creation enhancement
