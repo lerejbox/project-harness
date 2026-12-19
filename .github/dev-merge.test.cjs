@@ -84,3 +84,9 @@ test('uncertain or changed evidence always leaves the PR open',()=>{
     assert.equal(f.calls.length,0)
   }
 })
+test('latest successful run replaces a prior startup failure',()=>{
+  const f=fixture()
+  f.runs.unshift({...f.runs[0],id:9,conclusion:'startup_failure'})
+  merge(f,{repo,tip,enabled:true},f.run)
+  assert.equal(f.calls.length,1)
+})
