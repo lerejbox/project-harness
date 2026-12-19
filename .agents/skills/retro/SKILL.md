@@ -1,18 +1,17 @@
 ---
 name: retro
-description: "Conduct a retrospective on a coding session."
-disable-model-invocation: true
+description: "Run when the user requests a retrospective or when your mistake caused substantial rework, put data at risk or invalidated a reported result. Skip routine corrections unless requested."
 ---
 
-The user has asked for a **retrospective**. You are suggesting improvements to the coding agent's **environment** to improve future runs.
+Propose ways to prevent the mistake from recurring. For a retrospective you initiate, focus on that mistake and resume the original task after reporting. A user can request a session review even without a known mistake.
 
 ## Steps
 
 1. Follow `.agents/skills/writing-for-agents/SKILL.md` for the writing style guide.
 
-2. Read the primary sources for the session the user specifies. This may mean searching through session logs on this machine; Claude Code keeps them in `~/.claude/projects/<project path, separators as ->/*.jsonl`. If the user doesn't specify a session, default to the current one.
+2. Use the current conversation and tool results unless the user specifies another session. For another session, read its primary records. Claude Code stores logs under `~/.claude/projects/` and Codex under `~/.codex/sessions/` by default. Identify gaps in the evidence.
 
-3. Diagnose each mistake, and each stretch of tool calls that produced nothing the final result used, in the session: what the agent did, what it should have done, and why, citing the moment. Name its main cause, and note any other:
+3. For a user request, review each mistake and each stretch of unused work in scope. For an automatic review, trace just the triggering mistake. Cite the moment, explain what happened and what should have happened, and identify the main and contributing causes.
 
 - **Context**: what it needed was missing, hard to find or out of its reach. Fixed through Navigation, Information access, Tool economy or Skills.
 - **Wording**: an instruction was ambiguous, wrong or contradicted another. Quote it and the reading the agent took. Fixed in that instruction, through Skills, Coding standards, AGENTS.md or No-ops.
@@ -31,6 +30,8 @@ When the session does not show why, such as reasoning never written down or cont
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 - **Skills**: did a skill fail to trigger when it should have, or steer the agent wrong? Fix its description or its body. _Use when_ the agent improvised where a skill existed, or followed a skill into a mistake.
 
-5. Present each diagnosis worst first. Give the [rating and reason](../../../docs/agents/issue-tracker.md#what-warrants-work) for every candidate, including report-only suggestions alongside qualifying changes. Seek approval only for qualifying changes. Require separate approval for any candidate based on an inference. Mark each candidate as **generic** when its fix belongs in what this project took from the **template** (`lerejbox/project-harness`: its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup. Otherwise mark it **project**.
+5. Present each diagnosis worst first. Give the [rating and reason](../../../docs/agents/issue-tracker.md#what-warrants-work) for every candidate, including rejected ones. Keep report-only suggestions advisory. Seek approval to file only qualifying changes. Require separate approval for each qualifying change based on an inference. Mark each candidate as **generic** when its fix belongs in what this project took from the **template** (`lerejbox/project-harness`: its skills, checks, guides or issue templates) and does not depend on this project's code, domain or setup. Otherwise mark it **project**.
 
-6. File each accepted candidate as an issue in this repo, as `docs/agents/issue-tracker.md` describes: a harness issue when its fix changes a harness file. Then, unless `git remote get-url origin` names the template, ask the user about each accepted generic one: "Post this as an issue on the official harness, `lerejbox/project-harness`, to help improve it?" On a yes, post it there with the problem, the fix and the local issue's link, leaving out this project's names, code and data.
+6. After approval, follow [the issue guide](../../../docs/agents/issue-tracker.md) to file the accepted candidate in this repository. Wait for an implementation request before changing the project.
+
+7. Unless `git remote get-url origin` names the template itself, ask for explicit consent to share each accepted generic improvement upstream with `lerejbox/project-harness`. Show the proposed issue first. Include the problem and fix, omitting local links, project names, code and data. Publish only the approved text.
