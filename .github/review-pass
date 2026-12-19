@@ -345,11 +345,16 @@ function history(pass, final, fixes) {
       regression = changed
     } else {
       const required = new Set()
+      let location
       for (const file of changed) {
         const pending = fixes.filter(fix => !covered.has(fix.key))
         const keys = locations(pass.head, previous, commit, file, pending, regression)
         for (const fix of pending) {
           if (!keys.has(fix.key)) continue
+          // Different reviewers can describe the same fix at the same site.
+          requireThat(!location || location.file === fix.file && location.line === fix.line && location.end === fix.end,
+            'distinct repairs require separate regression commits.')
+          location = fix
           for (const test of fix.tests) required.add(test)
           covered.add(fix.key)
         }
