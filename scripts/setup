@@ -276,7 +276,12 @@ replace_file() ( # file, command producing its new contents
   set -o pipefail
   local file=$1 before tmp
   shift
-  before=$(selection_version "$file") && tmp=$(mktemp "$file.XXXXXX") || exit 1
+  if [ "$file" = AGENTS.md ] && [ "$mode" = reconfigure ]; then
+    before=$agents_before
+  else
+    before=$(selection_version "$file") || exit 1
+  fi
+  tmp=$(mktemp "$file.XXXXXX") || exit 1
   trap 'rm -f "$tmp"' EXIT
   cp -p "$file" "$tmp" &&
     "$@" | cat > "$tmp" &&
@@ -1647,9 +1652,12 @@ review_saved_choices() {
 
 reconfigure() {
   local tooling_policy=${1-} # Optional caller-approved JSON. Reuse the saved policy on rerun.
-  local before after
+  local before after agents_before
+  agents_before=$(selection_version AGENTS.md) || die "Cannot read AGENTS.md."
   if ! $assume_yes && [ "$scripted" = no ] && [ -n "$release" ]; then review_saved_choices; fi
   ask_choices
+  [ "$(selection_version AGENTS.md)" = "$agents_before" ] ||
+    die "AGENTS.md changed during setup. Review the project details and retry."
   check_language_prerequisites
   [ -z "$release" ] || plan_reviewers
   before=$(worktree_tree)
