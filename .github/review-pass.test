@@ -273,3 +273,17 @@ test('CI verifies the final submission and a fresh Harness run after the evidenc
   assert.match(repo.watch(live(repo, 'edited')), /ready for owner/)
   repo.watch(live(repo, 'again'), 3)
 })
+
+test('Failed CI blocks publication and cannot be replayed, repaired or reviewed again', () => {
+  const repo = startRepair()
+  regression(repo)
+  repo.edit('app', 'module.exports = "once"\n')
+  const final = repo.commit('correct the hint')
+  repo.call('seal', proofOfRepair, 0, final)
+  const pr = live(repo)
+  assert.match(repo.watch(pr, 3, 'fail'), /FAILED: Check/)
+  repo.watch(pr, 3)
+  repo.call('publish', null, 3)
+  repo.call('seal', proofOfRepair, 3, final)
+  repo.call('plan', plan, 3)
+})
