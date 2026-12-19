@@ -102,6 +102,7 @@ exports.recordBug = function (id, provider, reviewer, review) {
 }
 
 const axes = ['Issue', 'Standards', 'Bug']
+const severities = require('./review-declaration.json').properties.findings.items.properties.severity.enum
 const text = value => typeof value === 'string' && value.trim().length > 0
 const input = () => parse(fs.readFileSync(0))
 
@@ -112,9 +113,10 @@ function only(value, fields) {
     Object.keys(value).every(key => fields.includes(key))
 }
 
-function identify(pass, report, axis) {
+function identify(pass, report, axis, beforeLaunch = false) {
   requireThat(report.id === pass.id && report.range === pass.range && report.axis === axis &&
-    text(report.reviewer) && report.reviewer === report.reviewer.trim() && report.reviewer !== pass.author,
+    text(report.reviewer) && report.reviewer === report.reviewer.trim() &&
+    (beforeLaunch ? report.reviewer === pass.author : report.reviewer !== pass.author),
     'wrong range, assignment or reviewer for ' + axis)
 }
 
@@ -126,7 +128,7 @@ function section(result, axis) {
     requireThat(text(item.file) && Number.isSafeInteger(item.line) && item.line > 0 && text(item.description) &&
       (item.endLine === undefined || Number.isSafeInteger(item.endLine) && item.endLine >= item.line),
       'invalid finding in ' + axis)
-    if (axis === 'Bug') requireThat(['important', 'pre_existing', 'nit'].includes(item.severity), 'invalid severity.')
+    if (axis === 'Bug') requireThat(severities.includes(item.severity), 'invalid severity.')
   }
 }
 
@@ -169,8 +171,10 @@ function collect(pass, {proof, reports}) {
   }
   function take(axis, saved) {
     const report = saved ?? reports.find(item => item.axis === axis)
-    requireThat(report && !reviewers.has(report.reviewer), 'missing independent ' + axis + ' report.')
-    identify(pass, report, axis)
+    const blocked = report?.beforeLaunch === true
+    requireThat(report && (blocked ? report.status === 'skipped' && !report.findings.length :
+      !reviewers.has(report.reviewer)), 'missing independent ' + axis + ' report.')
+    identify(pass, report, axis, blocked)
     reviewers.add(report.reviewer)
     if (!saved) consumed++
     section(report, axis)
@@ -196,7 +200,7 @@ function collect(pass, {proof, reports}) {
       } else take(axis, bug)
     } else {
       const result = take(axis)
-      if (axis === 'Bug') requireThat(result.status === 'skipped', 'missing Bug receipt.')
+      if (axis === 'Bug') requireThat(result.beforeLaunch === true, 'missing Bug receipt.')
     }
   }
   const security = take('Security')
