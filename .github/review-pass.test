@@ -1,0 +1,58 @@
+// Exercise the public commands in real repositories under offline.sh.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+
+const bash = process.env.REVIEW_BASH
+const gate = path.join(__dirname, 'review-pass')
+const wrapper = path.join(__dirname, '../scripts/bug-review')
+const root = process.cwd()
+
+function fixture(level = 'Lightweight', provider = 'codex') {
+  const cwd = fs.mkdtempSync(path.join(root, 'case-'))
+  function run(command, args, input, status = 0) {
+    const result = spawnSync(command, args, {cwd, encoding: 'utf8', input})
+    const out = result.stdout + result.stderr
+    assert.equal(result.status, status, args.join(' ') + '\n' + (result.error ?? out))
+    return out.trim()
+  }
+  const git = (...args) => run('git', args)
+  const edit = (name, body) => fs.writeFileSync(path.join(cwd, name), body)
+  function commit(message) {
+    git('add', '-A')
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', message + ' (#84)')
+    return git('rev-parse', 'HEAD')
+  }
+  git('init', '-q', '-b', 'main')
+  edit('app', 'base\n')
+  const base = commit('base')
+  git('remote', 'add', 'origin', cwd)
+  git('fetch', '-q', 'origin', 'main')
+  git('switch', '-qc', 'change')
+  edit('app', 'change\n')
+  const head = commit('change')
+  const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/main', '84', provider, level, 'author'])
+  const range = base + '..' + head
+  const call = (command, data, status, ...args) =>
+    run(process.execPath, [gate, command, id, ...args], JSON.stringify(data), status)
+  const report = (axis, result) => ({id, range, axis, reviewer: axis + '-reader', ...result})
+  return {call, report, range, git, edit, commit, head, id, base}
+}
+
+const clean = {status: 'complete', summary: 'No findings.', findings: []}
+const combined = {level: 'Lightweight', reason: 'Only this screen reads the hint.',
+  sections: {Issue: clean, Standards: clean, Bug: clean}}
+
+test('Lightweight requires a complete, independent classification of this pass and range', () => {
+  const {call, report} = fixture()
+  const valid = report('Combined', combined)
+  for (const invalid of [
+    {reviewer: 'author'}, {range: 'previous'}, {id: 'replayed'}, {level: ''},
+    {sections: {Issue: clean, Standards: clean}},
+    {sections: {...combined.sections, Issue: {...clean, status: 'incomplete'}}}
+  ]) call('combined', {...valid, ...invalid}, 3)
+  assert.equal(call('combined', valid), 'Lightweight')
+  call('combined', valid, 3)
+})

@@ -47,3 +47,5 @@ head=$(git rev-parse HEAD)
 reject begin
 reject bash "$script" --begin-round "$head" --extra-rounds 1
 echo "review reservation: passed."
+cd "$work"
+REVIEW_BASH="$BASH" node --test "$here/review-pass.test"
