@@ -146,6 +146,8 @@ function classify(pass, report) {
   for (const axis of axes) {
     if (pass.standalone && !Object.hasOwn(report.sections, axis) &&
       (axis === 'Bug' || axis === 'Issue' && pass.issue === '-')) continue
+    requireThat(only(report.sections[axis], ['status', 'summary', 'scope', 'refusal', 'findings']),
+      'expected one ' + axis + ' section under the combined identity.')
     section(report.sections[axis], axis)
   }
   return report.level === 'Lightweight' ? 'Lightweight' : 'Comprehensive'
