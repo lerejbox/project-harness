@@ -243,6 +243,27 @@ case "$OSTYPE" in
     fail "setup does not identify the Git Bash executable" ;;
 esac
 
+# A release needs the Git options used by independent door review.
+(
+  set -e
+  git() {
+    if [[ " $* " = *" --no-lazy-fetch "* ]]; then
+      echo 'unknown option: --no-lazy-fetch' >&2
+      return 129
+    fi
+    command git "$@"
+  }
+  export -f git
+  : > "$GH_LOG"
+  if new_project oldgit --required-checks no --dependabot no >"$work/old-git"; then exit 1; fi
+  grep -Fq -- '--no-lazy-fetch' "$work/old-git"
+  grep -Fiq 'update Git' "$work/old-git"
+  test ! -e "$work/oldgit/AGENTS.md"
+  test -z "$(git -C "$work/oldgit" ls-remote origin)"
+  if grep -Eq 'label create|dispatches' "$GH_LOG"; then exit 1; fi
+)
+[ "$?" = 0 ] || fail "setup did not stop before installation on unsupported Git"
+
 # The clone can change while setup collects choices and checks prerequisites.
 git init -q --bare "$GH_REMOTES/other.git" || exit 1
 for change in ignored unrelated branch origin; do
