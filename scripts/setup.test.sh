@@ -25,6 +25,8 @@ check_release_help() {
     [[ "$help" == *"$option"* ]] || fail "setup --help omits $option"
   done
   [[ "$help" == *"--auto-merge no"* ]] || fail "setup --help must show the supported release setting --auto-merge no"
+  [[ "$help" == *"Standards and Issue"* ]] || fail "setup --help must name the reviewers that --reviewer controls"
+  [[ "$help" != *"Fixed language presets use individual prompts"* ]] || fail "setup --help describes obsolete preset prompts"
   local example
   example=$(cat <<'EXAMPLE'
   installer=$(mktemp) &&
@@ -237,6 +239,16 @@ new_project() { # name, then any extra flags
 }
 
 check_release_help
+# Supplying every supported choice needs no answer about automatic merging.
+empty_clone manualmerge
+out=$(cd "$work/manualmerge" && bash "$setup" --new --release v9.8.7 --name Demo --description Demo \
+  --language other --agents codex --skills none --reviewer codex=sample:high --one-way-doors none \
+  --pre-commit no --dependabot no --required-checks no </dev/null 2>&1) ||
+  fail "scripted release expected an extra choice: $out"
+[[ "$out" != *"Merge two-way-door"* ]] || fail "release setup offered unsupported automatic merging"
+grep -Fxq 'codex=sample:high' "$work/manualmerge/.github/reviewer-settings" ||
+  fail "explicit reviewer choice was lost"
+
 # Windows instructions must name this installation, even when plain bash opens WSL.
 case "$OSTYPE" in
   msys*) bash "$setup" --help | grep -Fq "$(cygpath -am /)/bin/bash.exe" ||
