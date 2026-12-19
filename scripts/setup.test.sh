@@ -115,6 +115,22 @@ case "$1" in
     exit "${GH_STUB_AUTH:-0}" ;;
   repo) exit 99 ;;
   label)
+    if [ "$2 $3" = "create feature" ]; then
+      remote="$GH_REMOTES/$(basename "$PWD").git"
+      case "${GH_STUB_CHANGE:-}" in
+        other-before)
+          git -C "$remote" fetch -q --no-tags "$HARNESS_TEMPLATE_DIR" HEAD:refs/heads/other &&
+            git -C "$remote" symbolic-ref HEAD refs/heads/other || exit 1 ;;
+        other-during)
+          mkdir -p "$remote/hooks" || exit 1
+          cat > "$remote/hooks/post-receive" <<'HOOK' || exit 1
+#!/usr/bin/env bash
+read -r old new ref
+git update-ref refs/heads/other "$new" && git symbolic-ref HEAD refs/heads/other
+HOOK
+          chmod +x "$remote/hooks/post-receive" || exit 1 ;;
+      esac
+    fi
     if [ "${GH_STUB_CHANGE:-}" = late ]; then echo mine > .github/private.txt; fi
     if [ "${GH_STUB_CHANGE:-}" = after-labels ] && [ "$2 $3" = "create two-way-door" ]; then
       git symbolic-ref HEAD refs/heads/moved || exit 1
@@ -266,6 +282,25 @@ out=$(GH_STUB_EDIT=scripts/check new_project planedit --required-checks no --dep
 grep -Fxq '# local edit' "$work/planedit/scripts/check" && grep -Fq 'Nothing was pushed' <<< "$out" &&
   [ -z "$(git -C "$work/planedit" ls-remote origin)" ] && ! grep -q dispatches "$GH_LOG" ||
   fail "a late edit to scripts/check reached the first push or lacked a diagnosis"
+
+# A second writer can initialize another default branch before or during the push.
+for change in other-before other-during; do
+  : > "$GH_LOG"
+  remote="$GH_REMOTES/$change.git"
+  out=$(GH_STUB_CHANGE="$change" new_project "$change" --required-checks no --dependabot no) &&
+    fail "reported success after origin changed ($change)"
+  [ "$(git -C "$remote" symbolic-ref HEAD)" = refs/heads/other ] &&
+    git -C "$remote" rev-parse --verify --quiet refs/heads/other >/dev/null &&
+    ! git -C "$work/$change" symbolic-ref -q refs/remotes/origin/HEAD &&
+    ! grep -q dispatches "$GH_LOG" || fail "lost or misreported the other default branch ($change)"
+  if [ "$change" = other-before ]; then
+    ! git -C "$remote" rev-parse --verify --quiet refs/heads/main >/dev/null &&
+      grep -Fq 'Nothing was pushed' <<< "$out" || fail "pushed into an initialized origin"
+  else
+    [ "$(git -C "$remote" rev-parse refs/heads/main)" = "$(git -C "$work/$change" rev-parse HEAD)" ] &&
+      grep -Fq 'Check has not been dispatched' <<< "$out" || fail "missing recovery guidance after the push"
+  fi
+done
 
 # Installation, adoption and verification are mutually exclusive, regardless of order.
 for first in --verify --existing --new; do
