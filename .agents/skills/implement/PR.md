@@ -13,12 +13,13 @@ Use this template for writing the PR body:
   **After:** <screenshot/output/passing test run>
 - **Review level** — Give the level, impact and rollback reasoning, local checks and results. Include the combined reviewer’s verdict and reason when applicable. Explain any escalation.
 - **Bug review** — List each completed Bug result separately. For a complete Bug section in a combined report, give the reviewer and finding count even if another section was skipped. For a completed separate review, copy the last line of `scripts/bug-review`. Put wholly or partly refused Bug results under Reviews skipped.
-- **Reviewed range:** group reports and skips from [standards-review step 6](../standards-review/SKILL.md#6-aggregate) by their full reviewed range. Name each reviewer.
-- **Reviews skipped:** include each complete [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) skip record for the current range and any retained findings. Use step 6’s separate list for unverified findings. Label earlier skips historical and keep them outside Evidence.
-- **Check and Harness:** mark both pending when either endpoint of the reviewed range changes. Replace pending with the verified results and run links for that range. Keep superseded results outside Evidence with their original range.
+- **Reviewed range** — Give the full original base and head from [standards-review step 6](../standards-review/SKILL.md#6-aggregate) and name each reviewer. Keep their reports on that range.
+- **Tested repairs** — If repaired, show the reviewed head through the final head separately. State that the repairs received tests without a second AI review. Map each finding to its reproduction, test and fix commits, regression and integration results and mechanical checks.
+- **Reviews skipped:** include each complete [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) skip record for the reviewed range and any retained findings. Use step 6’s separate list for unverified findings.
+- **Check and Harness** — Name the final head. Replace pending with verified results and run links for that head only.
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
-- **Decided along the way:** <each unfixed finding with its rating, reason and any related issue, each merge conflict and its resolution, and any approved review extension and total. Omit only when none apply.>
+- **Decided along the way:** <each unfixed finding with its rating, reason and any related issue, plus each merge conflict and its resolution. Omit only when none apply.>
 
 ## Merge Danger
 
