@@ -65,7 +65,7 @@ Read the full pinned diff on every revision. Trace callers and consumers. Record
 - **Lightweight** requires proof that the effects are contained, reversible and nonsensitive, with shared behaviour and contracts preserved. Focused checks must demonstrate the change and its boundary.
 - **Comprehensive** is mandatory for critical changes such as permissions, persistent data migrations or shared release gates, and whenever Lightweight eligibility is uncertain or unmet. Use broader integration checks across affected boundaries, including failure and recovery where relevant.
 
-**Local checks.** At Finish record the checks for the chosen level and the results on this range. Resolve regressions before reservation. A new failure during escalation, an unavailable check or an inconclusive result stops Finish. In standalone reviews use available proof and report gaps.
+**Local checks.** At Finish record the checks for the chosen level and the results on this range. For a regression before reservation follow [Finish](../implement/SKILL.md#finish). A new failure during escalation, an unavailable check or an inconclusive result stops Finish. In standalone reviews use available proof and report gaps.
 
 #### Reserve and schedule
 

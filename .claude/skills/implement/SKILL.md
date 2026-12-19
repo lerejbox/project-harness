@@ -25,7 +25,9 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
 ## Finish
 
-**Blocked path.** Stop on any failed step, uncertain coverage, required work outside the plan or any required finding left after the submission. Keep unpublished edits local and keep or convert an existing PR to draft. Report the reason, evidence and outstanding work to the user. Preserve prior CI and review stops. Report-only findings alone permit delivery.
+**Before reservation**, if a local test exposes a reproducible regression in this change, return to Build. After fixing it start Finish at step 1 with a fresh range, impact assessment and local checks.
+
+**Blocked path.** Otherwise stop on any failed step, uncertain coverage, required work outside the plan or any required finding left after the submission. Keep unpublished edits local and keep or convert an existing PR to draft. Report the reason, evidence and outstanding work to the user. Preserve prior CI and review stops. Report-only findings alone permit delivery.
 
 1. Record the intended PR base branch as `<base>`. Use the default branch unless the PR targets a parent branch. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
 2. Follow [standards-review](../standards-review/SKILL.md) with `origin/<base>` as the fixed point and the originating issue. As implementer choose the level and finish its local checks before reserving the independent pass. Both levels require the same approvals and CI.
