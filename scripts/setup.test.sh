@@ -257,6 +257,7 @@ empty_clone onboarding
   [ "$(git symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main ]
   [ -z "$(git status --porcelain)" ]
   test -f .github/harness-config.json
+  bash "$here/.github/retro.test.sh"
   for root in .agents .claude; do
     test -f "$root/skills/retro/SKILL.md"
     test ! -e "$root/skills/grill"
@@ -269,6 +270,26 @@ empty_clone onboarding
   [ "$(git rev-list --count HEAD)" = 1 ]
 )
 [ "$?" = 0 ] || { cat "$work/no-push" "$work/cancel" "$work/installed" 2>/dev/null; fail 'new project onboarding'; }
+empty_clone interrupted
+(
+  set -e
+  cd "$work/interrupted"
+  if printf '\n4\nyes\n' | GH_STUB_HEAD=wrong GH_STUB_RULESET=refused bash "$setup" --release v9.8.7 > "$work/problem" 2>&1; then exit 1; fi
+  grep -q -- '--resume' "$work/problem"
+  [ "$(git branch --show-current)" = main ]
+  [ -z "$(git ls-remote origin refs/heads/dev)" ]
+  git branch dev
+  bash scripts/setup --resume
+  [ "$(git branch --show-current)" = dev ]
+  node -e 'const c=require("./.github/harness-config.json"); if(c.commitHook || c.protectMain) process.exit(1)'
+  [ "$(git config --get core.hooksPath)" = .githooks ]
+  SCAN_EXIT=1 bash .githooks/pre-commit
+  git commit -q --allow-empty -m independent
+  tip=$(git rev-parse HEAD)
+  if bash scripts/setup --resume; then exit 1; fi
+  [ "$(git rev-parse dev)" = "$tip" ]
+)
+[ "$?" = 0 ] || { cat "$work/problem"; fail 'resume after interrupted first Check'; }
 if [ "${1:-}" = --onboarding ]; then exit "$failures"; fi
 # Supplying every supported choice needs no answer about automatic merging.
 empty_clone manualmerge
