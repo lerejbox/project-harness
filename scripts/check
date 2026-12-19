@@ -16,7 +16,7 @@ if [ -f AGENTS.md ]; then
 fi
 
 # Reserve these names for the harness. Each agent can have other skills of its own.
-for name in grill implement maintain retro standards-review writing-for-agents; do
+for name in fast-path grill implement maintain release retro standards-review writing-for-agents; do
   source_dir=".agents/skills/$name"
   copy_dir=".claude/skills/$name"
   if [ ! -f "$source_dir/SKILL.md" ]; then
