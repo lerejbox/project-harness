@@ -405,21 +405,34 @@ test('A standalone reader without an issue or Bug brief can report Standards but
   assert.match(repo.call('publish', null, 3), /standalone/)
 })
 
+function rejectSecondLaunch(repo, head, name) {
+  const cwd = repo.git('rev-parse', '--show-toplevel')
+  repo.git('switch', '-qc', name)
+  const result = spawnSync(process.execPath, [gate, 'bug', '', head, repo.base, 'codex'], {cwd})
+  assert.equal(result.status, 3, result.stderr.toString())
+  repo.git('switch', '-q', 'change')
+}
+
 test('Changing branches cannot reserve the reviewed head or the repair again', () => {
   const repo = startRepair()
-  const repeat = (head, name) => {
-    const cwd = repo.git('rev-parse', '--show-toplevel')
-    repo.git('switch', '-qc', name)
-    const result = spawnSync(process.execPath, [gate, 'bug', '', head, repo.base, 'codex'], {cwd})
-    assert.equal(result.status, 3, result.stderr.toString())
-    repo.git('switch', '-q', 'change')
-  }
-  repeat(repo.head, 'other')
+  rejectSecondLaunch(repo, repo.head, 'other')
   regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
   const final = repo.commit('fix', 'green')
   repo.call('seal', proofOfRepair, 0, final)
-  repeat(final, 'other-repair')
+  rejectSecondLaunch(repo, final, 'other-repair')
+})
+
+test('Even a failed green commit is spent before another branch can review it', () => {
+  const repo = startRepair()
+  regression(repo)
+  const red = repo.git('rev-parse', 'HEAD')
+  repo.edit('app', 'module.exports = "wrong"\n')
+  const bad = repo.commit('failed repair')
+  assert.match(repo.call('test', null, 3, 'green', 'node', 'app.test.js'), /unexpected green/)
+  rejectSecondLaunch(repo, bad, 'failed-again')
+  repo.git('switch', '-qc', 'prior-test', red)
+  rejectSecondLaunch(repo, red, 'test-again')
 })
 
 test('Regression paths cannot name production files or overlap a planned repair', () => {
