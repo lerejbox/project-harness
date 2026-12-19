@@ -248,20 +248,38 @@ function history(pass, final, fixes) {
   const source = new Set(fixes.map(fix => fix.file))
   const tests = new Set(fixes.flatMap(fix => fix.tests))
   let previous = pass.head
+  let regression
   for (const entry of git('rev-list', '--reverse', '--parents', pass.head + '..' + final).split('\n')) {
     const [commit, ...parents] = entry.split(' ')
     requireThat(parents.length === 1 && parents[0] === previous &&
       git('log', '-1', '--format=%s', commit).endsWith('(#' + pass.issue + ')'), 'outside repair history.')
     const changes = git(...diff, '--raw', '-z', previous, commit, '--').split('\0')
     requireThat(changes.length > 1, 'empty repair commit.')
+    const changed = new Set()
     for (let i = 0; i < changes.length - 1; i += 2) {
       const [before, after] = changes[i].slice(1).split(' ')
       const file = changes[i + 1]
+      changed.add(file)
       requireThat((source.has(file) || tests.has(file)) && ['100644', '100755'].includes(after) &&
         (before === after || before === '000000' && tests.has(file)), 'outside repair scope: ' + file)
     }
+    if (!regression) {
+      for (const file of changed) {
+        const stat = git(...diff, '--numstat', previous, commit, '--', ':(literal)' + file)
+        requireThat(tests.has(file) && !source.has(file) && /^[1-9]\d*\t0\t/.test(stat),
+          'expected test-first additions in the named regression paths.')
+      }
+      regression = changed
+    } else {
+      for (const file of changed) {
+        requireThat(fixes.some(fix => fix.file === file && fix.tests.some(test => regression.has(test))),
+          'expected a test-first repair for ' + file)
+      }
+      regression = undefined
+    }
     previous = commit
   }
+  requireThat(!regression, 'unfinished test-first cycle.')
 }
 
 function seal(id, final, proof) {
