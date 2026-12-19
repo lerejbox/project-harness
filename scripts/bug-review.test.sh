@@ -176,12 +176,17 @@ chmod +x "$work"/claude/claude "$work"/codex/codex "$work"/timer/sleep
 export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
 
 # expect <agents installed: claude, codex, "claude codex" or none> <exit: 0 or nonzero> <STUB> <text the output must contain> [options before the fixed point]
+revision() {
+  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
+}
+
 scenario=0
 expect() {
   # Each client response is a separate review unless testing a reservation.
   if [ -z "${BUG_REVIEW_PASS:-}" ]; then
     scenario=$((scenario + 1))
     git -C "$repo" switch -qc "example-$scenario" || exit 1
+    revision "example-$scenario"
   fi
   local agents=$1 want=$2 stub=$3 text=$4 path="$work/timer:$bare_path" agent out status
   shift 4
@@ -252,8 +257,8 @@ expect claude nonzero error 'claude exited 1'
 expect claude nonzero error '{"type":"result","is_error":true,"result":"Review unavailable"}'
 
 base=$(git -C "$repo" rev-parse main) || exit 1
-tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 expect claude 0 none 'no findings'
+tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 # A multiline prompt and JSON schema are each one argument.
 node -e '
   const assert = require("node:assert/strict")
@@ -293,6 +298,7 @@ expect codex nonzero error '{"status":"incomplete","reason":"Output interrupted'
 # A fresh, read-only session with no user config, connectors, sub-agents, memories or browser, and nothing asked.
 rm -f "$work/args.codex"
 expect codex 0 none 'no findings'
+tip=$(git -C "$repo" rev-parse HEAD) || exit 1
 want='exec
 --ephemeral
 --ignore-user-config
@@ -412,9 +418,6 @@ for agent in claude codex; do
   expect "$agent" 0 existing 'app.py:1 — pre_existing — I cannot access my profile.'
 done
 
-revision() {
-  git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
-}
 
 docs=$(cat "$(dirname "$script")/../.github/bug-review-62.txt") || exit 1
 three=$(cat "$(dirname "$script")/../.github/bug-review-63.txt") || exit 1

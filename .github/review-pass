@@ -52,6 +52,7 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
   const record = {id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
   fs.mkdirSync(dir, {mode: 0o700})
   if (issue !== '-') write(path.join(common, 'review-issue-' + issue), record)
+  write(path.join(common, 'review-head-' + head), {id, head})
   write(path.join(dir, 'reservation'), record)
   return id
 }
@@ -70,9 +71,10 @@ function reservation(id, head) {
     const original = read(path.join(common, 'review-issue-' + pass.issue))
     requireThat(JSON.stringify(original) === JSON.stringify(pass), 'issue reservation mismatch.')
   }
+  requireThat(read(path.join(common, 'review-head-' + pass.head)).id === id, 'missing original reservation.')
   const start = pin(head ?? pass.head, pass.base, pass.ref)
   requireThat(pass.range === start + '..' + pass.head, 'different merge base.')
-  return {...pass, dir}
+  return {...pass, common, dir}
 }
 
 function launchBug(id, head, base, provider) {
@@ -344,6 +346,7 @@ function seal(id, final, proof) {
   requireThat(plan.fixes.length && final !== pass.head, 'no repair to submit.')
   const attempt = {id, final, plan, proof}
   write(path.join(pass.dir, 'attempt'), attempt)
+  write(path.join(pass.common, 'review-head-' + final), {id, head: final})
   requireThat(text(proof.regression) && text(proof.integration) &&
     Object.keys(proof.resolved).length === plan.fixes.length && plan.fixes.every(fix => text(proof.resolved[fix.key])),
     'missing regression, integration or resolution evidence.')
@@ -361,6 +364,7 @@ function publication(id, checking = false) {
   requireThat(checking || !fs.existsSync(path.join(pass.dir, 'initial')), 'already submitted to CI.')
   const plan = loadPlan(pass)
   if (plan.fixes.length) {
+    requireThat(read(path.join(pass.common, 'review-head-' + final)).id === id, 'missing repair record.')
     const tested = read(path.join(pass.dir, 'tested'))
     const attempt = read(path.join(pass.dir, 'attempt'))
     requireThat(tested.id === id && tested.final === final && JSON.stringify(attempt) === JSON.stringify(tested) &&
