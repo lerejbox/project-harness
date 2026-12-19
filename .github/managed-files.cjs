@@ -6,6 +6,31 @@ const { randomUUID } = require('node:crypto')
 function managedFiles(dir,journal) {
   const target = file => path.join(dir,file)
   const updated = []
+  function remember(change) {
+    if (journal) fs.appendFileSync(journal,JSON.stringify(change)+'\n')
+    updated.push(change)
+  }
+  const identity=info=>info && [info.dev,info.ino].join(':')
+  const directory=file=>identity(fs.lstatSync(file,{throwIfNoEntry:false,bigint:true}))
+  // Package clients can empty an environment before failing. Keep the owned
+  // directory intact and run the client at the final path in a fresh directory.
+  function reserve(folder,owned,storage) {
+    const dest=target(folder)
+    const backup=path.join(storage,'previous-'+folder)
+    const next=fs.mkdtempSync(path.join(storage,'next-'))
+    if (directory(dest)!==identity(owned)) throw Error('Review changes to '+folder)
+    remember([folder,{backup,id:directory(next)},identity(owned)])
+    fs.renameSync(dest,backup)
+    fs.renameSync(next,dest)
+  }
+  function restore(folder,{backup,id},original) {
+    const dest=target(folder)
+    const current=directory(dest)
+    if (current===original) return
+    if (directory(backup)!==original || (current && current!==id)) throw Error('Changed environment')
+    if (current) fs.renameSync(dest,backup+'.partial')
+    fs.renameSync(backup,dest)
+  }
   function read(file) {
     const info=fs.lstatSync(target(file),{throwIfNoEntry:false})
     if (!info) return null
@@ -33,15 +58,13 @@ function managedFiles(dir,journal) {
       if (before===after) return
       // The installer can fail after this process returns. Record both versions
       // before publishing so recovery never overwrites a later edit.
-      const change=[file,after,before]
-      if (record && journal) fs.appendFileSync(journal,JSON.stringify(change)+'\n')
+      if (record) remember([file,after,before])
       if (after===null) fs.unlinkSync(dest)
       else if (before===null) fs.linkSync(tmp,dest) // create without clobbering a late arrival
       else {
         fs.renameSync(tmp,dest)
         staged=false
       }
-      if (record) updated.push(change)
     } finally {
       if (staged) fs.rmSync(tmp,{force:true})
     }
@@ -49,13 +72,15 @@ function managedFiles(dir,journal) {
   function rollback(error,changes=updated) {
     const skipped=[]
     for (const [file,written,original] of changes.reverse()) {
-      try { if (read(file)!==original) replace(file,written,original,false) }
-      catch { skipped.push(file) }
+      try {
+        if (written?.backup) restore(file,written,original)
+        else if (read(file)!==original) replace(file,written,original,false)
+      } catch { skipped.push(written?.backup || file) }
     }
     if (skipped.length) throw Error((error ? error.message+' ' : '')+'Review files left in place after rollback: '+skipped.join(', '))
     if (error) throw error
   }
-  return {target,read,replace,rollback}
+  return {target,read,replace,reserve,rollback}
 }
 module.exports = {managedFiles}
 

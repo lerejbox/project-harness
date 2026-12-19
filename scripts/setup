@@ -244,8 +244,12 @@ capability_report() {
 
 report_setup() {
   local status=$1
-  if [ "$status" != 0 ] && [ -n "$setup_journal" ]; then
-    publish_edits --rollback || say "Review git status and preserve your edits before retrying." >&2
+  if [ -n "$setup_journal" ]; then
+    if [ "$status" = 0 ] || publish_edits --rollback; then
+      rm -rf "${setup_journal%/*}" || say "Remove the temporary setup files in ${setup_journal%/*}." >&2
+    else
+      say "Review git status and the saved originals in ${setup_journal%/*} before retrying." >&2
+    fi
   fi
   if [ "$capabilities" = yes ]; then
     capability_report "$status" "${capability_header[@]}" >&3 || status=1
@@ -1699,7 +1703,11 @@ reconfigure() {
   check_language_prerequisites
   if [ -n "$release" ]; then
     plan_reviewers
-    setup_journal="$template_dir/.git/setup-changes"
+    # Keep previous environments on the project's volume and outside its worktree.
+    local git_dir saved
+    git_dir=$(git rev-parse --absolute-git-dir) && saved=$(mktemp -d "$git_dir/setup-XXXXXX") ||
+      die "Cannot reserve space for setup recovery."
+    setup_journal="$saved/changes"
     : > "$setup_journal" || die "Cannot record setup changes."
   fi
   before=$(worktree_tree)

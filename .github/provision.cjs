@@ -272,7 +272,7 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
   const offline=allowDownloads ? [] : ['--offline']
   const selected = plan(choices)
   const files = {[policy]:json(choices)}
-  const {previous,target,read,replace,rollback,old}=loadManaged(dir,run,journal)
+  const {previous,target,read,replace,reserve,rollback,old}=loadManaged(dir,run,journal)
   const expected=new Map(wiring.map(file=>[file,read(file)]))
   const saved=JSON.parse(previous.get(receipt)??'{}')
   // Package names and environment ownership outlive edits to the display name.
@@ -337,6 +337,8 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
     throw Error('Cannot run '+tool+' '+args[0]+'. '+hint)
   }
   const work = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'prepare-'))
+  const storage=journal ? path.dirname(journal) : work
+  let keepWork=false
   function lock(manifest,file,tool,...args) {
     if (previous.get(manifest)===files[manifest]) {
       files[file]=previous.get(file)
@@ -423,8 +425,9 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
         const owned=checkOwner(environment)
         // Reserve the directory before the package client starts. A successful
         // command alone cannot establish which directory it wrote.
-        if (!owned) fs.mkdirSync(target(folder))
-        const before=owned??directory(folder)
+        if (owned) reserve(folder,owned,storage)
+        else fs.mkdirSync(target(folder))
+        const before=directory(folder)
         if (!before?.isDirectory()) throw Error('Review the '+folder+' environment.')
         try {
           command(dir,...args)
@@ -455,10 +458,14 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
       replace(policy,previous.get(policy)??null,files[policy])
       replace(receipt,previous.get(receipt)??null,files[receipt])
     } catch (error) {
-      rollback(error)
+      try { rollback(error) }
+      catch (failure) {
+        keepWork=!journal && failure!==error && fs.readdirSync(work).some(file=>file.startsWith('previous-'))
+        throw failure
+      }
     }
   } finally {
-    fs.rmSync(work,{recursive:true,force:true})
+    if (!keepWork) fs.rmSync(work,{recursive:true,force:true})
   }
 }
 module.exports = {provision}
