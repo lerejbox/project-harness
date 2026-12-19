@@ -9,39 +9,41 @@ trap 'rm -rf "$work"' EXIT
 git init -q -b main "$work/repo"
 cd "$work/repo"
 
-revision() {
-  git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m change
-  head=$(git rev-parse HEAD)
+commit() {
+  git -c user.name=t -c user.email=t@example.com commit -qm "$1 (#84)"
 }
 
+echo base > app
+git add app
+commit base
+base=$(git rev-parse HEAD)
+git remote add origin "$work/repo"
+git fetch -q origin main
+git switch -qc feature
+echo change > app
+git add app
+commit change
+head=$(git rev-parse HEAD)
+
+# Same repository, same issue, one reservation even across linked worktrees.
 begin() {
-  local expected=$1 status=0 out
-  shift
-  out=$(bash "$script" --begin-round "$head" "$@" 2>&1) || status=$?
-  if [ "$status" -ne "$expected" ] || [[ $out != *"$message"* ]]; then
-    echo "FAIL: expected exit $expected and '$message', got $status and '$out'" >&2
-    exit 1
-  fi
+  bash "$script" --begin-round "$head" "$base" origin/main 84 codex Comprehensive author
 }
 
-for n in 1 2 3 4; do
-  revision
-  message="round $n of 4"
-  begin 0
-  # Standalone reviews cover committed work even when unrelated edits remain.
-  printf '%s\n' "$n" > pending.txt
-  begin 0
-done
-revision
-message="review limit reached"
-begin 3
-
-# Replaying approval for one extra round must not grant a second one.
-message="round 5 of 5"
-begin 0 --extra-rounds 1
-begin 0
-revision
-message="review limit reached"
-begin 3 --extra-rounds 1
-begin 3
-echo "review rounds: passed."
+pass=$(begin)
+[[ "$pass" =~ ^[0-9a-f]{32}$ ]] || { echo "expected one review ID, got $pass"; exit 1; }
+reject() {
+  local status=0 out
+  out=$("$@" 2>&1) || status=$?
+  [ "$status" -eq 3 ] || { echo "expected review stop, got $status: $out"; exit 1; }
+}
+reject begin
+git worktree add -q -b another "$work/linked" HEAD
+(cd "$work/linked" && reject begin)
+echo later >> app
+git add app
+commit later
+head=$(git rev-parse HEAD)
+reject begin
+reject bash "$script" --begin-round "$head" --extra-rounds 1
+echo "review reservation: passed."
