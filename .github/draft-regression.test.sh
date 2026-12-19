@@ -16,3 +16,29 @@ if git -C "$work/repo" rev-parse --verify HEAD 2>/dev/null; then
   echo 'Draft tests committed into the calling repository' >&2
   exit 1
 fi
+
+check_creation() {
+  node - "$work/repo" "$1" <<'JS'
+const {run} = require('./.github/issue-drafts.cjs')
+const fs = require('node:fs')
+const path = require('node:path')
+const assert = require('node:assert/strict')
+const [, , cwd, label] = process.argv
+const dir = path.join(cwd, '.git', 'issue-drafts')
+fs.mkdirSync(dir, {recursive:true})
+fs.writeFileSync(path.join(dir, 'task.md'), 'Unique\n\nBody')
+const pin = run(['list'], null, cwd).split(' ').pop()
+const url = 'https://github.com/acme/tool/issues/2000'
+const issues = Array.from({length:1000}, (_, i) => ({title:'Other ' + i}))
+const result = run(['publish', 'task', pin, 'acme/tool', 'new', label], args => {
+  if (args[1] === 'list') return JSON.stringify(issues.slice(0, Number(args[args.indexOf('--limit') + 1])))
+  if (args[1] === 'create') {
+    assert.equal(args[args.indexOf('--label') + 1], label)
+    return url
+  }
+  return JSON.stringify({url, state:'OPEN', title:'Unique', body:'Body'})
+}, cwd)
+assert.equal(result, url)
+JS
+}
+check_creation feature
