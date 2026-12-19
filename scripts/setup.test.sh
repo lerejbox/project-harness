@@ -1451,6 +1451,28 @@ grep -Eq 'One-way doors[[:space:]]+Keep docs/agents/one-way-doors\.md' <<< "$out
   fail "saved wizard did not show the door document it would keep: $out"
 cmp -s "$work/typed-original" "$typed_doors" || fail "saved wizard rewrote a hand-edited door"
 
+# Another writer can change the project description while confirmation is pending.
+(
+  set -e
+  cd "$work/typed"
+  confirm() {
+    for attempt in {1..200}; do
+      if grep -Fq 'yes to apply' "$work/confirm" 2>/dev/null; then
+        sed '3s/.*/Updated while reviewing choices./' AGENTS.md >"$work/edited" &&
+          cp "$work/edited" AGENTS.md || return 1
+        echo yes
+        return
+      fi
+      sleep 0.1
+    done
+    echo /quit
+  }
+  if confirm | bash scripts/setup >"$work/confirm" 2>&1; then exit 1; fi
+  grep -Fq 'AGENTS.md changed during setup' "$work/confirm"
+  grep -Fxq 'Updated while reviewing choices.' AGENTS.md
+)
+[ "$?" = 0 ] || fail "saved wizard did not stop and preserve a concurrent project description"
+
 # --- Rerunning setup to change a choice -------------------------------------------
 
 # Nothing to change: no files to review, and the ruleset setup added is not asked for again.
