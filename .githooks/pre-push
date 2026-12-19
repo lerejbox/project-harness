@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -eu
+# Scripted setup can copy this hook before its first push to a new project.
+official='^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)lerejbox/project-harness(\.git)?/?$'
+shopt -s nocasematch
+if ! [[ "${2:-}" =~ $official || "$(git remote get-url origin 2>/dev/null)" =~ $official ]]; then
+  exit 0
+fi
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = refs/heads/main ]; then
+    echo "Push to dev and open a dev to main pull request." >&2
+    exit 1
+  fi
+done
