@@ -3,7 +3,17 @@ const schema = require('./review-declaration.json')
 const [source, reviewer, paths, agent, pass] = process.argv.slice(2)
 const raw = readFileSync(source)
 
+const {recordBug} = require('./review-pass')
+
+// A provider can decline before emitting a declaration. Preserve the full
+// reply for exact matching to a coordinator-confirmed skip. It cannot pass.
+function undeclared(answer) {
+  if (typeof answer !== 'string' || !answer.trim() || '[{'.includes(answer.trimStart()[0])) return
+  recordBug(pass, agent, reviewer, {status: 'incomplete', reason: answer.trimEnd(), findings: []})
+}
+
 function reject(message) {
+  console.error('Reviewer: ' + reviewer)
   console.error('bug-review: ' + message)
   process.stderr.write(raw)
   console.error()
@@ -30,15 +40,16 @@ function report() {
   try {
     review = require('./review-json')(raw)
   } catch {
+    if (agent === 'codex' && require('node:buffer').isUtf8(raw)) undeclared(raw.toString('utf8'))
     return reject('format error. Expected a JSON declaration with unique keys.')
   }
   if (agent === 'claude') {
     if (review?.type !== 'result' || review.is_error !== false || review.subtype !== 'success' ||
         Object.hasOwn(review, 'local_command')) return reject('Claude Code returned a failed result.')
+    if (!Object.hasOwn(review, 'structured_output')) undeclared(review.result)
     review = review.structured_output
   }
   if (!valid(review, schema)) return reject('format error. Invalid review declaration.')
-  const {recordBug} = require('./review-pass')
   if (review.status !== 'complete') {
     recordBug(pass, agent, reviewer, review)
     return reject('incomplete review. ' + review.reason)
