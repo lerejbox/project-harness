@@ -45,9 +45,9 @@ export REPLY="$work/reply.cjs"
 cat > "$REPLY" <<'JS' || exit 1
 const { STUB } = process.env
 const review = {status:'complete', reason:'Reviewed app.py. No findings.', reviewed_files:['app.py'], findings:[]}
-function finding(description, severity='important', file='app.py', line=1) {
+function finding(description, severity='important', file='app.py', line=1, endLine=line) {
   review.reason = 'Reviewed app.py.'
-  review.findings.push({file, line, severity, description})
+  review.findings.push({file, line, endLine, severity, description})
 }
 switch (STUB) {
   case 'docs':
@@ -61,11 +61,13 @@ switch (STUB) {
     review.reviewed_files = ['README.md', 'app.py']
     review.reason = process.env.REVIEW_TEXT
     break
+  case 'range': finding('Saved twice.', 'important', 'app.py', 1, 2); break
+  case 'reverse': finding('Bad range.', 'important', 'app.py', 2, 1); break
   case 'missing': review.reviewed_files = ['App.py']; break
   case 'scope': review.reviewed_files = ['app.py','REVIEW.md']; break
   case 'quoted': finding('mishandles REVIEW.md was not followed: notices.'); break
   case 'listed': finding('open C:\\new.txt, not C:\\n.', 'nit'); break
-  case 'findings': finding('x is never "read".'); finding('name x better.', 'nit'); break
+  case 'findings': finding('x is never "read".'); finding('name x better.', 'nit', 'app.py', 1, 2); break
   case 'spaced': finding('missing guard.', 'important', 'src/My File.ts'); break
   case 'blank': finding(' '); break
   case 'severity': finding('Invalid severity.', 'minor'); break
@@ -226,12 +228,17 @@ check_schema() {
     const report = fields(schema, {status:"string", reason:"string", reviewed_files:"array", findings:"array"})
     assert.deepEqual(new Set(report.status.enum), new Set(["complete", "incomplete"]))
     assert.equal(report.reviewed_files.items.type, "string")
-    const item = fields(report.findings.items, {file:"string", line:"integer", severity:"string", description:"string"})
+    const item = fields(report.findings.items, {file:"string", line:"integer", endLine:"integer", severity:"string", description:"string"})
     assert.deepEqual(new Set(item.severity.enum), new Set(["important", "pre_existing", "nit"]))
   ' "$(dirname "$script")/../.github/review-declaration.json" || problem "wrong declaration schema for $1"
 }
 
 # --- Claude Code: direct review with the default branch scope -------------------------
+# Pass the reported line range to the repair plan without interpreting prose.
+for agent in claude codex; do
+  expect "$agent" 0 range 'app.py:1-2 — important — Saved twice.'
+  expect "$agent" nonzero reverse 'format error'
+done
 git -C "$repo" switch -q -c default main || exit 1
 echo 'CLAUDE-SCOPE-FROM-DEFAULT' > "$repo/REVIEW.md" || exit 1
 git -C "$repo" -c user.name=t -c user.email=t@example.com commit -qam scope || exit 1
@@ -520,6 +527,7 @@ node -e '
   assert.deepEqual(Object.keys(findings), ["Bug.1", "Bug.2"])
   assert.equal(findings["Bug.1"].description, "x is never \"read\".")
   assert.equal(findings["Bug.2"].severity, "nit")
+  assert.equal(findings["Bug.2"].endLine, 2)
 ' "$found" || problem "lost declared findings"
 no_launch() {
   local agent=$1 out
