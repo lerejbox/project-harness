@@ -471,3 +471,17 @@ test('An old Harness rerun or a run before the final evidence edit cannot clear 
     assert.match(repo.watch(pr, 3, 'pass', options), /evidence edit/)
   }
 })
+
+test('Amending a failed green commit cannot erase the attempt', () => {
+  const repo = startRepair()
+  regression(repo)
+  repo.edit('app', 'module.exports = "still wrong"\n')
+  repo.commit('failed repair')
+  assert.match(repo.call('test', null, 3, 'green', 'node', 'app.test.js'), /unexpected green/)
+  repo.edit('app', 'module.exports = "once"\n')
+  repo.git('add', 'app')
+  repo.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--amend', '--no-edit')
+  repo.call('test', null, 3, 'green', 'node', 'app.test.js')
+  repo.call('seal', proofOfRepair, 3, repo.git('rev-parse', 'HEAD'))
+  repo.call('publish', null, 3)
+})
