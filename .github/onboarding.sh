@@ -47,30 +47,11 @@ choose_project() {
 # Work only in the private release copy. Include moved skills in the manifest.
 prepare_project() {
   local index="$template_dir/.git/release-files"
-  printf 'source=%s\nrelease=%s\n' "$template_repo" "$release" > "$choices_file" || die "Cannot record the release."
   printf '%s\n' "$project_config" > .github/harness-config.json &&
-    node -e 'require("./.github/harness-settings.cjs").install()' || die "Cannot prepare optional skills."
-  add_line_to_section AGENTS.md "## Workflow" '- This project uses `dev` for everyday work. Base issue branches and pull requests on `dev`. Only promote `dev` to `main` by pull request.'
-  render_commit < .githooks/pre-commit > "$index.hook" &&
-    cat "$index.hook" > .githooks/pre-commit || die "Cannot wire commit checks."
-  render_push > .githooks/pre-push && chmod +x .githooks/pre-push || die "Cannot prepare the push guard."
-  record_skills "$index"
+    render_push > .githooks/pre-push &&
+    node .github/distribution.cjs "$index" "$release" "$(cat .github/harness-version)" "$template_repo" || die "Cannot prepare the project package."
 }
 
-render_commit() {
-  local line inserted=no
-  while IFS= read -r line; do
-    printf '%s\n' "$line"
-    [ "$line" = fail=0 ] || continue
-    inserted=yes
-    cat <<'HOOK'
-hook=$(node -p 'require("./.github/harness-settings.cjs").load().cfg.commitHook') || exit 1
-[ "$hook" = true ] || exit 0
-node .github/auto-checks.cjs commit || fail=1
-HOOK
-  done
-  [ "$inserted" = yes ]
-}
 render_push() {
   cat <<'HOOK'
 #!/usr/bin/env bash
@@ -81,22 +62,6 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 done
 HOOK
-}
-
-record_skills() {
-  local index=$1
-  (set -o pipefail
-   awk '{print $4}' "$index" | while read -r file; do
-     if [ ! -f "$file" ]; then
-       provider=${file%%/*}
-       moved=".github/disabled-skills/${provider#.}-${file#*/skills/}"
-       [ -f "$moved" ] || exit 1
-       printf '%s\t%s\n' "$file" "$moved"
-     fi
-   done > "$index.moves" &&
-   awk 'FILENAME == ARGV[1] {move[$1]=$2;next} $4 in move {print $1,$2,$3 "\t" move[$4];next} {print}' "$index.moves" "$index" > "$index.new" &&
-   printf '100755 - 0\t.githooks/pre-push\n' >> "$index.new" &&
-   mv "$index.new" "$index") || die "Cannot record the project files."
 }
 
 enable_protection() {
@@ -137,8 +102,8 @@ start_dev() {
 
 complete_project() {
   local sha=$1
-  recovery="After resolving the problem, run bash scripts/setup --resume."
-  activate_hooks
+  recovery="After resolving the problem, run bash .harness/scripts/setup --resume."
+  git config core.hooksPath .harness/hooks || die "Cannot enable project hooks."
   if [ "$(git config --local --get harness.checked)" != "$sha" ]; then
     first_check "$sha"
     git config --local harness.checked "$sha" || die "Cannot record first Check."
@@ -165,7 +130,7 @@ installed_command() {
       release=$(saved_choice release)
       [ "$(saved_choice source)" = "$template_repo" ] && [ -n "$release" ] || die "Check the recorded release."
       pre_commit=yes dependabot=no required_checks=no
-      node -e 'require("./.github/harness-settings.cjs").load()' || die "Invalid settings."
+      node -e 'require("./.harness/lib/harness-settings.cjs").load()' || die "Invalid settings."
       if [ "$1" = --verify ]; then verify; return; fi
       sha=$(git config --local --get harness.initial) || die "This clone has no setup to resume."
       [ "$(git rev-parse HEAD)" = "$sha" ] && [ "$(git ls-remote origin refs/heads/main)" = "$sha"$'\t'refs/heads/main ] &&

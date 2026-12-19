@@ -1239,13 +1239,13 @@ verify() {
   else
     fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   fi
+  local check=scripts/check
+  if [ -n "$project_config" ]; then
+    node .harness/package.cjs verify || die "Restore the installed release."
+    check=.harness/scripts/check
+  else
   for file in $(template_files); do
     if [ -n "$release" ]; then
-      if [ -n "$project_config" ] && [ "$file" = .githooks/pre-commit ]; then
-        render_commit < "$template_dir/$file" | cmp -s - "$file" || die "Restore the commit hook."
-        render_push | cmp -s - .githooks/pre-push || die "Restore the push guard."
-        continue
-      fi
       case "$file" in
         .agents/skills/*|.claude/skills/*)
           local skill=${file#*/skills/}
@@ -1293,6 +1293,7 @@ verify() {
   - $target lost these lines from the template:
 $lost"
   done
+  fi
   local available
   available=$(gh label list --limit 200 --json name --jq '.[].name' 2>/dev/null) ||
     die "Cannot list repository labels. Check Issues read access and retry --verify."
@@ -1300,7 +1301,7 @@ $lost"
     grep -qxF "$label" <<< "$available" || problems="$problems
   - The $label label is missing. Create it: gh label create $label --force"
   done
-  check_output=$(bash scripts/check "$@" 2>&1) || problems="$problems
+  check_output=$(bash "$check" "$@" 2>&1) || problems="$problems
   - bash scripts/check fails. Its failures are below; run it to see the output they refer to.
 $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
@@ -1319,6 +1320,8 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   installation_status=verified
   if [ "$pre_commit" = no ]; then
     hook_status=disabled
+  elif [ -n "$project_config" ] && [ "$(git config --get core.hooksPath)" = .harness/hooks ]; then
+    hook_status=verified
   elif [ "$(git config --get core.hooksPath)" = .githooks ] && [ -x .githooks/pre-commit ]; then
     hook_status=verified
   fi
@@ -1562,7 +1565,7 @@ install_release() {
   if [ -z "$project_config" ]; then
     activate_hooks
   else
-    node .github/auto-checks.cjs setup || die "Cannot prepare local checks. Nothing was pushed."
+    node .harness/lib/auto-checks.cjs setup || die "Cannot prepare local checks. Nothing was pushed."
   fi
   check_installation_files
   case "$language" in
@@ -1700,7 +1703,7 @@ start_new_project() {
   install_release
   stage_installation
   if [ -n "$project_config" ]; then
-    bash .githooks/pre-commit || die "Initial commit checks failed. Nothing was pushed."
+    bash .harness/hooks/pre-commit || die "Initial commit checks failed. Nothing was pushed."
   fi
   configure_repository
   check_installation_files
@@ -1910,7 +1913,7 @@ mode="" repo="" release="" name="" description="" language="" auto_merge="" one_
 case "${1:-}" in
   --protection-status|--enable-protection|--resume|--verify|"")
     if [ -f .github/harness-config.json ]; then
-      . .github/onboarding.sh || die "Restore the installed project setup files."
+      . .harness/lib/onboarding.sh || die "Restore the installed project setup files."
       installed_command "$@"
       exit $?
     fi ;;

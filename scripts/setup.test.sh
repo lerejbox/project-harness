@@ -261,13 +261,71 @@ empty_clone onboarding
   for root in .agents .claude; do
     test -f "$root/skills/retro/SKILL.md"
     test ! -e "$root/skills/grill"
-    test -f ".github/disabled-skills/${root#.}-grill/SKILL.md"
+    test -f ".harness/disabled-skills/${root#.}-grill/SKILL.md"
   done
-  test -x .githooks/pre-push
+  test -f .harness/manifest.json
+  test -x .harness/hooks/pre-push
+  test -f .harness/scripts/check
+  test ! -e scripts
+  test ! -e REVIEW.md
+  test -f .harness/reviewers/REVIEW.md
+  grep -Fq '../lib/review-pass' .harness/scripts/bug-review
+  grep -Fq '../lib/review-pass' .harness/scripts/wait-for-checks
+  grep -Fq 'run: bash .harness/scripts/check' .github/workflows/check.yml
+  test -f .harness/lib/review-pass
+  node .harness/lib/issue-drafts.cjs list
+  git clone -q . "$work/fresh"
+  (cd "$work/fresh" && node .harness/package.cjs verify && node .github/harness.cjs config show)
+  grep -Fq '.harness/guides/issue-tracker.md' AGENTS.md
+  node .github/harness.cjs config show
+  node .harness/package.cjs verify
+  for path in .agents/skills/implement/SKILL.md .harness/scripts/check .claude/skills/retro/SKILL.md; do
+    if printf '{"tool_name":"Edit","tool_input":{"file_path":"%s"}}' "$path" | node .github/run-hook; then exit 1; fi
+  done
+  printf '{"tool_name":"Edit","tool_input":{"file_path":"AGENTS.md"}}' | node .github/run-hook
   if printf '%s %s refs/heads/main %s\n' refs/heads/dev "$(git rev-parse HEAD)" "$(git rev-parse HEAD)" |
-    bash .githooks/pre-push; then exit 1; fi
-  bash scripts/setup --resume
+    bash .harness/hooks/pre-push; then exit 1; fi
+  bash .harness/scripts/setup --resume
   [ "$(git rev-list --count HEAD)" = 1 ]
+  mkdir -p docs/memory docs/adr
+  echo 'Project lesson' >> AGENTS.md
+  echo 'Project convention' >> CODING_STANDARDS.md
+  echo remember > docs/memory/example.md
+  echo decision > docs/adr/example.md
+  node -e 'const s=require("./.harness/lib/harness-settings.cjs");const {original,cfg}=s.load();cfg.skills.grill=true;s.save(original,cfg)'
+  git add -A && git commit -qm 'Project lessons and choices'
+  git -C "$template" checkout -q --detach v9.8.7
+  echo '# Updated' >> "$template/scripts/check"
+  echo 'Never import this' >> "$template/AGENTS.md"
+  echo 'Never import this' >> "$template/CODING_STANDARDS.md"
+  echo 'new support' > "$template/docs/agents/new-guide.md"
+  git -C "$template" add -A && git -C "$template" commit -qm release
+  git -C "$template" tag v9.8.8
+  git -C "$template" checkout -q main
+  node .github/harness.cjs update --check | grep -F 'v9.8.8'
+  [ -z "$(git status --porcelain)" ]
+  git checkout -qb 1-update
+  echo edit >> .harness/scripts/check
+  if node .github/harness.cjs update v9.8.8; then exit 1; fi
+  grep -q '^edit' .harness/scripts/check
+  git restore .harness/scripts/check
+  echo private > .harness/guides/new-guide.md
+  echo '.harness/guides/new-guide.md' >> .git/info/exclude
+  if node .github/harness.cjs update v9.8.8; then exit 1; fi
+  grep -q '^private' .harness/guides/new-guide.md
+  mv .harness/guides/new-guide.md "$work/local-guide"
+  node .github/harness.cjs update v9.8.8
+  git diff --exit-code HEAD -- AGENTS.md CODING_STANDARDS.md docs .github/harness-config.json
+  test -f .agents/skills/grill/SKILL.md
+  test -f .harness/guides/new-guide.md
+  grep -q '^# Updated' .harness/scripts/check
+  node .harness/package.cjs verify
+  git commit -qm 'Update harness'
+  bash .harness/scripts/setup --verify
+  mv .harness/manifest.json "$work/manifest"
+  if node .github/harness.cjs update --check; then exit 1; fi
+  if printf '{"tool_name":"Edit","tool_input":{"file_path":".agents/skills/implement/SKILL.md"}}' | node .github/run-hook; then exit 1; fi
+  mv "$work/manifest" .harness/manifest.json
 )
 [ "$?" = 0 ] || { cat "$work/no-push" "$work/cancel" "$work/installed" 2>/dev/null; fail 'new project onboarding'; }
 empty_clone interrupted
@@ -279,14 +337,14 @@ empty_clone interrupted
   [ "$(git branch --show-current)" = main ]
   [ -z "$(git ls-remote origin refs/heads/dev)" ]
   git branch dev
-  bash scripts/setup --resume
+  bash .harness/scripts/setup --resume
   [ "$(git branch --show-current)" = dev ]
   node -e 'const c=require("./.github/harness-config.json"); if(c.commitHook || c.protectMain) process.exit(1)'
-  [ "$(git config --get core.hooksPath)" = .githooks ]
-  SCAN_EXIT=1 bash .githooks/pre-commit
+  [ "$(git config --get core.hooksPath)" = .harness/hooks ]
+  SCAN_EXIT=1 bash .harness/hooks/pre-commit
   git commit -q --allow-empty -m independent
   tip=$(git rev-parse HEAD)
-  if bash scripts/setup --resume; then exit 1; fi
+  if bash .harness/scripts/setup --resume; then exit 1; fi
   [ "$(git rev-parse dev)" = "$tip" ]
 )
 [ "$?" = 0 ] || { cat "$work/problem"; fail 'resume after interrupted first Check'; }

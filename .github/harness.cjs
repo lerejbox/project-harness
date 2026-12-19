@@ -6,6 +6,7 @@ const line = (s='') => screen.write(s+'\n')
 const cancel = Symbol('cancel')
 const help = {
   setup:'Set up an empty GitHub clone',
+  'update --check':'Check official release tags',
   doctor:'Check tools, sign-in and protections',
   config:'Change project settings',
   'config show':'View current settings',
@@ -247,6 +248,12 @@ function doctor(cfg) {
   const {providers, skills, locations} = require('./harness-settings.cjs')
   const problem = text => { line('  ! '+text); process.exitCode = 1 }
   line('Project diagnostics')
+  if (fs.existsSync('.harness') || fs.existsSync('.github/harness-version')) {
+    try {
+      require('../package.cjs').verify()
+      line('  Managed files match the installed manifest')
+    } catch (e) { problem(e.message) }
+  }
   if (run('git','rev-parse','--show-toplevel').status !== 0) problem('Run from the Git project root.')
   if (run('gh','auth','status').status !== 0) problem('GitHub sign-in unverified. Check gh auth status.')
   else line('  GitHub CLI signed in')
@@ -320,7 +327,7 @@ function doctor(cfg) {
 async function main() {
   const configured = fs.existsSync(file)
   let menu = ['','help','--help','-h'].includes(command)
-  const entries = Object.entries(help).filter(([key])=>!configured || key !== 'setup')
+  const entries = Object.entries(help).filter(([key])=>configured ? key !== 'setup' : key !== 'update --check')
   const rows = ['  '+usage,...entries.map(([key,note])=>action(('harness '+key).padEnd(28)+note,key))]
   if (menu && !terminal && !repository) {
     for (const row of rows) line(row.text || row)
@@ -335,6 +342,10 @@ async function main() {
       if (await features(cfg,true,menu,env.HARNESS_PROTECTION) === 'menu') continue
       process.stdout.write(JSON.stringify(cfg)+'\n')
       return
+    }
+    if (cmd === 'update' || cmd.startsWith('update ')) {
+      if (!configured || !fs.existsSync('.harness/package.cjs')) throw Error('Updates require an installed project. Check the package with harness doctor.')
+      return require('../package.cjs').update(cmd.split(' ').slice(1))
     }
     if (cmd === 'doctor') return doctor(configured ? load().cfg : null)
     if (!configured && fs.existsSync('.github/harness-choices')) {
