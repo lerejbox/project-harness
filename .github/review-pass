@@ -48,6 +48,11 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
   requireThat(standalone || start === base, 'merge the base before Finish.')
   requireThat(git('rev-parse', start + '^{tree}') !== git('rev-parse', head + '^{tree}'), 'empty review.')
   const {common, branch, dir} = location()
+  for (const entry of fs.readdirSync(common, {withFileTypes: true})) {
+    if (!entry.isFile() || !/^review-rounds-[0-9a-f]+$/.test(entry.name)) continue
+    const prior = fs.readFileSync(path.join(common, entry.name), 'utf8').split(/\r?\n/)
+    requireThat(!prior.includes(head), 'a previous review already used this commit.')
+  }
   const id = randomBytes(16).toString('hex')
   const record = {id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
   fs.mkdirSync(dir, {mode: 0o700})
