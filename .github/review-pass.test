@@ -56,3 +56,23 @@ test('Lightweight requires a complete, independent classification of this pass a
   assert.equal(call('combined', valid), 'Lightweight')
   call('combined', valid, 3)
 })
+
+const skipped = {status: 'skipped', scope: 'full assignment', refusal: 'This guardrail prevents that review.',
+  findings: []}
+const finding = {file: 'app', line: 1, description: 'A saved hint is rendered twice.'}
+const proof = 'Screen test passed for the default hint.'
+
+test('Collect binds separate Security evidence, keeps partial findings and rejects missing coverage', () => {
+  const {call, report} = fixture('Lightweight', 'claude')
+  const security = report('Security', skipped)
+  const result = {proof, reports: [security]}
+  call('collect', result, 3)
+  call('combined', report('Combined', {...combined,
+    sections: {...combined.sections, Issue: {...clean, summary: 'One defect.', findings: [finding]}}}))
+  for (const reports of [[], [security, security], [{...security, scope: ''}], [{...security, refusal: ''}],
+    [{...security, reviewer: 'Combined-reader'}], [{...security, range: 'old'}]]) {
+    call('collect', {proof, reports}, 3)
+  }
+  assert.deepEqual(JSON.parse(call('collect', result)), {'Combined.Issue.1': finding})
+  call('collect', result, 3)
+})
