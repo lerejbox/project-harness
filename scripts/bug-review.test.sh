@@ -208,6 +208,9 @@ expect() {
   status=$?
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
+  if [ "$stub" = error ] && grep -Eq 'Output interrupted|Review unavailable|API error' <<< "$out"; then
+    problem "printed raw provider diagnostics"
+  fi
   if [ "$want" = nonzero ] && grep -Eq '^bug-review: (Codex|Claude Code) .+, (no|[0-9]+) findings?\.$' <<< "$out"; then
     problem "unexpected receipt for $stub: $out"
   fi
@@ -271,7 +274,7 @@ expect claude nonzero edit 'changed files'
 expect claude nonzero commit 'changed files or HEAD'
 git -C "$repo" reset -q --keep HEAD~1
 expect claude nonzero error 'claude exited 1'
-expect claude nonzero error '{"type":"result","is_error":true,"result":"Review unavailable"}'
+expect claude nonzero error 'Check account access'
 
 base=$(git -C "$repo" rev-parse main) || exit 1
 expect claude 0 none 'no findings'
@@ -310,7 +313,7 @@ expect codex nonzero cutoff 'format error'
 expect codex nonzero cutoff '"findings":[{"file":'
 expect codex nonzero edit 'changed files'
 expect codex nonzero error 'codex exited 1'
-expect codex nonzero error '{"status":"incomplete","reason":"Output interrupted'
+expect codex nonzero error 'sign in'
 
 # A fresh, read-only session with no user config, connectors, sub-agents, memories or browser, and nothing asked.
 rm -f "$work/args.codex"

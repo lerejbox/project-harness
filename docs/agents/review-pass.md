@@ -8,9 +8,27 @@ Use these commands from the repository root. Keep the pass ID and raw logs local
 bash scripts/bug-review --begin-round HEAD_ID BASE_ID REF ISSUE AGENT LEVEL IMPLEMENTER
 ```
 
+Unless the caller requests a Codex override, when the session exposes its model and effort, prefix the command with `REVIEW_SESSION_MODEL=MODEL REVIEW_SESSION_EFFORT=EFFORT` for the separate Bug CLI. Omit effort for a model without effort controls.
+
 Use full commit IDs for the reviewed head and fixed point, the original fixed-point expression for REF (`origin/<base>` at Finish), the issue number, `codex` or `claude`, `Lightweight` or `Comprehensive`, and your session ID. Save stdout as ID. The reservation covers one independent pass across providers and linked worktrees in this clone. The branch and issue are spent even after a stop. Existing round histories stay spent. Never reset the records or move the same work to another branch, issue or clone to start over. A separate issue needs its own branch and pass.
 
 For a standalone review append `standalone`. Use `-` for a confirmed absence of an issue. Standalone reviews cannot clear Finish. A direct Bug launch without ID consumes the branch as a standalone review.
+
+## Launch reviewers
+
+Run `node .github/review-pass assignments ID`. Confirm the range. AGENT at reservation identifies the current session. Explicit choices come from the reviewed commit. Other roles inherit the current session. Different choices within a combined review require Comprehensive. Combined uses Standards settings. Each refuter uses Security settings.
+
+- **Separate Bug.** Run `BUG_REVIEW_PASS=ID BUG_REVIEW_HEAD=HEAD_ID bash scripts/bug-review --agent PROVIDER BASE_ID` with the returned Bug provider. The wrapper applies saved settings and stores the declaration. Without saved or session settings this headless review uses the provider's CLI defaults. Report any unverified model and effort.
+- **Other assignments with a model.** From a clean tree run `bash scripts/bug-review --assignment ID AXIS < BRIEF` with `Combined`, `Issue`, `Standards`, `Security` or `Refute.N` (finding number starting at 1). Include the fetched issue and any required supporting files or history in the brief as applicable. The command supplies the pinned diff. Claude Code has no tools. Use the printed reviewer ID. Recover an existing reply with `node .github/review-pass reply ID AXIS`. A stored reply still requires inspection.
+- **Other assignments without a model.** Use fresh native sub-agents inheriting the coding session. Verify independent launch IDs and compare provider, model and effort with available session metadata. Report unverifiable inherited fields. Stop on conflicts.
+
+For a caller-requested Codex override require both model and effort in a Codex session. Stop on a conflict with any saved assignment. For inherited assignments set both at launch (`fork_turns="none"`, `model` and `reasoning_effort` with `spawn_agent`, or `--model MODEL --effort EFFORT` before BASE_ID for Bug). Require matching launch evidence for every explicit setting.
+
+On any launch failure or missing required evidence, report the blocked assignment and remedy without raw logs. Preserve completed work. Keep the same reservation and never relaunch or substitute a reviewer. End standalone reviews after aggregation.
+
+### Saved choices
+
+Use `harness config reviewers` before the next pass. Legacy `.github/reviewer-settings` only affects Standards and Issue. With both providers configured, use the active provider's row. A sole explicit choice follows the project across sessions. A session choice inherits the current session. On conflicting or damaged settings, reconcile the choices with the owner before committing a correction.
 
 ## Record assignments
 
@@ -22,8 +40,6 @@ The local records check consistency. They rely on you to apply the [decision rul
 - For each finding preserve the original details in `description`, with the Git path in `file` and a positive `line` in the reviewed tree. Include `endLine` only for an inclusive range named by the reviewer. Include Bug `severity` exactly as returned.
 
 For Lightweight run `node .github/review-pass combined ID` before scheduling any escalation. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive`, `uncertain` or `refused` with the verbatim refusal as the reason), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the resulting level.
-
-For a separate Bug launch use `BUG_REVIEW_PASS=ID BUG_REVIEW_HEAD=HEAD_ID bash scripts/bug-review --agent AGENT BASE_ID`. When the caller chose both Codex settings insert `--model MODEL --effort EFFORT` before BASE_ID. The wrapper stores the declaration. End standalone reviews after aggregation.
 
 At Finish run `node .github/review-pass collect ID` with a JSON object. Use a nonempty string `proof` describing impact, checks and outcomes, and an array `reports` containing one object per separate report with its identity and section fields together. Use axes `Security`, `Issue`, `Standards` as assigned and `Refute.1`, `Refute.2`, … in original finding order. Each completed verification includes integer `score`, its reasoning in the summary and empty findings. Omit stored reports.
 
