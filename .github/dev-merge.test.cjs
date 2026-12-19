@@ -32,6 +32,7 @@ function fixture(change={}) {
     if (args[0]==='workflow') {calls.push(JSON.parse(input));return ''}
     if (args[0]==='pr') return JSON.stringify(checks)
     assert.equal(args[0],'api')
+    if (args[1]==='repos/'+repo) return JSON.stringify({allow_squash_merge:true})
     if (args[1].endsWith('/events')) return s.generation===current.generation?'[[]]':'[[{"id":4,"event":"reopened"}]]'
     if (args[1].endsWith('/merge')) {calls.push(args);return '{"merged":true}'}
     if (args[1].includes('/actions/runs?')) return JSON.stringify([{workflow_runs:runs}])
@@ -110,4 +111,13 @@ test('accept an additional current check from the same PR',()=>{
   f.runs.push({...f.runs[0],path:'.github/workflows/custom.yml',id:47})
   merge(f,{repo,tip,enabled:true},f.run)
   assert.equal(f.calls.length,1)
+})
+test('merge commit fallback for repositories that disable squash',()=>{
+  const f=fixture()
+  const run=(cmd,args,input)=>{
+    if(cmd==='gh' && args[1]==='repos/'+repo) return JSON.stringify({allow_merge_commit:true,allow_squash_merge:false})
+    return f.run(cmd,args,input)
+  }
+  merge(f,{repo,tip,enabled:true},run)
+  assert.ok(f.calls[0].includes('merge_method=merge'))
 })
