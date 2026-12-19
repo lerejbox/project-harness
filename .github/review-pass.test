@@ -205,3 +205,12 @@ test('Reject an unrelated file even if it was removed again before the final che
   assert.match(repo.call('seal', proofOfRepair, 3, final), /outside repair/)
   repo.call('publish', null, 3)
 })
+
+test('A green suite cannot replace a preceding regression commit', () => {
+  const repo = startRepair()
+  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n')
+  repo.edit('app', 'module.exports = "once"\n')
+  const mixed = repo.commit('change with its tests')
+  assert.match(repo.call('seal', proofOfRepair, 3, mixed), /test-first/)
+  repo.call('publish', null, 3)
+})
