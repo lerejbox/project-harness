@@ -31,7 +31,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n',
   }
   git('init', '-q', '-b', 'main')
   fs.mkdirSync(path.join(cwd, 'scripts'))
-  edit('scripts/check', 'set -eu\nnode app.test.js\nnode -e \'require("node:assert/strict").equal(require("./app"), "once")\'\n')
+  edit('scripts/check', 'set -eu\nfor test in *.test.js; do node "$test"; done\nnode -e \'require("node:assert/strict").equal(require("./app"), "once")\'\n')
   edit('app', 'base\n')
   const base = commit('base')
   git('remote', 'add', 'origin', cwd)
@@ -239,6 +239,11 @@ function twoFindings() {
   return repo
 }
 
+function labelTest(repo) {
+  repo.edit('label.test.js', 'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
+  repo.commit('test label')
+}
+
 const bothFixed = 'module.exports = "once"\n// middle\n// corrected label\n'
 const bothResults = {...proofOfRepair, resolved: {...proofOfRepair.resolved, 'Combined.Issue.2': 'Correct label.'}}
 
@@ -250,8 +255,7 @@ test('Every fix in a grouped submission needs its own planned regression coverag
   const grouped = twoFindings()
   grouped.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
   grouped.commit('fix hint')
-  grouped.edit('label.test.js', 'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
-  grouped.commit('test label')
+  labelTest(grouped)
   grouped.edit('app', bothFixed)
   const final = grouped.commit('fix label')
   grouped.call('seal', bothResults, 0, final)
@@ -389,10 +393,23 @@ test('A later fix in the same file cannot rewrite an earlier repair', () => {
   const repo = twoFindings()
   repo.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
   repo.commit('fix hint')
-  repo.edit('label.test.js', 'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
-  repo.commit('test label')
+  labelTest(repo)
   repo.edit('app', 'module.exports = "once" // other change\n// middle\n// corrected label\n')
   const final = repo.commit('change hint again while correcting label')
   assert.match(repo.call('seal', bothResults, 3, final), /outside reported locations/)
   repo.call('publish', null, 3)
+})
+
+test('An insertion next to another finding consumes only the tested location', () => {
+  const repo = fixture('Lightweight', 'codex', '// hint\n// wrong label\n')
+  collect(repo, [finding, {...finding, line: 2, description: 'Wrong label.'}])
+  repo.call('plan', {...plan, 'Combined.Issue.2': {...repair, tests: ['label.test.js']}})
+  regression(repo)
+  repo.edit('app', '// hint\nmodule.exports = "once"\n// wrong label\n')
+  repo.commit('insert the hint')
+  labelTest(repo)
+  repo.edit('app', '// hint\nmodule.exports = "once"\n// corrected label\n')
+  const final = repo.commit('correct the label')
+  repo.call('seal', bothResults, 0, final)
+  assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
