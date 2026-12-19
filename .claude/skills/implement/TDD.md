@@ -16,8 +16,7 @@ When the shape of that interface is itself in question (how deep the module is, 
 
 ## Rules of the loop
 
-- **Red before green.** Write the failing test first, then only enough code to pass it.
-- **Commit the red test before the code.** Commit the failing test on its own, then the code that passes it, so any later change to the test shows in the diff.
+- **Red before green.** Write the test first and run it to confirm it fails for the expected reason. Write only enough code to pass it, then rerun the same test to confirm it passes. You may commit the test and implementation together.
 - **Change the code, not the test.** Once a test is red, make it pass by changing the code. Change the test only if it misread the issue.
 - **A bug's red reproduces the bug.** The test runs against the existing code and fails on the wrong behavior, not on a function that doesn't exist yet.
 - **One vertical slice at a time.** One interface, one test, one minimal implementation per cycle, each test a **tracer bullet** that responds to what the last cycle taught you. Tests written in bulk ahead of the code check _imagined_ behaviour: the shape of things rather than what callers see.
