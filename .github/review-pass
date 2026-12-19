@@ -294,8 +294,17 @@ function runTest(id, stage, ...command) {
     ['red', 'green'].includes(stage) && command.length > 1 &&
     plan.fixes.some(fix => fix.tests.every(file => command.slice(1).includes(file))),
     'give a planned regression command before submission.')
-  git('merge-base', '--is-ancestor', pass.head, head)
-  write(record + '-start', {id, head, stage, command})
+  const [, parent, merge] = git('rev-list', '--parents', '-1', head).split(' ')
+  requireThat(parent && !merge, 'expected a linear repair.')
+  if (parent === pass.head) requireThat(stage === 'red', 'start with the failing regression.')
+  else {
+    const prior = read(path.join(pass.dir, 'run-' + parent))
+    requireThat(prior.id === id && prior.head === parent && prior.stage !== stage,
+      'expected the next test-first commit.')
+  }
+  // Spend the transition from the parent before running. Amending the child
+  // or abandoning a failed run cannot give that parent another successor.
+  write(path.join(pass.dir, 'next-' + parent), {id, head, stage, command})
   const run = spawnSync(bash, ['-c', 'exec "$@"', 'regression', ...command], {stdio: 'inherit'})
   requireThat(run.status === (stage === 'red' ? 1 : 0), 'unexpected ' + stage + ' result. Stop and report.')
   reservation(id, head)
