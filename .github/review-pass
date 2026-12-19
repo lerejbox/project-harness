@@ -86,8 +86,9 @@ function identify(pass, report, axis) {
 }
 
 function section(result, axis) {
-  requireThat(result?.status === 'complete' && text(result.summary) && Array.isArray(result.findings),
-    'incomplete ' + axis + ' report.')
+  const complete = result?.status === 'complete' && text(result.summary) && !Object.hasOwn(result, 'refusal')
+  const skipped = result?.status === 'skipped' && text(result.scope) && text(result.refusal)
+  requireThat((complete || skipped) && Array.isArray(result.findings), 'incomplete ' + axis + ' report.')
   for (const item of result.findings) {
     requireThat(text(item.file) && Number.isSafeInteger(item.line) && item.line > 0 && text(item.description),
       'invalid finding in ' + axis)
@@ -110,10 +111,38 @@ function combined(pass, report) {
   console.log(level)
 }
 
+function collect(pass, {proof, reports}) {
+  requireThat(!pass.standalone && text(proof) && Array.isArray(reports), 'need Finish reports and local proof.')
+  const reviewers = new Set([pass.author])
+  const findings = {}
+  function include(key, result) {
+    result.findings.forEach((item, i) => { findings[key + '.' + (i + 1)] = item })
+  }
+  function take(axis) {
+    const report = reports.find(item => item.axis === axis)
+    requireThat(report && !reviewers.has(report.reviewer), 'missing independent ' + axis + ' report.')
+    identify(pass, report, axis)
+    reviewers.add(report.reviewer)
+    section(report, axis)
+    include(axis, report)
+    return report
+  }
+
+  const decision = read(path.join(pass.dir, 'combined'))
+  requireThat(classify(pass, decision) === 'Lightweight', 'need separate reports.')
+  reviewers.add(decision.reviewer)
+  for (const axis of axes) include('Combined.' + axis, decision.sections[axis])
+  const security = take('Security')
+  requireThat(!security.findings.length && reports.length === 1, 'check the list of assignments.')
+  write(path.join(pass.dir, 'evidence'), {id: pass.id, proof, reports, decision, findings})
+  console.log(JSON.stringify(findings))
+}
+
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
   if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
   if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
+  if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
   throw Error('invalid review command.')
 }
 
