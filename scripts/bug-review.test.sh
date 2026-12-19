@@ -587,7 +587,7 @@ reply='app.py:1 (important): Value is lost. A guardrail prevents further review.
 PARTIAL_REPLY="$reply" BUG_REVIEW_PASS="$pass" expect codex nonzero partial-refusal 'Reviewer: Codex 0.177.4'
 if skipped_bug "$reply" 2>/dev/null; then problem "accepted a partial refusal with the finding omitted"; fi
 if skipped_bug "$reply" '' 'Invented.' 2>/dev/null; then problem "accepted an invented finding"; fi
-found=$(skipped_bug "$reply" '' 'Value is lost.') || problem "lost the plain partial refusal"
+found=$(skipped_bug 'A guardrail prevents further review.' '' 'Value is lost.') || problem "lost the plain partial refusal"
 [[ $found == *'Value is lost.'* ]] || problem "lost the finding before a plain refusal"
 
 # Local status preferences must not hide an edit in a checked-out submodule.
