@@ -6,7 +6,9 @@ const [mode, release, name, description, branch, selected, savedSkills, hook, ru
   doors, savedPolicy, claude, codex, activeHook = hook] = process.argv.slice(2)
 const rerun = mode === 'reconfigure'
 const keepHook = rerun && activeHook === 'yes'
-const editable = rerun ? '1, 2, 4, 5' : '1–5'
+const fixed = rerun && ['python','typescript'].includes(savedPolicy)
+const steps = fixed ? [1,2,5] : rerun ? [1,2,4,5] : [1,2,3,4,5]
+const editable = rerun ? steps.join(', ') : '1–5'
 // A basic terminal handles Backspace itself. Raw input can leave DEL in the answer.
 const terminal = Boolean(stdin.isTTY && screen.isTTY && process.env.TERM !== 'dumb')
 const color = terminal && !process.env.NO_COLOR
@@ -137,7 +139,8 @@ async function edit(n) {
 async function advanced() {
   section('A', 'Advanced')
   const languages = selectedLanguages()
-  if (languages.length) {
+  if (fixed) line('  This preset keeps its existing language tools and checks.')
+  else if (languages.length) {
     line('  Boundary checks keep imports within the rules you set.')
     const choices = languages.map(k => [labels[k], k === 'python' ? 'import-linter' : 'dependency-cruiser'])
     const defaults = cfg.boundaries.map(l => languages.indexOf(l))
@@ -178,7 +181,7 @@ function plan() {
   return {
     name: cfg.name, description: cfg.purpose, agents,
     skills: cfg.skills.map(i => skills[i][0]).join(',') || 'none',
-    requested_policy: JSON.stringify({languages: lang, features: Object.fromEntries(checks),
+    requested_policy: fixed ? savedPolicy : JSON.stringify({languages: lang, features: Object.fromEntries(checks),
       commit: cfg.commit && Boolean(cfg.features.length || cfg.boundaries.length), boundaries: cfg.boundaries}),
     pre_commit: flag(0), required_checks: flag(1), dependabot: flag(2),
     one_way_doors: cfg.doors, auto_merge: 'no',
@@ -188,7 +191,7 @@ function plan() {
 
 function restore() {
   const a = ['claude','codex','both'].indexOf(selected)
-  const policy = JSON.parse(savedPolicy)
+  const policy = fixed ? {languages: [savedPolicy], commit: false} : JSON.parse(savedPolicy)
   const prior = savedSkills === 'none' ? [] : savedSkills.split(',')
   const language = langNames.findIndex(group => group.length === policy.languages.length &&
     group.every(item => policy.languages.includes(item)))
@@ -197,7 +200,7 @@ function restore() {
   cfg.agents = [a]
   cfg.skills = prior.map(name => skills.findIndex(([label]) => label === name))
   cfg.protections = [hook,rules,alerts].flatMap((value,i) => value === 'yes' ? [i] : [])
-  cfg.features = ['format','lint','types','tests'].flatMap((key,i) => policy.features[key] ? [i] : [])
+  cfg.features = ['format','lint','types','tests'].flatMap((key,i) => fixed || policy.features[key] ? [i] : [])
   cfg.languages = [language === later && !cfg.features.length ? off : language]
   cfg.boundaries = policy.boundaries || []
   cfg.commit = policy.commit
@@ -212,7 +215,7 @@ async function reviewAction() {
     if (['no', 'n'].includes(answer)) throw cancel
     if (['yes', 'y'].includes(answer)) return 'confirm'
     if (answer === 'a') return 'advanced'
-    if (/^[1-5]$/.test(answer) && !(rerun && answer === '3')) return Number(answer)
+    if (/^[1-5]$/.test(answer) && steps.includes(Number(answer))) return Number(answer)
     line('  Choose ' + editable + ', A, yes or no.')
   }
 }
@@ -235,13 +238,17 @@ async function main() {
     display('2  Agents', list(agents, cfg.agents))
     display(rerun ? '   Saved skills' : '3  Extra skills', list(skills, cfg.skills))
     if (rerun) line('  Review skill changes separately.')
-    display('4  Language', list(languages, cfg.languages))
+    if (fixed) display('   Language', labels[savedPolicy] + ' (fixed preset)')
+    else display('4  Language', list(languages, cfg.languages))
     display('   Checks', list(features, cfg.features))
     display('5  Protections', list(protections, cfg.protections))
-    display('A  Advanced', 'Boundaries ' + (cfg.boundaries.map(l => labels[l]).join(', ') || 'off'))
+    display('A  Advanced', fixed ? 'Reviewers and one-way doors' :
+      'Boundaries ' + (cfg.boundaries.map(l => labels[l]).join(', ') || 'off'))
     display('   Reviewers', selectedAgents().map(agent => labels[agent] + ' ' + cfg.reviewers[agent]).join(', '))
     display('   One-way doors', cfg.doors || 'Keep docs/agents/one-way-doors.md')
-    if (cfg.features.length || cfg.boundaries.length) {
+    if (fixed) {
+      display('   Run checks', cfg.protections.includes(0) ? 'Format before commits, all checks in CI' : 'In CI')
+    } else if (cfg.features.length || cfg.boundaries.length) {
       display('   Run checks', cfg.commit ? 'Before commits and in CI' : 'In CI')
       if (selectedLanguages().length) line('  Setup will download the selected tools and their dependencies.')
       else {

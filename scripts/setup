@@ -1480,7 +1480,13 @@ run_wizard() {
     esac
   done <<< "$answers"
   validate_selection
-  validate_policy
+  case "$requested_policy" in
+    python|typescript)
+      [ "$mode" = reconfigure ] && [ "$requested_policy" = "$(current_language)" ] ||
+        die "The fixed preset changed. Review scripts/check and retry."
+      requested_policy="" ;;
+    *) validate_policy ;;
+  esac
   tooling_policy=$requested_policy
   wizard=yes
 }
@@ -1692,7 +1698,8 @@ review_saved_choices() {
   case "$(current_language)" in
     catalogue) policy=$(cat .github/tooling.json) || die "Restore the saved tooling choices." ;;
     "") policy='{"languages":[],"features":{},"commit":false}' ;;
-    *) return 0 ;; # Keep the original prompts for projects with a fixed language preset.
+    python|typescript) policy=$(current_language) ;;
+    *) die "Review the language settings in scripts/check before retrying." ;;
   esac
   run_wizard "$(current_name || basename "$PWD")" "$(current_description || true)" "${branch#origin/}" \
     "$agents" "$skills" "$pre_commit" "$required_checks" "$dependabot" "$(current_one_way_doors)" \
