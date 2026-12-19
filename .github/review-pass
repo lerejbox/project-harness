@@ -564,7 +564,8 @@ function checkPR(id, pr, work) {
   const result = {id, pr, base: pass.base, final, check, harness, body}
   if (first) {
     verifyEdit(first, body, harness)
-    requireThat(check.includes(first.check[0]) && live.body.replaceAll('\r\n', '\n').includes(first.evidence),
+    const visible = live.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
+    requireThat(check.includes(first.check[0]) && visible.includes(first.evidence),
       'missing PR evidence or changed Check result.')
   } else {
     verifyRun(harness[0], 'Harness', result)
