@@ -485,23 +485,30 @@ function passed(jobs, name) {
   return matching.map(job => job.detailsUrl)
 }
 
-function harnessRun(link) {
+function runId(link) {
   const match = link.match(/\/actions\/runs\/(\d+)\/job\/\d+$/)
-  requireThat(match, 'unverified Harness link.')
+  requireThat(match, 'unverified workflow link.')
   return match[1]
+}
+
+function verifyRun(id, name, expected) {
+  const run = github('gh api "repos/{owner}/{repo}/actions/runs/$1"', id)
+  const event = name === 'Check' ? 'pull_request' : 'pull_request_target'
+  requireThat(String(run.id) === id && run.path === '.github/workflows/' + name.toLowerCase() + '.yml' &&
+    run.event === event && run.status === 'completed' && run.conclusion === 'success' &&
+    run.head_sha === expected.final && run.pull_requests.some(pr => String(pr.number) === expected.pr &&
+      pr.head.sha === expected.final && pr.base.sha === expected.base), 'unverified ' + name + ' range.')
+  return run
 }
 
 function verifyEdit(first, body, harness) {
   const fresh = harness.filter(run => !first.harness.includes(run))
   requireThat(body !== first.body && fresh.length === 1, 'expected one new Harness run for the evidence edit.')
-  const run = github('gh api "repos/{owner}/{repo}/actions/runs/$1"', fresh[0])
+  const run = verifyRun(fresh[0], 'Harness', first)
   const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
     -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
     --jq '.data.repository.pullRequest'`, first.pr)
-  requireThat(String(run.id) === fresh[0] && run.run_attempt === 1 &&
-    run.path === '.github/workflows/harness.yml' && run.event === 'pull_request_target' &&
-    run.status === 'completed' && run.conclusion === 'success' && run.head_sha === first.final &&
-    run.pull_requests.some(pr => String(pr.number) === first.pr && pr.head.sha === first.final && pr.base.sha === first.base) &&
+  requireThat(run.run_attempt === 1 &&
     checksum('body', edit.body) === body && Date.parse(run.created_at) >= Date.parse(edit.lastEditedAt),
     'unverified Harness run for the evidence edit.')
 }
@@ -522,7 +529,8 @@ function checkPR(id, pr, work) {
     {stdio: 'inherit'})
   const live = snapshot(pass, pr, final)
   const check = passed(live.statusCheckRollup, 'Check')
-  const harness = passed(live.statusCheckRollup, 'Harness').map(harnessRun)
+  for (const link of check) verifyRun(runId(link), 'Check', {pr, final, base: pass.base})
+  const harness = passed(live.statusCheckRollup, 'Harness').map(runId)
   requireThat(text(live.body), 'missing PR evidence.')
   const body = checksum('body', live.body)
   if (first) verifyEdit(first, body, harness)
