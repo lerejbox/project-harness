@@ -185,7 +185,9 @@ $scope
 
 Declare status incomplete if any part of the review was skipped or refused. Explain your status in reason.
 In reviewed_files list every changed file you actually reviewed, using its exact Git path.
-Include every finding with its file, positive line number, severity and description of the trigger and impact.
+Include every finding with its file, severity and description of the trigger and impact.
+Give the smallest affected interval in the reviewed file as positive line and endLine, inclusive.
+For a single line, use that number for both.
 Use important for a bug the change adds or worsens, pre_existing for an existing bug or nit for a minor issue.
 Return an empty findings array when there are no findings."
 

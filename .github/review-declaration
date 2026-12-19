@@ -49,7 +49,9 @@ function report() {
     if (!Object.hasOwn(review, 'structured_output')) undeclared(review.result)
     review = review.structured_output
   }
-  if (!valid(review, schema)) return reject('format error. Invalid review declaration.')
+  if (!valid(review, schema) || review.findings.some(item => item.endLine < item.line)) {
+    return reject('format error. Invalid review declaration.')
+  }
   if (review.status !== 'complete') {
     recordBug(pass, agent, reviewer, review)
     return reject('incomplete review. ' + review.reason)
@@ -62,7 +64,8 @@ function report() {
   recordBug(pass, agent, reviewer, review)
   console.log(review.reason)
   for (const item of review.findings) {
-    console.log(item.file + ':' + item.line + ' — ' + item.severity + ' — ' + item.description)
+    const lines = item.line === item.endLine ? item.line : item.line + '-' + item.endLine
+    console.log(item.file + ':' + lines + ' — ' + item.severity + ' — ' + item.description)
   }
   const count = review.findings.length
   const result = count === 0 ? 'no findings' : count === 1 ? '1 finding' : count + ' findings'

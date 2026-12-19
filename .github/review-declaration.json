@@ -11,10 +11,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["file", "line", "severity", "description"],
+        "required": ["file", "line", "endLine", "severity", "description"],
         "properties": {
           "file": { "type": "string" },
           "line": { "type": "integer" },
+          "endLine": { "type": "integer" },
           "severity": { "type": "string", "enum": ["important", "pre_existing", "nit"] },
           "description": { "type": "string" }
         }
