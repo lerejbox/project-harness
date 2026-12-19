@@ -175,11 +175,11 @@ printf '#!/usr/bin/env bash\necho $$ >> "$STUB_LOG.sleep"\nexec "%s" "$@"\n' "$(
 chmod +x "$work"/claude/claude "$work"/codex/codex "$work"/timer/sleep
 export STUB_LOG="$work/args" REAL_SLEEP="$(command -v sleep)"
 
-# expect <agents installed: claude, codex, "claude codex" or none> <exit: 0 or nonzero> <STUB> <text the output must contain> [options before the fixed point]
 revision() {
   git -C "$repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1" || exit 1
 }
 
+# expect <agents installed: claude, codex, "claude codex" or none> <exit: 0 or nonzero> <STUB> <text the output must contain> [options before the fixed point]
 scenario=0
 expect() {
   # Each client response is a separate review unless testing a reservation.
@@ -418,7 +418,6 @@ for agent in claude codex; do
   expect "$agent" 0 existing 'app.py:1 — pre_existing — I cannot access my profile.'
 done
 
-
 docs=$(cat "$(dirname "$script")/../.github/bug-review-62.txt") || exit 1
 three=$(cat "$(dirname "$script")/../.github/bug-review-63.txt") || exit 1
 git -C "$repo" switch -q -c reports main || exit 1
@@ -488,6 +487,7 @@ out=$(cd "$repo" && PATH="$work/claude:$bare_path" STUB=none "$BASH" "$script" -
 
 # An independent launch reserved one commit, then another arrived before Bug started.
 git -C "$repo" switch -q -c moved || exit 1
+revision moved
 reserved=$(git -C "$repo" rev-parse HEAD) || exit 1
 pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$reserved" "$base" origin/main 84 codex Comprehensive author) || exit 1
 revision newer
