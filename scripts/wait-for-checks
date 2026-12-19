@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # Waits for every check on a pull request to finish, then prints the verdict as its last line.
-# Usage: bash scripts/wait-for-checks <pull request number>
+# Usage: bash scripts/wait-for-checks <pull request number> [review ID for Finish]
 # Exits 0 only when no check failed, was cancelled or is still pending, at least one was reported,
 # and no workflow on the head commit failed to start.
 # The verdict is the last line, so output trimmed with tail still shows a failure.
 set -u
 pr=${1:-}
+if [ "$#" -eq 2 ]; then
+  exec node "$(dirname "$0")/../.github/review-pass" ci "$2" "$pr"
+fi
+[ "$#" -le 1 ] || exit 2
 [ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
 # Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.

@@ -338,6 +338,42 @@ function publication(id) {
   return {reviewed: pass.range, final}
 }
 
+function snapshot(pass, pr, final) {
+  const query = 'gh pr view "$1" --json number,state,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,statusCheckRollup'
+  const live = JSON.parse(execFileSync(bash, ['-c', query, 'view', pr], {encoding: 'utf8', timeout: 15000}))
+  requireThat(String(live.number) === pr && live.state === 'OPEN' && live.isCrossRepository === false &&
+    'origin/' + live.baseRefName === pass.ref && live.baseRefOid === pass.base &&
+    'refs/heads/' + live.headRefName === pass.branch && live.headRefOid === final, 'PR scope changed.')
+  return live.statusCheckRollup
+}
+
+function passed(jobs, name) {
+  const matching = jobs.filter(job => job.name === name && job.workflowName === name)
+  requireThat(matching.length && matching.every(job => job.status === 'COMPLETED' &&
+    job.conclusion === 'SUCCESS' && text(job.detailsUrl)), 'unverified ' + name + '.')
+  return matching.map(job => job.detailsUrl)
+}
+
+function checkPR(id, pr) {
+  requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
+  const {final} = publication(id)
+  const pass = current(id, final)
+  const results = path.join(pass.dir, 'checks')
+  const first = fs.existsSync(results) && read(results)
+  const phase = first ? 'edited' : 'initial'
+  write(path.join(pass.dir, phase), {id, pr, final})
+  if (first) requireThat(first.id === id && first.pr === pr && first.final === final, 'different PR.')
+  snapshot(pass, pr, final)
+  execFileSync(bash, [path.join(__dirname, '../scripts/wait-for-checks'), pr], {stdio: 'inherit'})
+  const jobs = snapshot(pass, pr, final)
+  const check = passed(jobs, 'Check')
+  const harness = passed(jobs, 'Harness')
+  if (first) requireThat(harness.some(link => !first.harness.includes(link)), 'no new Harness result.')
+  requireThat(publication(id).final === final, 'head changed during CI.')
+  write(first ? path.join(pass.dir, 'ready') : results, {id, pr, final, check, harness})
+  console.log(first ? 'Checks passed, ready for owner.' : 'Checks passed, record results and verify the edit.')
+}
+
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
   if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
@@ -346,6 +382,7 @@ function run([command, ...args]) {
   if (command === 'plan' && args.length === 1) return plan(current(args[0]), input())
   if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
   if (command === 'seal' && args.length === 2) return seal(args[0], args[1], input())
+  if (command === 'ci' && args.length === 2) return checkPR(...args)
   throw Error('invalid review command.')
 }
 
