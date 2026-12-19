@@ -226,12 +226,37 @@ function plan(pass, decisions) {
   console.log(fixes.length ? 'repair' : 'reviewed')
 }
 
+function current(id, head) {
+  const pass = reservation(id, head)
+  requireThat(!pass.standalone, 'standalone review cannot clear Finish.')
+  const ref = 'refs/heads/' + pass.ref.slice('origin/'.length)
+  requireThat(git('ls-remote', '--exit-code', 'origin', ref) === pass.base + '\t' + ref, 'remote base changed.')
+  clean()
+  return pass
+}
+
+function loadPlan(pass) {
+  const plan = read(path.join(pass.dir, 'plan'))
+  const saved = read(path.join(pass.dir, 'evidence'))
+  requireThat(saved.id === pass.id && JSON.stringify(saved) === JSON.stringify(plan.evidence), 'evidence mismatch.')
+  return plan
+}
+
+function publication(id) {
+  const final = git('rev-parse', 'HEAD')
+  const pass = current(id, final)
+  const plan = loadPlan(pass)
+  requireThat(!plan.fixes.length && final === pass.head, 'unverified repairs or edits.')
+  return {reviewed: pass.range, final}
+}
+
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
   if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
   if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
   if (command === 'plan' && args.length === 1) return plan(reservation(args[0]), input())
+  if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
   throw Error('invalid review command.')
 }
 
