@@ -188,11 +188,50 @@ function collect(pass, {proof, reports}) {
   console.log(JSON.stringify(findings))
 }
 
+const diff = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--no-relative', '--ignore-submodules=none']
+
+function clean() {
+  requireThat(!git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'),
+    'expected a clean working tree.')
+}
+
+function testPath(file) {
+  return text(file) && !file.includes('\\') && file.split('/').every(part => part && part !== '..' && part !== '.') &&
+    /(^|\/)(__tests__|tests?)\/|(^|\/)test_|[._-](test|spec)([._-]|$)/.test(file)
+}
+
+function plan(pass, decisions) {
+  clean()
+  const evidence = read(path.join(pass.dir, 'evidence'))
+  const items = Object.entries(evidence.findings)
+  requireThat(evidence.id === pass.id && decisions && !Array.isArray(decisions) &&
+    Object.keys(decisions).length === items.length, 'account for every finding on this pass.')
+  const paths = git(...diff, '--name-only', '-z', pass.range, '--').split('\0')
+  const fixes = []
+  for (const [key, item] of items) {
+    const choice = decisions[key]
+    requireThat(text(choice?.reason) && ['Always', 'Normal use', 'Report only'].includes(choice.rating),
+      'missing rating or reason for ' + key)
+    if (choice.rating === 'Report only' || item.severity === 'pre_existing') {
+      requireThat(!choice.tests && (choice.rating === 'Report only' ||
+        Number.isSafeInteger(choice.related) && choice.related > 0 && String(choice.related) !== pass.issue),
+      'record separately or file a related issue for ' + key)
+      continue
+    }
+    requireThat(paths.includes(item.file) && text(choice.reproduction) && Array.isArray(choice.tests) &&
+      choice.tests.length && choice.tests.every(testPath), 'verify the finding and name its regression tests for ' + key)
+    fixes.push({key, file: item.file, line: item.line, tests: choice.tests})
+  }
+  write(path.join(pass.dir, 'plan'), {evidence, decisions, fixes})
+  console.log(fixes.length ? 'repair' : 'reviewed')
+}
+
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
   if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
   if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
+  if (command === 'plan' && args.length === 1) return plan(reservation(args[0]), input())
   throw Error('invalid review command.')
 }
 
