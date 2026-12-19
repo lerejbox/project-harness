@@ -476,7 +476,14 @@ if (require.main === module) {
       check(process.cwd(),'prove',local,proposed)
       stage = 'verify'
     }
-    for (const ext of check(process.cwd(),stage,local,proposed))
+    // Fixed presets already run their own tools. Share the application inventory
+    // so their hooks and CI also notice when another language appears.
+    const unsupported = stage === 'detect'
+      ? snapshot(process.cwd(),process.argv[3],{
+          languages:[process.argv[4]], commit:true, features:Object.fromEntries(features.map(key=>[key,true]))
+        }).unsupported
+      : check(process.cwd(),stage,local,proposed)
+    for (const ext of unsupported)
       console.error('tooling: unsupported application extension .'+ext)
   } catch (err) {
     console.error('tooling: '+err.message)

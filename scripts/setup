@@ -958,6 +958,16 @@ set_language() {
   fi
   [ "$language" = other ] || [ -n "$wired" ] && return 0
   "wire_$language"
+  if [ -n "$release" ]; then
+    insert_after .githooks/pre-commit "$hook_marker" <<HOOK || die "Cannot wire staged language detection."
+node .github/tooling.cjs detect commit $language || fail=1
+HOOK
+    insert_after scripts/check "$check_marker" <<CHECK || die "Cannot wire language detection."
+snapshot=verify
+if [ -n "\${CI:-}" ] && [ "\${1:-}" != --setup ]; then snapshot=ci; fi
+node .github/tooling.cjs detect "\$snapshot" $language || problem "Review the fixed $language preset and the application languages."
+CHECK
+  fi
 }
 
 # --- Existing projects ------------------------------------------------------------------
