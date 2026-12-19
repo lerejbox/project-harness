@@ -917,7 +917,9 @@ HOOK
   insert_after scripts/check "$check_marker" <<CHECK || die "Cannot wire CI checks."
 # setup: catalogue $digest
 if [ -n "\${CI:-}" ]; then
-  node .github/tooling.cjs ci || problem "Restore the enabled application checks."$boundary_check
+  snapshot=ci
+  [ "\${1:-}" != --setup ] || snapshot=verify
+  node .github/tooling.cjs "\$snapshot" || problem "Restore the enabled application checks."$boundary_check
 fi
 CHECK
 }
@@ -1170,6 +1172,8 @@ verify() {
     [ -n "$template_dir" ] || load_release
     if [ "$(current_language)" = catalogue ]; then
       catalogue_files >/dev/null || die "Review the saved tooling choices and settings."
+      # Reruns check pending edits. Only the initial install has committed them.
+      if [ "$mode" != new ]; then set -- --setup; fi
       # Installs and reruns exercise the checks before publishing their choices.
       if [ "$mode" = verify ]; then
         node "$template_dir/.github/tooling.cjs" verify || die "Restore the enabled checks and retry --verify."
@@ -1229,7 +1233,7 @@ $lost"
     grep -qxF "$label" <<< "$available" || problems="$problems
   - The $label label is missing. Create it: gh label create $label --force"
   done
-  check_output=$(bash scripts/check 2>&1) || problems="$problems
+  check_output=$(bash scripts/check "$@" 2>&1) || problems="$problems
   - bash scripts/check fails. Its failures are below; run it to see the output they refer to.
 $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
