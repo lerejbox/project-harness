@@ -14,7 +14,7 @@ assert.equal(process.env.GH_TOKEN, 'dummy')
 const resolved = spawnSync(bash, ['-c', 'test "$(command -v gh)" = "$PWD/bin/gh"'])
 assert.equal(resolved.status, 0, 'expected the offline gh stub in the child shell')
 
-function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n') {
+function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n', standalone = false) {
   const cwd = fs.mkdtempSync(path.join(root, 'case-'))
   function run(command, args, input, status = 0, env = {}) {
     const result = spawnSync(command, args, {cwd, encoding: 'utf8', input, env: {...process.env, ...env}})
@@ -39,7 +39,8 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n')
   git('switch', '-qc', 'change')
   edit('app', source)
   const head = commit('change')
-  const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/main', '84', provider, level, 'author'])
+  const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/main', standalone ? '-' : '84',
+    provider, level, 'author', ...(standalone ? ['standalone'] : [])])
   const range = base + '..' + head
   const call = (command, data, status, ...args) =>
     run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
@@ -345,4 +346,12 @@ test('The coordinator cannot clear outstanding work with a contradictory decisio
     repo.call('plan', {'Combined.Issue.1': {...reportOnly, ...extra}}, 3)
   }
   repo.call('plan', plan)
+})
+
+test('A standalone reader without an issue or Bug brief can report Standards but never clear Finish', () => {
+  const repo = fixture('Lightweight', 'codex', 'hint\n', true)
+  const result = repo.report('Combined', {...combined, sections: {Standards: clean}})
+  assert.equal(repo.call('combined', result), 'Lightweight')
+  assert.match(repo.call('collect', {proof, reports: [repo.report('Security', clean)]}, 3), /Finish/)
+  assert.match(repo.call('publish', null, 3), /standalone/)
 })
