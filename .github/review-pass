@@ -400,9 +400,11 @@ function history(pass, final, fixes) {
         for (const fix of pending) {
           if (!keys.has(fix.key)) continue
           // Different reviewers can describe the same fix at the same site.
-          requireThat(!location || location.file === fix.file && location.line === fix.line && location.end === fix.end,
+          location = location ? {
+            file: location.file, line: Math.max(location.line, fix.line), end: Math.min(location.end, fix.end)
+          } : fix
+          requireThat(location.file === fix.file && location.line <= location.end,
             'distinct repairs require separate regression commits.')
-          location = fix
           for (const test of fix.tests) required.add(test)
           covered.add(fix.key)
         }
