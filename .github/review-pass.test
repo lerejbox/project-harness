@@ -630,3 +630,13 @@ test('Publication requires the original regression receipt after sealing', () =>
   fs.unlinkSync(path.join(common, dir, 'run-' + red))
   assert.match(repo.call('publish', null, 3), /missing regression run/)
 })
+
+test('Evidence inside a hidden comment cannot clear handoff', () => {
+  const repo = fixture()
+  collect(repo, [])
+  repo.call('plan', {})
+  repo.watch(live(repo))
+  const pr = live(repo, 'edited')
+  pr.body = '<!--\n' + pr.body + '\n-->'
+  assert.match(repo.watch(pr, 3), /missing PR evidence/)
+})
