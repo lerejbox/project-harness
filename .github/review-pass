@@ -141,7 +141,7 @@ function classify(pass, report) {
   requireThat(pass.level === 'Lightweight', 'combined review was not scheduled.')
   identify(pass, report, 'Combined')
   requireThat(only(report, [...identity, 'level', 'reason', 'sections']) && only(report.sections, axes) &&
-    ['Lightweight', 'Comprehensive', 'uncertain'].includes(report.level) && text(report.reason),
+    ['Lightweight', 'Comprehensive', 'uncertain', 'refused'].includes(report.level) && text(report.reason),
     'missing level decision.')
   for (const axis of axes) {
     if (pass.standalone && !Object.hasOwn(report.sections, axis) &&

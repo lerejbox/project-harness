@@ -21,7 +21,7 @@ The local records check consistency. They rely on you to apply the [decision rul
 - Only when a guardrail explicitly prevents you from launching Security or a refutation, record that skip with `beforeLaunch` set to `true`, your session ID as `reviewer` and empty `findings`. You cannot provide this skip for Issue, Standards or Bug.
 - For each finding preserve the original details in `description`, with the Git path in `file` and a positive `line` in the reviewed tree. Include `endLine` only for an inclusive range named by the reviewer. Include Bug `severity` exactly as returned.
 
-For Lightweight run `node .github/review-pass combined ID` before scheduling any escalation. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive` or `uncertain`), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the resulting level.
+For Lightweight run `node .github/review-pass combined ID` before scheduling any escalation. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive`, `uncertain` or `refused` with the verbatim refusal as the reason), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the resulting level.
 
 For a separate Bug launch use `BUG_REVIEW_PASS=ID BUG_REVIEW_HEAD=HEAD_ID bash scripts/bug-review --agent AGENT BASE_ID`. When the caller chose both Codex settings insert `--model MODEL --effort EFFORT` before BASE_ID. The wrapper stores the declaration. End standalone reviews after aggregation.
 
