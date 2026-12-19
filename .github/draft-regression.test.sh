@@ -42,3 +42,7 @@ assert.equal(result, url)
 JS
 }
 check_creation feature
+grep -E 'Building or fixing.*#local-drafts.*no matching draft.*live issue.*implement/SKILL.md' AGENTS.md || {
+  echo 'Direct builds need discovery and an empty-catalog path to a live issue' >&2
+  exit 1
+}
