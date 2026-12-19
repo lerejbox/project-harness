@@ -23,7 +23,13 @@ function providerCommand(provider,...args) {
 function installed() {
   return ['codex','claude'].filter(name => {
     const result = providerCommand(name,'--version')
-    return result.status === 0 && (name === 'codex' ? /codex-cli / : /Claude Code/).test(result.stdout)
+    if (result.status !== 0) return false
+    if (name === 'codex') return /^codex-cli \d+\./.test(result.stdout)
+    const version = /^(\d+)\.(\d+)\.(\d+) \(Claude Code\)/.exec(result.stdout)
+    if (!version) return false
+    // Match the minimum supported by scripts/setup and scripts/bug-review.
+    const [,major,minor,patch] = version.map(Number)
+    return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 333)))
   })
 }
 function models(provider) {
@@ -48,12 +54,13 @@ function models(provider) {
 }
 
 function auth(provider) {
+  const {status,stdout,stderr} = provider === 'codex' ?
+    providerCommand(provider,'login','status') : providerCommand(provider,'auth','status','--json')
+  if (status !== 0 && /403 forbidden|access denied/i.test(stdout+stderr)) return 'Sign-in status access denied'
   if (provider === 'codex') {
-    const {status,stdout,stderr} = providerCommand(provider,'login','status')
-    if (status === 0 && /logged in/i.test(stdout+stderr)) return 'signed in'
     if (/not logged in/i.test(stdout+stderr)) return 'sign in required'
+    if (status === 0 && /logged in/i.test(stdout+stderr)) return 'signed in'
   } else {
-    const {stdout} = providerCommand(provider,'auth','status','--json')
     try {
       const {loggedIn} = JSON.parse(stdout)
       if (typeof loggedIn === 'boolean') return loggedIn ? 'signed in' : 'sign in required'

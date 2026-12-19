@@ -35,7 +35,7 @@ function load() {
 
 function locations(provider,skill,enabled) {
   const active = '.'+provider+'/skills/'+skill
-  const inactive = '.github/disabled-skills/'+provider+'/'+skill
+  const inactive = '.github/disabled-skills/'+provider+'-'+skill
   return enabled ? [active,inactive] : [inactive,active]
 }
 
