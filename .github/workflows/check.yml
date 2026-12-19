@@ -11,6 +11,13 @@ jobs:
   check:
     # The optional auto-merge workflow looks for a passed job with this exact name.
     name: Check
+    # Harness validates the source on main. Skip the job, so required Check still resolves.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.repository != 'lerejbox/project-harness' ||
+      github.base_ref != 'main' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      github.head_ref != 'dev'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
