@@ -513,6 +513,20 @@ function verifyEdit(first, body, harness) {
     'unverified Harness run for the evidence edit.')
 }
 
+function evidenceBlock(pass, final, check, harness) {
+  const {decision, reports, bug} = loadPlan(pass).evidence
+  const lines = ['- Reviewed #' + pass.issue + ' `' + pass.range + '`']
+  function record(reviewer, result) {
+    lines.push('- ' + reviewer.replace(/[\r\n]/g, ' ') + ' — ' + result)
+  }
+  if (decision) record(decision.reviewer, axes.map(axis => axis + ' ' + decision.sections[axis].status).join(', '))
+  for (const entry of reports) record(entry.reviewer, entry.axis + ' ' + entry.status)
+  if (bug?.status === 'complete') record(bug.reviewer, 'Bug complete')
+  if (final !== pass.head) lines.push('- Tested repairs `' + pass.head + '..' + final + '` without another AI review')
+  lines.push('- [Check](' + check + ') and [Harness](' + harness + ') passed')
+  return lines.join('\n')
+}
+
 function checkPR(id, pr, work) {
   requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
   const final = git('rev-parse', 'HEAD')
@@ -530,13 +544,23 @@ function checkPR(id, pr, work) {
   const live = snapshot(pass, pr, final)
   const check = passed(live.statusCheckRollup, 'Check')
   for (const link of check) verifyRun(runId(link), 'Check', {pr, final, base: pass.base})
-  const harness = passed(live.statusCheckRollup, 'Harness').map(runId)
+  const links = passed(live.statusCheckRollup, 'Harness')
+  const harness = links.map(runId)
   requireThat(text(live.body), 'missing PR evidence.')
   const body = checksum('body', live.body)
-  if (first) verifyEdit(first, body, harness)
+  const result = {id, pr, base: pass.base, final, check, harness, body}
+  if (first) {
+    verifyEdit(first, body, harness)
+    requireThat(check.includes(first.check[0]) && live.body.replaceAll('\r\n', '\n').includes(first.evidence),
+      'missing PR evidence or changed Check result.')
+  } else {
+    verifyRun(harness[0], 'Harness', result)
+    result.evidence = evidenceBlock(pass, final, check[0], links[0])
+  }
   requireThat(publication(id, true).final === final, 'head changed during CI.')
-  write(first ? path.join(pass.dir, 'ready') : results, {id, pr, base: pass.base, final, check, harness, body})
-  console.log(first ? 'Checks passed, ready for owner.' : 'Checks passed, record results and verify the edit.')
+  write(first ? path.join(pass.dir, 'ready') : results, result)
+  console.log(first ? 'Checks passed, ready for owner.' :
+    'Checks passed, record results and verify the edit. Include these lines in Evidence.\n' + result.evidence)
 }
 
 function run([command, ...args]) {
