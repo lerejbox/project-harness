@@ -123,6 +123,7 @@ printf '%s\0' "$@" > "$STUB_LOG.claude" || exit 1
 cat > "$STUB_LOG.claude-stdin" || exit 1
 case "$STUB" in
   prose) echo '{"type":"result","subtype":"success","is_error":false,"result":"(none)"}'; exit ;;
+  plain-refusal) echo '{"type":"result","subtype":"success","is_error":false,"result":"A guardrail prevents review."}'; exit ;;
   empty) exit 0 ;;
   edit) echo 'y = 2' >> app.py ;;
   commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review || exit 1 ;;
@@ -161,6 +162,7 @@ cat > "$STUB_LOG.stdin" || exit 1
 while [ $# -gt 1 ]; do [ "$1" = -o ] && answer=$2; shift; done
 case "$STUB" in
   legacy) printf '(none)\r\n' > "$answer" ;;
+  plain-refusal) echo 'A guardrail prevents review.' > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   empty) : > "$answer" ;;
   stdout) echo 'Review stopped. No declaration was written.' ;;
@@ -535,17 +537,30 @@ pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/m
 BUG_REVIEW_PASS="$pass" expect codex nonzero guardrail 'incomplete review'
 skipped_bug() {
   node -e '
-    const [id, range, refusal, prior] = process.argv.slice(1)
+    const [id, range, refusal, prior, reviewer] = process.argv.slice(1)
     const data = JSON.parse(prior)
     for (const item of data.reports) Object.assign(item, {id, range})
-    data.reports.push({id, range, axis: "Bug", reviewer: "Codex 0.177.4",
+    data.reports.push({id, range, axis: "Bug", reviewer,
       status: "skipped", refusal, scope: "remaining review", findings: []})
     console.log(JSON.stringify(data))
-  ' "$pass" "$base..$current" "$1" "$evidence" | (cd "$repo" && node "$gate" collect "$pass")
+  ' "$pass" "$base..$current" "$1" "$evidence" "${2:-Codex 0.177.4}" | (cd "$repo" && node "$gate" collect "$pass")
 }
 if skipped_bug 'unknown' 2>/dev/null; then problem "accepted a different refusal"; fi
 found=$(skipped_bug 'A guardrail prevents further review.') || problem "lost the permitted skip"
 [[ $found == *'Earlier finding.'* ]] || problem "dropped findings from a partial refusal"
+
+for agent in codex claude; do
+  git -C "$repo" switch -qc "plain-$agent" || exit 1
+  revision "plain-$agent"
+  current=$(git -C "$repo" rev-parse HEAD) || exit 1
+  issue=87 reviewer="Codex 0.177.4"
+  if [ "$agent" = claude ]; then issue=88; reviewer="Claude Code 2.1.345"; fi
+  pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main "$issue" "$agent" Comprehensive author) || exit 1
+  BUG_REVIEW_PASS="$pass" expect "$agent" nonzero plain-refusal "Reviewer: $reviewer"
+  if skipped_bug 'other' "$reviewer" 2>/dev/null; then problem "accepted unrelated refusal"; fi
+  found=$(skipped_bug 'A guardrail prevents review.' "$reviewer") || problem "lost guardrail refusal from $agent"
+  [ "$found" = '{}' ] || problem "invalid retained result"
+done
 
 [ "$fail" -eq 0 ] && echo "bug-review tests: passed."
 exit "$fail"
