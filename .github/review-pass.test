@@ -14,7 +14,7 @@ assert.equal(process.env.GH_TOKEN, 'dummy')
 const resolved = spawnSync(bash, ['-c', 'test "$(command -v gh)" = "$PWD/bin/gh"'])
 assert.equal(resolved.status, 0, 'expected the offline gh stub in the child shell')
 
-function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n', standalone = false, file = 'app') {
+function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exports = "twice"\n', standalone = false, file = 'app') {
   const cwd = fs.mkdtempSync(path.join(root, 'case-'))
   function run(command, args, input, status = 0, env = {}) {
     const result = spawnSync(command, args, {cwd, encoding: 'utf8', input, env: {...process.env, ...env}})
@@ -24,9 +24,10 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n',
   }
   const git = (...args) => run('git', args)
   const edit = (name, body) => fs.writeFileSync(path.join(cwd, name), body)
-  function commit(message) {
+  function commit(message, stage, testFile = 'app.test.js') {
     git('add', '-A')
     git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', message + ' (#84)')
+    if (stage) call('test', null, 0, stage, 'node', testFile)
     return git('rev-parse', 'HEAD')
   }
   git('init', '-q', '-b', 'main')
@@ -178,7 +179,7 @@ function startRepair(source) {
 
 function regression(repo) {
   repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n')
-  repo.commit('test rendered hint')
+  repo.commit('test rendered hint', 'red')
 }
 
 const proofOfRepair = {regression: 'node app.test.js failed, then passed', integration: 'scripts/check loads app',
@@ -190,7 +191,7 @@ test('Seal one tested repair, with no new review and no second submission', () =
   call('publish', null, 3)
   regression(repo)
   edit('app', 'module.exports = "once"\n')
-  const final = commit('show one hint')
+  const final = commit('show one hint', 'green')
   call('publish', null, 3)
   call('seal', proofOfRepair, 0, final)
   assert.deepEqual(JSON.parse(call('publish')), {reviewed: range, tested: head + '..' + final, final})
@@ -241,7 +242,7 @@ function twoFindings() {
 
 function labelTest(repo) {
   repo.edit('label.test.js', 'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
-  repo.commit('test label')
+  repo.commit('test label', 'red', 'label.test.js')
 }
 
 const bothFixed = 'module.exports = "once"\n// middle\n// corrected label\n'
@@ -254,10 +255,10 @@ test('Every fix in a grouped submission needs its own planned regression coverag
   assert.match(repo.call('seal', bothResults, 3, head), /regression/)
   const grouped = twoFindings()
   grouped.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
-  grouped.commit('fix hint')
+  grouped.commit('fix hint', 'green')
   labelTest(grouped)
   grouped.edit('app', bothFixed)
-  const final = grouped.commit('fix label')
+  const final = grouped.commit('fix label', 'green', 'label.test.js')
   grouped.call('seal', bothResults, 0, final)
   assert.equal(JSON.parse(grouped.call('publish')).final, final)
 })
@@ -283,7 +284,7 @@ test('Failed CI blocks publication and cannot be replayed, repaired or reviewed 
   const repo = startRepair()
   regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('correct the hint')
+  const final = repo.commit('correct the hint', 'green')
   repo.call('seal', proofOfRepair, 0, final)
   const pr = live(repo)
   assert.match(repo.watch(pr, 3, 'fail'), /FAILED: Check/)
@@ -314,7 +315,7 @@ test('A reviewer can identify a contiguous source range for one finding', () => 
   repo.call('plan', plan)
   regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('remove repeated hint')
+  const final = repo.commit('remove repeated hint', 'green')
   repo.call('seal', proofOfRepair, 0, final)
   assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
@@ -372,7 +373,7 @@ test('Changing branches cannot reserve the reviewed head or the repair again', (
   repeat(repo.head, 'other')
   regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('fix')
+  const final = repo.commit('fix', 'green')
   repo.call('seal', proofOfRepair, 0, final)
   repeat(final, 'other-repair')
 })
@@ -406,10 +407,10 @@ test('An insertion next to another finding consumes only the tested location', (
   repo.call('plan', {...plan, 'Combined.Issue.2': {...repair, tests: ['label.test.js']}})
   regression(repo)
   repo.edit('app', '// hint\nmodule.exports = "once"\n// wrong label\n')
-  repo.commit('insert the hint')
+  repo.commit('insert the hint', 'green')
   labelTest(repo)
   repo.edit('app', '// hint\nmodule.exports = "once"\n// corrected label\n')
-  const final = repo.commit('correct the label')
+  const final = repo.commit('correct the label', 'green', 'label.test.js')
   repo.call('seal', bothResults, 0, final)
   assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
@@ -422,4 +423,14 @@ test('One test commit cannot cover two distinct fixes just because the test file
   repo.edit('app', bothFixed)
   const final = repo.commit('bundle two fixes')
   assert.match(repo.call('seal', bothResults, 3, final), /regression/)
+})
+
+test('A written claim cannot substitute for running the test on both commits', () => {
+  const repo = startRepair()
+  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n')
+  repo.commit('only committed a test')
+  repo.edit('app', 'module.exports = "once"\n')
+  const final = repo.commit('fix without recording the runs')
+  assert.match(repo.call('seal', proofOfRepair, 3, final), /regression run/)
+  repo.call('publish', null, 3)
 })
