@@ -294,3 +294,11 @@ test('Conflicting fields in a review cannot be resolved by taking the last value
   const duplicate = report.replace('"status":', '"sta\\u0074us":"incomplete","status":')
   assert.match(repo.call('combined', duplicate, 3), /Duplicate keys/)
 })
+
+test('An adjacent edit cannot borrow the first line of a reported hunk', () => {
+  const repo = startRepair('change\n// unrelated feature\n')
+  regression(repo)
+  repo.edit('app', 'module.exports = "once"\n// changed unrelated feature\n')
+  const final = repo.commit('also change the next line')
+  assert.match(repo.call('seal', proofOfRepair, 3, final), /outside reported locations/)
+})
