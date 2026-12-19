@@ -623,6 +623,25 @@ test('a first restore can retry its own partial installation but cannot claim a 
   }
 })
 
+test('a failed npm clean install leaves the previous tools usable without a retry',t=>{
+  const {dir,run,read,apply}=fixture(t)
+  const before=policy(['typescript'],'format')
+  apply(before,withEnvironment(run))
+  const previous=read('node_modules/.harness-owner')
+  assert.throws(()=>apply(policy(['typescript'],'types'),(cwd,tool,args)=>{
+    if (args[0]!=='ci') return run(cwd,tool,args)
+    const modules=path.join(cwd,'node_modules')
+    for (const file of fs.readdirSync(modules)) fs.unlinkSync(path.join(modules,file))
+    fs.writeFileSync(path.join(modules,'partial'),'incomplete')
+    return 1
+  }),/npm ci/)
+  assert.equal(read('node_modules/tool'),'installed')
+  assert.equal(read('node_modules/.harness-owner'),previous)
+  assert.equal(fs.existsSync(path.join(dir,'node_modules/partial')),false)
+  assert.deepEqual(JSON.parse(read('.github/tooling.json')),before)
+  assert.match(read('package.json'),/prettier/)
+})
+
 test('an interrupted npm ci can retry only in the same owned directory',t=>{
   for (const replaced of [false,true]) {
     const {dir,run,read,apply,calls}=fixture(t)
