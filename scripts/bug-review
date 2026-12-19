@@ -12,7 +12,7 @@ usage() {
   exit 2
 }
 
-state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal; }
+state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal --ignore-submodules=none; }
 if [ "${1:-}" = --begin-round ]; then
   shift
   exec node "$(dirname "$0")/../.github/review-pass" begin "$@"
