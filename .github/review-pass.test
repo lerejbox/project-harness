@@ -650,3 +650,9 @@ test('Ambiguous Harness timing stops handoff', () => {
   const edit = {body: pr.body, lastEditedAt: workflow(pr, 102).created_at}
   assert.match(repo.watch(pr, 3, 'pass', {STUB_EDIT: JSON.stringify(edit)}), /unverified Harness/)
 })
+
+test('A refused classification escalates with the reviewer reason', () => {
+  const repo = fixture()
+  const report = repo.report('Combined', {...combined, level: 'refused', reason: 'A guardrail prevents classification.'})
+  assert.equal(repo.call('combined', report), 'Comprehensive')
+})
