@@ -10,7 +10,7 @@ const gate = path.join(__dirname, 'review-pass')
 const wrapper = path.join(__dirname, '../scripts/bug-review')
 const root = process.cwd()
 
-function fixture(level = 'Lightweight', provider = 'codex') {
+function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n') {
   const cwd = fs.mkdtempSync(path.join(root, 'case-'))
   function run(command, args, input, status = 0) {
     const result = spawnSync(command, args, {cwd, encoding: 'utf8', input})
@@ -33,7 +33,7 @@ function fixture(level = 'Lightweight', provider = 'codex') {
   git('remote', 'add', 'origin', cwd)
   git('fetch', '-q', 'origin', 'main')
   git('switch', '-qc', 'change')
-  edit('app', 'change\n')
+  edit('app', source)
   const head = commit('change')
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/main', '84', provider, level, 'author'])
   const range = base + '..' + head
@@ -161,8 +161,8 @@ test('A remote-only base change invalidates the review before a repair can open'
   repo.call('plan', plan, 3)
 })
 
-function startRepair() {
-  const repo = fixture()
+function startRepair(source) {
+  const repo = fixture(undefined, undefined, source)
   collect(repo)
   repo.call('plan', plan)
   return repo
@@ -213,4 +213,12 @@ test('A green suite cannot replace a preceding regression commit', () => {
   const mixed = repo.commit('change with its tests')
   assert.match(repo.call('seal', proofOfRepair, 3, mixed), /test-first/)
   repo.call('publish', null, 3)
+})
+
+test('A second hunk in the right file still needs a reported location', () => {
+  const repo = startRepair('change\n// middle\n// different feature\n')
+  regression(repo)
+  repo.edit('app', 'module.exports = "once"\n// middle\n// unrelated edit\n')
+  const final = repo.commit('extra work')
+  assert.match(repo.call('seal', proofOfRepair, 3, final), /outside reported locations/)
 })
