@@ -10,7 +10,7 @@ On planning, preview feedback or resumption run `node .github/issue-drafts.cjs l
 
 At the first checkable to-do, delegate local capture to one background writer for the discussion. Continue talking. Relay corrections in order, confirm pickup and verify the saved drafts and index. If delegation fails or is unavailable, reconcile outstanding edits and capture directly.
 
-Use [Writing an issue](#writing-an-issue) and the matching template. Keep one slug per problem. Include acceptance checks and dependencies. Replace superseded decisions, mark proposals and separate open questions. Keep private notes and local metadata outside the issue text.
+Use [Writing an issue](#writing-an-issue) for draft text only. Defer tracker actions to publication. Keep one slug per problem. Include acceptance checks and dependencies. Replace superseded decisions, mark proposals and separate open questions. Keep private notes and local metadata outside the issue text.
 
 Pipe the title, a blank line and the complete Markdown body as UTF-8 to `node .github/issue-drafts.cjs save SLUG new`. Use lowercase letters, digits and hyphens starting with a letter. For updates replace `new` with the revision printed by `list` before reading. Use the command for every edit. On a conflict reload and reconcile. Verify each active problem has one link and the intended contents.
 
