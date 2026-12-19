@@ -881,6 +881,35 @@ test('first boundary opt-in for an existing application uses its one top-level P
   assert.equal(verify(dir).status,0)
 })
 
+test('first Python opt-in accepts a reviewed native cycle exception and keeps it on opt-out',t=>{
+  const {dir,apply,read}=fixture(t)
+  const selected={...policy(['python']),boundaries:['python']}
+  apply(policy([]))
+  fs.mkdirSync(path.join(dir,'ledger'))
+  fs.writeFileSync(path.join(dir,'ledger','__init__.py'),'')
+  const config=path.join(dir,'.importlinter')
+  const reviewed=`[importlinter]
+root_package = ledger
+
+[importlinter:contract:cycles]
+name = No sibling cycles
+type = acyclic_siblings
+ancestors = ledger
+ignore_imports =
+    ledger.store -> ledger.ui
+`
+  const wildcard=reviewed.replace('ledger.store','ledger.*')
+  fs.writeFileSync(config,wildcard)
+  assert.throws(()=>apply(selected),/\.importlinter/)
+  assert.equal(read('.importlinter'),wildcard)
+  fs.writeFileSync(config,reviewed)
+  for (const choice of [selected,policy([]),selected]) {
+    apply(choice)
+    assert.equal(read('.importlinter'),reviewed)
+    assert.equal(verify(dir).status,0)
+  }
+})
+
 test('a renamed Python package can add both example contracts without changing the cycle rule',t=>{
   const {dir,apply,read}=fixture(t)
   const selected={...policy(['python']),boundaries:['python']}
