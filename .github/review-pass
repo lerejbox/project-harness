@@ -71,7 +71,7 @@ function launchBug(id, head, base, provider) {
   if (!id) id = begin(head, base, base, '-', provider, 'Comprehensive', 'direct', 'standalone')
   const pass = reservation(id)
   requireThat(head === pass.head && base === pass.base && provider === pass.provider &&
-    pass.level === 'Comprehensive', 'wrong Bug assignment.')
+    schedule(pass).separate.includes('Bug') && !fs.existsSync(path.join(pass.dir, 'evidence')), 'wrong Bug assignment.')
   write(path.join(pass.dir, 'bug-start'), {id, head, base, provider})
   return id
 }
@@ -111,9 +111,19 @@ function combined(pass, report) {
   console.log(level)
 }
 
+function schedule(pass) {
+  if (pass.level === 'Comprehensive') return {separate: axes}
+  const decision = read(path.join(pass.dir, 'combined'))
+  const separate = classify(pass, decision) === 'Lightweight' ? []
+    : axes.filter(axis => decision.sections[axis].status !== 'skipped')
+  return {decision, separate}
+}
+
 function collect(pass, {proof, reports}) {
   requireThat(!pass.standalone && text(proof) && Array.isArray(reports), 'need Finish reports and local proof.')
+  const {decision, separate} = schedule(pass)
   const reviewers = new Set([pass.author])
+  let consumed = 0
   const findings = {}
   function include(key, result) {
     result.findings.forEach((item, i) => { findings[key + '.' + (i + 1)] = item })
@@ -123,17 +133,23 @@ function collect(pass, {proof, reports}) {
     requireThat(report && !reviewers.has(report.reviewer), 'missing independent ' + axis + ' report.')
     identify(pass, report, axis)
     reviewers.add(report.reviewer)
+    consumed++
     section(report, axis)
     include(axis, report)
     return report
   }
 
-  const decision = read(path.join(pass.dir, 'combined'))
-  requireThat(classify(pass, decision) === 'Lightweight', 'need separate reports.')
-  reviewers.add(decision.reviewer)
-  for (const axis of axes) include('Combined.' + axis, decision.sections[axis])
+  if (decision) {
+    reviewers.add(decision.reviewer)
+    for (const axis of axes) include('Combined.' + axis, decision.sections[axis])
+  }
+  for (const axis of separate) {
+    const result = take(axis)
+    if (axis === 'Bug') requireThat(result.status === 'skipped' && !fs.existsSync(path.join(pass.dir, 'bug-start')),
+      'missing Bug receipt.')
+  }
   const security = take('Security')
-  requireThat(!security.findings.length && reports.length === 1, 'check the list of assignments.')
+  requireThat(!security.findings.length && reports.length === consumed, 'check the list of assignments.')
   write(path.join(pass.dir, 'evidence'), {id: pass.id, proof, reports, decision, findings})
   console.log(JSON.stringify(findings))
 }
