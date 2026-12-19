@@ -656,3 +656,13 @@ test('A refused classification escalates with the reviewer reason', () => {
   const report = repo.report('Combined', {...combined, level: 'refused', reason: 'A guardrail prevents classification.'})
   assert.equal(repo.call('combined', report), 'Comprehensive')
 })
+
+test('An empty successor cannot replay standalone Bug on a reviewed tree', () => {
+  const repo = fixture()
+  repo.git('switch', '-qc', 'sibling')
+  repo.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--allow-empty', '-qm', 'empty')
+  const head = repo.git('rev-parse', 'HEAD')
+  const cwd = repo.git('rev-parse', '--show-toplevel')
+  const result = spawnSync(process.execPath, [gate, 'bug', '', head, repo.base, 'codex'], {cwd})
+  assert.equal(result.status, 3)
+})
