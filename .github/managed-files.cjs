@@ -80,14 +80,14 @@ function managedFiles(dir,journal) {
     if (skipped.length) throw Error((error ? error.message+' ' : '')+'Review files left in place after rollback: '+skipped.join(', '))
     if (error) throw error
   }
-  return {target,read,replace,reserve,rollback}
+  return {target,read,replace,reserve,remember,rollback}
 }
 module.exports = {managedFiles}
 
 // Check the versions recorded by setup, then compare the bytes before and after each edit.
 if (require.main===module) {
   const [journal,...args]=process.argv.slice(2)
-  const {read,replace,rollback}=managedFiles(process.cwd(),journal)
+  const {read,replace,remember,rollback}=managedFiles(process.cwd(),journal)
   const {execFileSync}=require('node:child_process')
   function edit(file,version,plan) {
     const before=read(file)
@@ -100,6 +100,10 @@ if (require.main===module) {
     if (args[0]==='--rollback') {
       const changes=fs.readFileSync(journal,'utf8').split('\n').filter(Boolean).map(line=>JSON.parse(line))
       return rollback(null,changes)
+    }
+    if (args[0]==='--record') {
+      const {file,before,after}=edit(...args.slice(1))
+      return remember([file,after,before])
     }
     const edits=[]
     while (args.length) edits.push(edit(...args.splice(0,3)))
