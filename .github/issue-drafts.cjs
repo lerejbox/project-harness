@@ -64,7 +64,7 @@ function publish(gh, file, current, [repo, target, mode, ...extra]) {
   }
   const content = ['--title', title, '--body-file', '-']
   if (target === 'new') {
-    check(/^(bug|feature|maintenance|research)(,harness)?$/.test(mode), 'Check template labels')
+    check(mode.split(',').every(label => label.trim() && !/[\r\n]/.test(label)), 'Check template labels')
     check(!fs.existsSync(pending), 'Previous creation uncertain. Find the live issue before retrying.')
     for (let limit = 1000; ; limit *= 2) {
       const open = JSON.parse(issue('list', ['--state', 'open', '--limit', String(limit), '--json', 'title']))
