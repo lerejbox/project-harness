@@ -253,7 +253,8 @@ function locations(head, commit, file, fixes) {
     const first = Number(start)
     const last = count === '0' ? first + 1 : first + Number(count) - 1
     const matches = fixes.filter(fix => fix.file === file && fix.line >= first && fix.line <= last)
-    requireThat(matches.length, 'outside reported locations: ' + file)
+    const named = new Set(matches.map(fix => fix.line))
+    requireThat(named.size >= Math.max(1, Number(count)), 'outside reported locations: ' + file)
     for (const fix of matches) covered.add(fix.key)
   }
   requireThat(covered.size, 'no text repair in ' + file)
