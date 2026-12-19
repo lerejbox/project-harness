@@ -167,6 +167,10 @@ function checkPair(previous,manifest,lock,run,tool,args) {
   }
 }
 
+function pythonBaseline(dir) {
+  return templates['.importlinter'].replace(/\bapp\b/g,initialPythonPackage(dir))
+}
+
 // Keep the cycle contract first. Accept only concrete exceptions and the two
 // native contract forms shown in the installed file.
 function pythonRules(text) {
@@ -406,7 +410,7 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
         if (!templates[config]) throw Error('Missing check settings for '+config)
         files[config]=config==='ruff.toml' && !checks.includes('lint') ? 'line-length = 88\n' : templates[config]
         if (config==='.importlinter' && !previous.has(config))
-          files[config]=templates[config].replace(/\bapp\b/g,initialPythonPackage(dir))
+          files[config]=pythonBaseline(dir)
       }
     }
     const hashes=Object.fromEntries([...Object.entries(files).map(([f,text])=>[f,hash(text)]),...retained])
@@ -453,7 +457,12 @@ function provision(dir,project,choices,run,allowDownloads=false,mode,wiring=[],j
         try {
           require('node:child_process').execFileSync(process.execPath,[require.resolve('./tooling.cjs'),'preview'],
             {cwd:dir,input:files[policy],stdio:['pipe','inherit','inherit']})
-        } catch { throw Error('Check the selected tools and settings before retrying.') }
+        } catch {
+          const hint=selected.python?.checks.includes('boundaries') && !previous.has('.importlinter')
+            ? ' For existing Python cycles, run node .github/provision.cjs --python-baseline and list only reviewed edges under ignore_imports.'
+            : ''
+          throw Error('Check the selected tools and settings before retrying.'+hint)
+        }
       }
       for (const [file,text] of previous) if (!(file in files) && !(file in paused)) replace(file,text,null)
       for (const file of new Set([...Object.keys(files),...previous.keys()])) {
@@ -483,6 +492,11 @@ if (require.main===module) {
       {cwd,stdio:'ignore',timeout:120000,env:{...process.env,
         UV_PROJECT_ENVIRONMENT:path.join(cwd,'.venv'),UV_PYTHON_DOWNLOADS:'never'}}).status
   try {
+    if (process.argv[2]==='--python-baseline') {
+      const dir=process.cwd()
+      managedFiles(dir).replace('.importlinter',null,pythonBaseline(dir))
+      return console.log('In .importlinter, list only reviewed cycle edges under ignore_imports before retrying setup.')
+    }
     if (process.argv[2]==='--verify') {
       const {previous}=loadManaged(process.cwd(),run)
       if (!previous.has(policy)) throw Error('Restore the tooling receipt.')
