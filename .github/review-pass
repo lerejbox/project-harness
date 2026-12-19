@@ -76,9 +76,44 @@ function launchBug(id, head, base, provider) {
   return id
 }
 
+const axes = ['Issue', 'Standards', 'Bug']
+const text = value => typeof value === 'string' && value.trim().length > 0
+const input = () => JSON.parse(fs.readFileSync(0, 'utf8'))
+
+function identify(pass, report, axis) {
+  requireThat(report.id === pass.id && report.range === pass.range && report.axis === axis &&
+    text(report.reviewer) && report.reviewer !== pass.author, 'wrong range, assignment or reviewer for ' + axis)
+}
+
+function section(result, axis) {
+  requireThat(result?.status === 'complete' && text(result.summary) && Array.isArray(result.findings),
+    'incomplete ' + axis + ' report.')
+  for (const item of result.findings) {
+    requireThat(text(item.file) && Number.isSafeInteger(item.line) && item.line > 0 && text(item.description),
+      'invalid finding in ' + axis)
+    if (axis === 'Bug') requireThat(['important', 'pre_existing', 'nit'].includes(item.severity), 'invalid severity.')
+  }
+}
+
+function classify(pass, report) {
+  requireThat(pass.level === 'Lightweight', 'combined review was not scheduled.')
+  identify(pass, report, 'Combined')
+  requireThat(['Lightweight', 'Comprehensive', 'uncertain'].includes(report.level) && text(report.reason),
+    'missing level decision.')
+  for (const axis of axes) section(report.sections[axis], axis)
+  return report.level === 'Lightweight' ? 'Lightweight' : 'Comprehensive'
+}
+
+function combined(pass, report) {
+  const level = classify(pass, report)
+  write(path.join(pass.dir, 'combined'), report)
+  console.log(level)
+}
+
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
   if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
+  if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
   throw Error('invalid review command.')
 }
 
