@@ -48,4 +48,18 @@ reject begin
 reject bash "$script" --begin-round "$head" --extra-rounds 1
 echo "review reservation: passed."
 cd "$work"
+mkdir bin
+cat > bin/gh <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  "pr view 7 --json headRefOid --jq .headRefOid") echo "$STUB_HEAD" ;;
+  "pr view 7 --json "*) echo "$STUB_PR" ;;
+  "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=$STUB_HEAD"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 1 ;;
+esac
+STUB
+chmod +x bin/gh
+export PATH="$work/bin:$PATH"
+offline_tools "$work/bin" gh
 REVIEW_BASH="$BASH" node --test "$here/review-pass.test"

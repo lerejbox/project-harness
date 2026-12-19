@@ -9,11 +9,15 @@ const bash = process.env.REVIEW_BASH
 const gate = path.join(__dirname, 'review-pass')
 const wrapper = path.join(__dirname, '../scripts/bug-review')
 const root = process.cwd()
+assert.equal(process.env.GIT_ALLOW_PROTOCOL, 'file', 'run bash .github/review-rounds.test.sh')
+assert.equal(process.env.GH_TOKEN, 'dummy')
+const resolved = spawnSync(bash, ['-c', 'test "$(command -v gh)" = "$PWD/bin/gh"'])
+assert.equal(resolved.status, 0, 'expected the offline gh stub in the child shell')
 
 function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n') {
   const cwd = fs.mkdtempSync(path.join(root, 'case-'))
-  function run(command, args, input, status = 0) {
-    const result = spawnSync(command, args, {cwd, encoding: 'utf8', input})
+  function run(command, args, input, status = 0, env = {}) {
+    const result = spawnSync(command, args, {cwd, encoding: 'utf8', input, env: {...process.env, ...env}})
     const out = result.stdout + result.stderr
     assert.equal(result.status, status, args.join(' ') + '\n' + (result.error ?? out))
     return out.trim()
@@ -40,7 +44,10 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'change\n')
   const call = (command, data, status, ...args) =>
     run(process.execPath, [gate, command, id, ...args], JSON.stringify(data), status)
   const report = (axis, result) => ({id, range, axis, reviewer: axis + '-reader', ...result})
-  return {call, report, range, git, edit, commit, head, id, base}
+  const watch = (pr, status = 0, bucket = 'pass') => run(bash,
+    [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
+    {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket})
+  return {call, report, range, git, edit, commit, head, id, base, watch}
 }
 
 const clean = {status: 'complete', summary: 'No findings.', findings: []}
@@ -248,4 +255,21 @@ test('Every fix in a grouped submission needs its own planned regression coverag
   const final = grouped.commit('fix label')
   grouped.call('seal', bothResults, 0, final)
   assert.equal(JSON.parse(grouped.call('publish')).final, final)
+})
+
+function live(repo, harness = 'first') {
+  const job = (name, link) => ({name, workflowName: name, status: 'COMPLETED', conclusion: 'SUCCESS',
+    detailsUrl: 'https://example.com/' + link})
+  return {number: 7, state: 'OPEN', baseRefName: 'main', headRefName: 'change', isCrossRepository: false,
+    baseRefOid: repo.base, headRefOid: repo.git('rev-parse', 'HEAD'),
+    statusCheckRollup: [job('Check', 'check'), job('Harness', harness)]}
+}
+
+test('CI verifies the final submission and a fresh Harness run after the evidence edit', () => {
+  const repo = fixture()
+  collect(repo, [])
+  repo.call('plan', {})
+  assert.match(repo.watch(live(repo)), /record results/)
+  assert.match(repo.watch(live(repo, 'edited')), /ready for owner/)
+  repo.watch(live(repo, 'again'), 3)
 })
