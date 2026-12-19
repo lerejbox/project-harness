@@ -101,3 +101,32 @@ test('Independent verification is required for every retained Security item', ()
   const kept = call('collect', {proof, reports: [source, first, second, third]})
   assert.deepEqual(JSON.parse(kept), {'Security.1': finding})
 })
+
+const repair = {rating: 'Normal use', reason: 'Breaks the saved hint.', reproduction: 'Saved input shows two hints.',
+  tests: ['app.test.js']}
+const plan = {'Combined.Issue.1': repair}
+function collect(repo, findings = [finding]) {
+  const {call, report} = repo
+  const issue = {status: 'complete', summary: 'Checked the hint.', findings}
+  call('combined', report('Combined', {...combined, sections: {...combined.sections, Issue: issue}}))
+  call('collect', {proof, reports: [report('Security', skipped)]})
+}
+
+test('Plan freezes verified findings and regression paths before edits and only once', () => {
+  const repo = fixture()
+  const {call} = repo
+  call('plan', plan, 3)
+  collect(repo)
+  for (const invalid of [{}, {...plan, extra: repair}, {'Combined.Issue.1': {...repair, reproduction: ''}},
+    {'Combined.Issue.1': {...repair, tests: ['other']}},
+    {'Combined.Issue.1': {...repair, rating: 'Report only'}}]) call('plan', invalid, 3)
+  assert.equal(call('plan', plan), 'repair')
+  call('plan', plan, 3)
+  const other = fixture()
+  collect(other, [{...finding, file: 'unrelated'}])
+  other.call('plan', plan, 3)
+  const dirty = fixture()
+  collect(dirty)
+  dirty.edit('pending', 'changed')
+  dirty.call('plan', plan, 3)
+})
