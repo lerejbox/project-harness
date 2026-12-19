@@ -5,7 +5,7 @@ const fs = require('node:fs')
 const { join, resolve } = require('node:path')
 const { scopeOf } = require('./door.cjs')
 const { snapshot } = require('./door-snapshot.cjs')
-const { watch } = require('./door-review.cjs')
+const { watch, runReview } = require('./door-review.cjs')
 
 const head = 'a'.repeat(40), tip = 'b'.repeat(40), mergeBase = 'c'.repeat(40)
 const repo = 'org/project'
@@ -30,7 +30,7 @@ function github(pages, events = () => [[]]) {
       assert.match(query, /timelineItems\(last:\s*1,\s*itemTypes:\s*\[LABELED_EVENT,\s*UNLABELED_EVENT\]/)
       const repository = {}
       for (const [, alias, number] of query.matchAll(/(p\d+):\s*pullRequest\(number:\s*(\d+)\)/g)) {
-        const latest = events(Number(number)).flat().at(-1)
+        const latest = events(Number(number)).flat().filter(e => ['labeled','unlabeled'].includes(e.event)).at(-1)
         const nodes = latest ? [{ id: String(latest.id) }] : []
         repository[alias] = { number: Number(number), state: 'OPEN', timelineItems: { nodes } }
       }
@@ -131,7 +131,7 @@ test('a rename across the harness boundary counts both names', () => {
   }
 })
 
-test('a registry edit protects both newly listed files and removed base entries', t => {
+function checkout(t) {
   const cwd = fs.mkdtempSync(join(require('node:os').tmpdir(), 'door-'))
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }))
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: join(cwd, 'empty') }
@@ -145,6 +145,52 @@ test('a registry edit protects both newly listed files and removed base entries'
     return git('rev-parse', 'HEAD').trim()
   }
   git('init', '-q')
+  const bash = process.platform === 'win32'
+    ? resolve(git('--exec-path').trim(), '../../../bin/bash.exe') : 'bash'
+  const run = (command, args, input) => {
+    if (command === 'git') return git(...args)
+    assert.equal(command, 'bash')
+    return execFileSync(bash, args, { cwd: resolve(__dirname, '..'), input, encoding: 'utf8' })
+  }
+  return { cwd, commit, run }
+}
+
+test('assignment leaves the watcher and an independent handoff current, unlike a restored label', async t => {
+  const { cwd, commit, run } = checkout(t)
+  fs.writeFileSync(join(cwd, 'note'), 'one')
+  const base = commit()
+  fs.writeFileSync(join(cwd, 'note'), 'two')
+  const live = { ...pull, base: { ...pull.base, sha: base }, head: { ...pull.head, sha: commit() } }
+  const label = pull.labels[0]
+  const events = [{ id: 1, event: 'labeled', label }]
+  const gh = github(() => [[live]], () => [events])
+  const current = (pr, ids) => snapshot(pr, ids, (command, args, input) => {
+    if (command !== 'gh') return run(command, args, input)
+    if (args[1] === 'repos/org/project/pulls/7') return JSON.stringify(live)
+    return gh(command, args)
+  })
+  const ticket = runReview(['start','7','worker'], current)
+  const reply = { ...ticket.request, reviewer:'reader', fresh:true, independent:true,
+    complete:true, reversible:true, customMatch:false, reason:'A revert restores the previous note.' }
+  const finish = () => runReview(['finish','ticket','reader'], current, file => file ? ticket : reply)
+  const notices = []
+  let polls = 0
+  await watch(gh, batch => notices.push(batch), async () => {
+    if (++polls === 1) {
+      events.push({ id: 2, event:'assigned' })
+      live.updated_at = '2026-12-18T00:00:00Z'
+      assert.equal(finish().status, 'current')
+    } else if (polls === 2) {
+      events.push({ id: 3, event:'unlabeled', label }, { id: 4, event:'labeled', label })
+      assert.equal(finish().status, 'blocked')
+    }
+    return polls < 3
+  })
+  assert.deepEqual(notices, [[7],[7]])
+})
+
+test('a registry edit protects both newly listed files and removed base entries', t => {
+  const { cwd, commit, run } = checkout(t)
   fs.mkdirSync(join(cwd, '.github'))
   const registry = join(cwd, '.github/harness-paths')
   const original = fs.readFileSync(join(__dirname, 'harness-paths'), 'utf8')
@@ -154,13 +200,8 @@ test('a registry edit protects both newly listed files and removed base entries'
   fs.writeFileSync(join(cwd, 'REVIEW.md'), 'Review')
   fs.writeFileSync(join(cwd, 'tsconfig.json'), '{}')
   const proposed = commit()
-  const bash = process.platform === 'win32'
-    ? resolve(git('--exec-path').trim(), '../../../bin/bash.exe') : 'bash'
   const result = snapshot(7, ['worker'], (command, args, input) => {
-    if (command === 'git') return git(...args)
-    if (command === 'bash') return execFileSync(bash, args, {
-      cwd: resolve(__dirname, '..'), input, encoding: 'utf8'
-    })
+    if (command !== 'gh') return run(command, args, input)
     if (args[1] === 'repos/org/project/pulls/7') {
       return JSON.stringify({ ...pull, base: { ...pull.base, sha: base }, head: { ...pull.head, sha: proposed } })
     }
