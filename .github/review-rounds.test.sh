@@ -39,7 +39,17 @@ reject() {
 }
 reject begin
 git worktree add -q -b another "$work/linked" HEAD
-(cd "$work/linked" && reject begin)
+(
+  cd "$work/linked"
+  reject begin
+  git switch -qc standalone
+  echo next >> app
+  git add app
+  commit standalone
+  echo local >> app
+  bash "$script" --begin-round "$(git rev-parse HEAD)" "$base" origin/main - codex Comprehensive author standalone >/dev/null
+  grep -qx local app
+)
 echo later >> app
 git add app
 commit later
@@ -47,6 +57,18 @@ head=$(git rev-parse HEAD)
 reject begin
 reject bash "$script" --begin-round "$head" --extra-rounds 1
 echo "review reservation: passed."
+
+# The template suite runs the full transition matrix. Its nested setup tests
+# exercise reservation above and verify that the installed inputs are identical.
+if [[ ${HARNESS_SETUP_TESTING:-} == 1 && -n ${HARNESS_TEMPLATE_DIR:-} && -f "$here/harness-version" ]]; then
+  for file in .github/{offline.sh,review-rounds.test.sh,review-pass,review-pass.test,review-json,review-declaration,review-declaration.json} \
+    scripts/{bug-review,wait-for-checks} docs/agents/review-pass.md \
+    .{agents,claude}/skills/{implement/{SKILL,PR},standards-review/SKILL}.md; do
+    cmp "$HARNESS_TEMPLATE_DIR/$file" "$here/../$file"
+  done
+  echo "setup: installed review commands, tests and instructions match the template."
+  exit 0
+fi
 cd "$work"
 mkdir bin
 cat > bin/gh <<'STUB'

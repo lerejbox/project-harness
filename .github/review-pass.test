@@ -234,7 +234,7 @@ test('A green suite cannot replace a preceding regression commit', () => {
 })
 
 test('A second hunk in the right file still needs a reported location', () => {
-  const repo = startRepair('change\n// middle\n// different feature\n')
+  const repo = startRepair('module.exports = "twice"\n// middle\n// different feature\n')
   regression(repo)
   repo.edit('app', 'module.exports = "once"\n// middle\n// unrelated edit\n')
   const final = repo.commit('extra work')
@@ -242,7 +242,7 @@ test('A second hunk in the right file still needs a reported location', () => {
 })
 
 function twoFindings() {
-  const repo = fixture('Lightweight', 'codex', 'change\n// middle\n// wrong label\n')
+  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// middle\n// wrong label\n')
   collect(repo, [finding, {...finding, line: 3, description: 'Wrong label.'}])
   repo.call('plan', {...plan, 'Combined.Issue.2': {...repair, tests: ['label.test.js']}})
   regression(repo)
@@ -255,7 +255,9 @@ function labelTest(repo) {
 }
 
 const bothFixed = 'module.exports = "once"\n// middle\n// corrected label\n'
-const bothResults = {...proofOfRepair, resolved: {...proofOfRepair.resolved, 'Combined.Issue.2': 'Correct label.'}}
+const bothResults = {regression: 'node app.test.js and node label.test.js each failed then passed',
+  integration: 'scripts/check ran both test files and loaded the app',
+  resolved: {...proofOfRepair.resolved, 'Combined.Issue.2': 'Correct label.'}}
 
 test('Every fix in a grouped submission needs its own planned regression coverage', () => {
   const repo = twoFindings()
@@ -313,7 +315,7 @@ test('Conflicting fields in a review cannot be resolved by taking the last value
 })
 
 test('An adjacent edit cannot borrow the first line of a reported hunk', () => {
-  const repo = startRepair('change\n// unrelated feature\n')
+  const repo = startRepair('module.exports = "twice"\n// unrelated feature\n')
   regression(repo)
   repo.edit('app', 'module.exports = "once"\n// changed unrelated feature\n')
   const final = repo.commit('also change the next line')
@@ -321,7 +323,7 @@ test('An adjacent edit cannot borrow the first line of a reported hunk', () => {
 })
 
 test('A reviewer can identify a contiguous source range for one finding', () => {
-  const repo = fixture('Lightweight', 'codex', 'change\n// repeated hint\n')
+  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// repeated hint\n')
   collect(repo, [{...finding, endLine: 2}])
   repo.call('plan', plan)
   regression(repo)
@@ -427,7 +429,7 @@ test('An insertion next to another finding consumes only the tested location', (
 })
 
 test('One test commit cannot cover two distinct fixes just because the test file is shared', () => {
-  const repo = fixture('Lightweight', 'codex', 'change\n// middle\n// wrong label\n')
+  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// middle\n// wrong label\n')
   collect(repo, [finding, {...finding, line: 3, description: 'Wrong label.'}])
   repo.call('plan', {...plan, 'Combined.Issue.2': repair})
   regression(repo)
