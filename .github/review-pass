@@ -201,7 +201,6 @@ function testPath(file) {
 }
 
 function plan(pass, decisions) {
-  clean()
   const evidence = read(path.join(pass.dir, 'evidence'))
   const items = Object.entries(evidence.findings)
   requireThat(evidence.id === pass.id && decisions && !Array.isArray(decisions) &&
@@ -255,7 +254,7 @@ function run([command, ...args]) {
   if (command === 'bug' && args.length === 4) return console.log(launchBug(...args))
   if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
-  if (command === 'plan' && args.length === 1) return plan(reservation(args[0]), input())
+  if (command === 'plan' && args.length === 1) return plan(current(args[0]), input())
   if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
   throw Error('invalid review command.')
 }
