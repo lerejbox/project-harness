@@ -1366,6 +1366,8 @@ save_selection() {
 
 load_release() {
   [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Give the README tag with --release vX.Y.Z."
+  git --no-lazy-fetch --no-replace-objects --version >/dev/null 2>&1 ||
+    die "Update Git to a version supporting --no-lazy-fetch and --no-replace-objects for independent door review."
   fetch_template "refs/tags/$release"
   [ -f "$template_dir/.codex/hooks.json" ] && [ -f "$template_dir/.agents/skills/standards-review/SKILL.md" ] ||
     die "$release predates the shared agent guardrails. Choose a compatible release."
