@@ -461,17 +461,20 @@ function passed(jobs, name) {
   return matching.map(job => job.detailsUrl)
 }
 
-function checkPR(id, pr) {
+function checkPR(id, pr, work) {
   requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
-  const {final} = publication(id, true)
-  const pass = current(id, final)
+  const final = git('rev-parse', 'HEAD')
+  const pass = reservation(id, final)
   const results = path.join(pass.dir, 'checks')
   const first = fs.existsSync(results) && read(results)
   const phase = first ? 'edited' : 'initial'
   write(path.join(pass.dir, phase), {id, pr, final})
   if (first) requireThat(first.id === id && first.pr === pr && first.final === final, 'different PR.')
+  requireThat(publication(id, true).final === final, 'head changed before CI.')
   snapshot(pass, pr, final)
-  execFileSync(bash, [path.join(__dirname, '../scripts/wait-for-checks'), pr], {stdio: 'inherit'})
+  const watcher = path.join(__dirname, '../scripts/wait-for-checks')
+  execFileSync(bash, ['-c', 'source "$2" "$1" && work="$3" && wait_for_checks', 'check', pr, watcher, work],
+    {stdio: 'inherit'})
   const jobs = snapshot(pass, pr, final)
   const check = passed(jobs, 'Check')
   const harness = passed(jobs, 'Harness')
@@ -490,7 +493,7 @@ function run([command, ...args]) {
   if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
   if (command === 'test') return runTest(...args)
   if (command === 'seal' && args.length === 2) return seal(args[0], args[1], input())
-  if (command === 'ci' && args.length === 2) return checkPR(...args)
+  if (command === 'ci' && args.length === 3) return checkPR(...args)
   throw Error('invalid review command.')
 }
 
