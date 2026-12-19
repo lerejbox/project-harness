@@ -103,7 +103,7 @@ exports.recordBug = function (id, provider, reviewer, review) {
   bugLaunch(pass)
   requireThat(provider === pass.provider, 'wrong provider.')
   write(path.join(pass.dir, 'bug'), {id, range: pass.range, reviewer, axis: 'Bug',
-    status: review.status, summary: review.reason, findings: review.findings})
+    status: review.status, summary: review.reason, findings: review.findings, plain: review.plain === true})
 }
 
 const axes = ['Issue', 'Standards', 'Bug']
@@ -200,8 +200,14 @@ function collect(pass, {proof, reports}) {
         identify(pass, bug, axis)
         const skip = take(axis)
         requireThat(skip.status === 'skipped' && skip.reviewer === bug.reviewer &&
-          skip.refusal === bug.summary && skip.findings.length === 0, 'unmatched Bug refusal.')
-        include(axis, bug)
+          skip.refusal === bug.summary, 'unmatched Bug refusal.')
+        if (bug.plain) {
+          requireThat(skip.findings.every(item => bug.summary.includes(item.description) &&
+            bug.summary.includes(item.file) && bug.summary.includes(item.severity)), 'unmatched plain finding.')
+        } else {
+          requireThat(!skip.findings.length, 'use the findings in the incomplete declaration.')
+          include(axis, bug)
+        }
       } else take(axis, bug)
     } else {
       const result = take(axis)

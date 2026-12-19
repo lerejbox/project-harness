@@ -9,7 +9,7 @@ const {recordBug} = require('./review-pass')
 // reply for exact matching to a coordinator-confirmed skip. It cannot pass.
 function undeclared(answer) {
   if (typeof answer !== 'string' || !answer.trim() || '[{'.includes(answer.trimStart()[0])) return
-  recordBug(pass, agent, reviewer, {status: 'incomplete', reason: answer.trimEnd(), findings: []})
+  recordBug(pass, agent, reviewer, {status: 'incomplete', reason: answer.trimEnd(), plain: true, findings: []})
 }
 
 function reject(message) {
