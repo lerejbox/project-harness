@@ -39,7 +39,7 @@ The local records check consistency. They rely on you to apply the [decision rul
 - For a permitted pre-launch skip, record the refusal with `beforeLaunch` set to `true`, your session ID as `reviewer` and empty `findings`.
 - For each finding preserve the original details in `description`, with the Git path in `file` and a positive `line` in the reviewed tree. Include `endLine` only for an inclusive range named by the reviewer. Include Bug `severity` exactly as returned.
 
-For Lightweight run `node .github/review-pass combined ID` before scheduling any escalation. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive`, `uncertain` or `refused` with the verbatim refusal as the reason), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the resulting level.
+For Lightweight run `node .github/review-pass combined ID` before acting on the verdict. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive`, `uncertain` or `refused` with the verbatim refusal as the reason), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the level for local checks.
 
 At Finish run `node .github/review-pass collect ID` with a JSON object. Use a nonempty string `proof` describing impact, checks and outcomes, and an array `reports` containing one object per separate report with its identity and section fields together. Use axes `Security`, `Issue`, `Standards` as assigned and `Refute.1`, `Refute.2`, … in original finding order. Each completed verification includes integer `score`, its reasoning in the summary and empty findings. Omit stored reports.
 
