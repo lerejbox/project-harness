@@ -16,7 +16,11 @@ Review the committed diff between a fixed point and `HEAD`. Apply these scope ru
 
 ### 1. Pin the fixed point
 
-Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, run `git fetch origin`, use `origin/<default branch>`, and say so.
+Use the first matching rule and state the fixed point:
+
+1. **Explicit comparison:** keep the caller's commit SHA, branch, tag or relative expression such as `HEAD~5`.
+2. **PR without a comparison:** run `gh pr view <PR> --json baseRefName,baseRefOid,headRefOid` in the target repository. Require local `HEAD` to match `headRefOid`. Use `baseRefOid` for the named target, fetching the target branch if needed. Stop and report if you cannot verify the PR or either commit.
+3. **Otherwise:** run `git fetch origin` and use `origin/<default branch>`.
 
 Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs. Use those IDs for `<fixed-point>` and `<head>` below. Record the reviewed range as `<merge-base>..<head>` using `git merge-base <fixed-point> <head>`. Stop and report if the range is uncertain.
 
@@ -135,7 +139,7 @@ Assign each finding to a separate fresh sub-agent. Run at most three security re
 
 Label the level decision, local proof and each report (including Bug and each refuter) with the reviewed range. Include every skip record. Stop on missing or conflicting provenance.
 
-**Range check.** For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Resolve the original fixed point, merge base and HEAD again. Require all three to equal their pinned IDs and verify the range on every report and skip. Stop on any change or uncertainty.
+**Range check.** For a PR-derived fixed point, repeat the PR lookup and require all three fields to be unchanged. For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Resolve the original fixed point, merge base and HEAD again. Require all three to equal their pinned IDs and verify the range on every report and skip. Stop on any change or uncertainty.
 
 Present the applicable sections (`## Standards`, `## Issue`, `## Bug`, `## Security`) separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
 
