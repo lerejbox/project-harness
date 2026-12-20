@@ -54,6 +54,8 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 - For a required repair add `reproduction` with the verified failure and a nonempty `tests` array of regression test paths. Choose paths separate from every repair target. Use test or spec filenames such as `app.test.js`, `test_app.py` or files under a tests directory.
 - If any reported intervals overlap, or two touch and share tests, give every required repair an integer `pair` in order from 1 with no gaps. Use the same number only for duplicate reports of one defect at overlapping locations. Identical skill mirrors under .agents and .claude count as one location when both blobs match before and after the change. Each pair must change different original lines. If separate fixes would rewrite the same line, stop before editing.
 
+If validation rejects a grouping before saving the plan, correct the numbering on the same reports and submit the plan again. Once saved, it is final.
+
 The result is `reviewed` for unchanged delivery or `repair` for one grouped submission. A PR label cannot grant either result.
 
 ## Submit a repair
@@ -69,13 +71,15 @@ Run `node .github/review-pass seal ID FINAL_HEAD` once, with the full repaired c
 
 ## Bounded corrections
 
-Keep all receipts. Record the failed command, cause, correction and fresh results in PR evidence. Each option is available once per pass. Stop if recovery fails, the cause is uncertain, a product assertion failed, a new defect appears or another substantive edit is needed. Never weaken a test or change the repair plan.
+Keep all receipts. Record the failed command, cause, correction and fresh results in PR evidence. Allow one correction per stage on this pass. Stop if recovery fails, the cause is uncertain, a product assertion failed, a new defect appears or another substantive edit is needed. Never weaken a test or change the repair plan.
 
-- **Fixture failed during green.** Inspect the failure. Commit only the fixture correction in the planned test files. Run `node .github/review-pass fixture ID "cause" node app.test.js` with the original command. Confirm the corrected test fails for the intended reason on the red tree and passes on the fix. Seal the corrected head normally.
-- **Verification failed after recording the submission.** Once the environment or verifier is fixed, run `node .github/review-pass verify ID "cause"` on the identical head. This rechecks the saved plan and proof and runs the full suite.
-- **CI rejected mixed documentation.** Confirm from the log that only Harness failed because an optional README edit accompanied harness changes. Check all PR revisions for failed commits. Stop on missing history, the third failed SHA, an expired watcher, or an uncertain result. If the issue remains fully delivered without that edit and there was no repair, restore only README.md to the reviewed base in one follow-up commit. Pipe `{"reason":"diagnosis","failed":["full failed commit ID"]}` with every distinct failed SHA to `node .github/review-pass correct-ci ID PR_NUMBER`. Publish the returned scope through the normal steps on this PR with fresh CI. Never restart an expired wait.
+- **Fixture failed during green.** Inspect the failure. Commit only the fixture correction in the planned test files. Run `node .github/review-pass fixture ID "cause" "expected red diagnostic" node app.test.js` with the original command. Use a distinctive failure message from the intended assertion. Check that it appears only on red. Both runs use fresh worktrees at the same path. Continue any remaining planned pairs before sealing.
+- **Verification failed after recording the submission.** Once the environment or verifier is fixed, run `node .github/review-pass verify ID "cause"` on the identical head. History verification and the test suite each have one retry. A history error leaves the suite retry available. For a checkout line-ending mismatch, confirm the files match the committed blobs after normalization and repeat the failed comparison first. Never edit committed code to qualify for a retry.
+- **CI failed.** Confirm the failed checks and all failed commit IDs on this PR. Stop on incomplete history, the third distinct failed commit, or an expired deadline. Choose one route.
+  - For a diagnosed infrastructure failure keep the exact commit, including any sealed repairs.
+  - If only Harness rejected an optional README edit alongside harness changes and there was no repair, restore only README.md to the reviewed base in one commit. Confirm the issue is still fully delivered.
 
-For dev work a new tip may land before or after pushing. Verify the original merge base and check for conflicts. Other bases stay pinned.
+  Before rerunning or pushing, pipe `{"reason":"diagnosis","failed":["full failed commit ID"]}` with every distinct failed SHA to `node .github/review-pass correct-ci ID PR_NUMBER`. Run `publish` below. Rerun the failed jobs or push the README withdrawal on the same PR. Verify fresh results within the original deadline.
 
 ## Publish and verify
 

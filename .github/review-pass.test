@@ -39,7 +39,14 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   git('fetch', '-q', 'origin', target)
   git('switch', '-qc', 'change')
   if (file === 'with-doc') edit('README.md','Extra explanation')
-  edit(file, source)
+  edit(file === 'with-doc' ? 'AGENTS.md' : file, source)
+  if (file === 'mirrors') {
+    for (const folder of ['.agents', '.claude']) {
+      fs.mkdirSync(path.join(cwd, folder, 'skills', 'demo'), {recursive:true})
+      edit(folder + '/skills/demo/SKILL.md','before\n')
+    }
+    edit('app','module.exports = "once"\n')
+  }
   const head = commit('change')
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/'+target, standalone ? '-' : '84',
     provider, level, 'author', ...(standalone ? ['standalone'] : [])])
@@ -54,8 +61,8 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
       STUB_INITIAL: JSON.stringify(workflow(pr, 101)),
       STUB_RUN: JSON.stringify(workflow(pr, 102)),
       STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
-  const correct = (pr, status, failed) => run(process.execPath,[gate,'correct-ci',id,'7'],
-    JSON.stringify({reason:'Mixed documentation and harness changes',failed}),status,{STUB_PR:JSON.stringify(pr)})
+  const correct = (pr, status, failed, history = [pr.headRefOid]) => run(process.execPath,[gate,'correct-ci',id,'7'],
+    JSON.stringify({reason:'Mixed documentation and harness changes',failed}),status,{STUB_PR:JSON.stringify(pr),STUB_HISTORY:JSON.stringify([history.map(sha => ({sha}))])})
   return {call, report, range, git, edit, commit, head, id, base, watch, correct, cwd}
 }
 
@@ -302,7 +309,8 @@ function evidenceBlock(repo) {
   const lines = ['- Reviewed #84 `' + repo.range + '`',
     '- Combined-reader — Issue complete, Standards complete, Bug complete',
     '- Security-reader — Security skipped']
-  if (final !== repo.head) lines.push('- Tested repairs `' + repo.head + '..' + final + '` without another AI review')
+  if (fs.existsSync(path.join(repo.cwd,'AGENTS.md'))) lines.push('- Withdrew optional README changes at `' + final + '`')
+  else if (final !== repo.head) lines.push('- Tested repairs `' + repo.head + '..' + final + '` without another AI review')
   lines.push('- [Check](https://github.com/example/project/actions/runs/100/job/200) and ' +
     '[Harness](https://github.com/example/project/actions/runs/101/job/201) passed')
   return lines.join('\n')
@@ -573,10 +581,28 @@ test('Two reviewers can name the same defect at a line and its enclosing range',
   assert.equal(JSON.parse(repo.call('publish')).final, head)
 })
 
+test('One tested fix covers identical provider skill mirrors', () => {
+  const repo = fixture(undefined,undefined,undefined,false,'mirrors')
+  const files = ['.claude', '.agents'].map(dir => dir + '/skills/demo/SKILL.md')
+  collect(repo,files.map(file => ({...finding,file})))
+  const mirror = {...repair,pair:1}
+  repo.call('plan',{'Combined.Issue.1':mirror,'Combined.Issue.2':mirror})
+  repo.edit('app.test.js', 'for (const f of ' + JSON.stringify(files) +
+    ') require("node:assert/strict").equal(require("node:fs").readFileSync(f,"utf8").trim(),"after")')
+  repo.commit('test both guides','red')
+  for (const file of files) repo.edit(file,'after\n')
+  const final = repo.commit('repair both guides','green')
+  repo.call('seal',bothResults,0,final)
+  assert.equal(JSON.parse(repo.call('publish')).final,final)
+})
+
 test('Adjacent fixes can share the same test file with an explicit test-first order', () => {
   const repo = fixture('Lightweight', 'codex', '// hint\n// wrong label\n')
   collect(repo, [finding, {...finding, line: 2, description: 'Wrong label.'}])
-  repo.call('plan', {'Combined.Issue.1': {...repair, pair: 1}, 'Combined.Issue.2': {...repair, pair: 2}})
+  const duplicate = {...repair, pair: 1}
+  assert.match(repo.call('plan', {'Combined.Issue.1': duplicate, 'Combined.Issue.2': duplicate}, 3),
+    /distinct repairs require separate regression commits/)
+  repo.call('plan', {'Combined.Issue.1': duplicate, 'Combined.Issue.2': {...repair, pair: 2}})
   regression(repo)
   repo.edit('app', '// hint\nmodule.exports = "once"\n// wrong label\n')
   repo.commit('insert the hint', 'green')
@@ -718,9 +744,46 @@ test('Replay a fixture-only correction once against both sides of the original f
   repo.call('test', null, 3, 'green', 'node', 'app.test.js')
   repo.edit('app.test.js', check)
   const final = repo.commit('fix fixture teardown')
-  repo.call('fixture', null, 0, 'broken teardown', 'node', 'app.test.js')
-  repo.call('fixture', null, 3, 'broken teardown', 'node', 'app.test.js')
+  repo.call('fixture', null, 0, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js')
+  repo.call('fixture', null, 3, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js')
   repo.call('seal', proofOfRepair, 0, final)
+  assert.equal(JSON.parse(repo.call('publish')).final, final)
+})
+
+test('Replay refuses a missing ignored dependency as evidence of the expected regression', () => {
+  const repo = startRepair()
+  repo.edit('.git/info/exclude', 'local.js\n')
+  repo.edit('local.js', 'module.exports = "once"\n')
+  const check = 'require("node:assert/strict").equal(require("./app"), require("./local"))\n'
+  repo.edit('app.test.js', check + 'process.exit(2)\n')
+  repo.commit('regression', 'red')
+  repo.edit('app', 'module.exports = "once"\n')
+  repo.commit('repair')
+  repo.call('test', null, 3, 'green', 'node', 'app.test.js')
+  repo.edit('app.test.js', check)
+  repo.commit('repair teardown')
+  assert.match(repo.call('fixture', null, 3, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js'),
+    /fixture replay failed/)
+  repo.call('publish', null, 3)
+})
+
+test('A fixture replay keeps the next planned regression and its evidence intact', () => {
+  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// middle\n// wrong label\n')
+  collect(repo, [finding, {...finding, line: 3, description: 'Wrong label.'}])
+  repo.call('plan', {...plan, 'Combined.Issue.2': {...repair, tests: ['label.test.js']}})
+  const check = 'require("node:assert/strict").equal(require("./app"), "once")\n'
+  repo.edit('app.test.js', check + 'process.exit(2)\n')
+  repo.commit('regression', 'red')
+  repo.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
+  repo.commit('repair')
+  repo.call('test', null, 3, 'green', 'node', 'app.test.js')
+  repo.edit('app.test.js', check)
+  repo.commit('repair teardown')
+  repo.call('fixture', null, 0, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js')
+  labelTest(repo)
+  repo.edit('app', bothFixed)
+  const final = repo.commit('fix label', 'green', 'label.test.js')
+  repo.call('seal', bothResults, 0, final)
   assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
 
@@ -735,6 +798,8 @@ test('A failed Harness run permits withdrawing optional documentation once on th
   const final = repo.commit('withdraw explanation')
   repo.correct(pr,3,[repo.head,repo.base,final])
   repo.correct(pr,3,[])
+  repo.correct(pr,3,[repo.head],[repo.base,repo.head])
+  repo.correct(pr,3,[repo.head],[repo.head,repo.base,final])
   repo.correct(pr,0,[repo.head])
   repo.correct(pr,3,[repo.head])
   assert.equal(JSON.parse(repo.call('publish')).final,final)
@@ -752,8 +817,56 @@ test('Verification retries the same submission once after a local dependency ret
   fs.writeFileSync(marker,'')
   repo.call('seal',proofOfRepair,3,final)
   repo.call('publish',null,3)
+  repo.call('verify',null,3,'dependency still unavailable')
+  fs.unlinkSync(marker)
+  assert.match(repo.call('verify',null,3,'retry exhausted'), /already reserved or consumed/)
+  repo.call('publish',null,3)
+})
+
+test('A verifier failure does not spend the local suite recovery', () => {
+  const repo = startRepair()
+  regression(repo)
+  repo.edit('app','module.exports = "once"\n')
+  const final = repo.commit('fix hint','green')
+  // Simulate temporary loss of access to a receipt in this isolated fixture.
+  const receipt = path.join(repo.cwd,'.git','review-head-' + final)
+  fs.renameSync(receipt,receipt + '.offline')
+  assert.match(repo.call('seal',proofOfRepair,3,final), /ENOENT|missing/)
+  fs.renameSync(receipt + '.offline',receipt)
+  const marker = path.join(repo.cwd,'.git','unavailable')
+  fs.writeFileSync(marker,'')
+  repo.call('verify',null,3,'storage restored')
+  repo.call('publish',null,3)
   fs.unlinkSync(marker)
   repo.call('verify',null,0,'local dependency restored')
   assert.equal(JSON.parse(repo.call('publish')).final,final)
   repo.call('verify',null,3,'already successful')
+})
+
+test('A diagnosed runner failure can be retried once on the sealed SHA with fresh CI', () => {
+  const repo = startRepair()
+  regression(repo)
+  repo.edit('app','module.exports = "once"\n')
+  const final = repo.commit('repair','green')
+  repo.call('seal',proofOfRepair,0,final)
+  const pr = live(repo)
+  pr.statusCheckRollup[0].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail')
+  repo.correct(pr,3,[final],[repo.head,final])
+  repo.correct(pr,3,[repo.head,repo.base,final],[repo.head,repo.base,final])
+  repo.correct(pr,0,[final])
+  repo.correct(pr,3,[final])
+  assert.equal(JSON.parse(repo.call('publish')).tested,repo.head + '..' + final)
+  assert.match(repo.watch(live(repo)),/record results/)
+  assert.match(repo.watch(live(repo,'edited')),/ready for owner/)
+})
+
+test('A watcher timeout never becomes a confirmed failure even if a failure appears later', () => {
+  const repo = fixture()
+  collect(repo, [])
+  repo.call('plan', {})
+  const pr = live(repo)
+  pr.statusCheckRollup[0].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail',{WAIT_FOR_CHECKS_TIMEOUT_SECONDS:'4', STUB_DELAY:'3'})
+  repo.correct(pr,3,[repo.head])
 })
