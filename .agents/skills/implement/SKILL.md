@@ -27,7 +27,7 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
 **Before reservation**, if a local test exposes a reproducible regression in this change, return to Build. After fixing it start Finish at step 1 with a fresh range, impact assessment and local checks.
 
-**Blocked path.** Otherwise stop on any failed step, uncertain coverage, required work outside the plan or any required finding left after the submission. Keep unpublished edits local and keep or convert an existing PR to draft. Report the reason, evidence and outstanding work to the user. Preserve prior CI and review stops. Report-only findings alone permit delivery.
+**Blocked path.** Otherwise stop on any failed step, uncertain coverage, required work outside the plan or any required finding left after the submission. Apply the [strict stop](../standards-review/SKILL.md#4-run-the-independent-reviews) to this change, including prior CI and review stops. Keep unpublished edits local and keep or convert an existing PR to draft. Report-only findings alone permit delivery.
 
 1. Record the intended PR base branch as `<base>`. Use the development base from AGENTS.md unless the PR targets a parent branch. Pass the base explicitly when opening the PR. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
    For installed projects with `.github/harness-choices`, start [independent door review](../../../docs/agents/door-review.md) and verify its decision before handoff.

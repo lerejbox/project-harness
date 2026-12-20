@@ -60,6 +60,8 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
+**Strict stop.** A mandatory stop or exhausted review limit ends work on that change for workers and coordinator alike. Never retry, turn a stop into a skip, publish the change separately or in a batch, or ask for a waiver. Preserve the evidence. In the final handoff, state once why work stopped, where it remains and what is unfinished. Continue unrelated work independently.
+
 #### Choose the review level
 
 Read the full pinned diff on every revision. Trace callers and consumers. Record who can be affected, what could go wrong, what persists after rollback, and which shared behaviours and contracts could change. Base the decision on that evidence. Neither line count nor a door label proves containment.
