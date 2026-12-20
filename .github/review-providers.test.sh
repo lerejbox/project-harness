@@ -8,7 +8,7 @@ cd "$work"
 gate=$here/review-pass
 script=$here/../scripts/bug-review
 
-reserve() {
+prepare() {
   git init -q -b main "$1"
   cd "$1"
   mkdir .github
@@ -29,6 +29,10 @@ reserve() {
   git add .
   git -c user.name=t -c user.email=t@example.com commit -qm change
   head=$(git rev-parse HEAD)
+}
+
+reserve() {
+  prepare "$1"
   id=$(bash "$script" --begin-round "$head" "$base" origin/main 86 "$2" "$3" author)
 }
 
@@ -161,3 +165,33 @@ for blocked in quota 'not logged in' cancelled; do
   reject launch Combined
   reject combined unrelated
 done
+
+standalone() {
+  bash "$script" --begin-round "$head" "$base" origin/main "$1" codex Comprehensive author standalone
+}
+
+settings='{"reviewers":{"issue":null,"standards":'$codex',"security":null,"bug":null}}'
+prepare "$work/standalone"
+echo unrelated > notes
+reject standalone -
+grep -F 'clean working tree' "$work/error"
+rm notes
+id=$(standalone -)
+launch Standards | grep -Fx 'No findings.'
+reject standalone -
+grep -F 'already reserved' "$work/error"
+
+settings='{"reviewers":{"issue":null,"standards":null,"security":'$claude',"bug":null}}'
+prepare "$work/saved-security"
+echo unrelated >> app
+reject standalone -
+grep -F 'clean working tree' "$work/error"
+
+settings='{"reviewers":{"issue":'$codex',"standards":null,"security":null,"bug":'$claude'}}'
+prepare "$work/optional-roles"
+echo unrelated >> app
+reject standalone 86
+grep -F 'clean working tree' "$work/error"
+id=$(standalone -)
+node "$gate" native "$id" Standards
+grep -Fx unrelated app

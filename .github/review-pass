@@ -91,6 +91,8 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
   }
   const id = randomBytes(16).toString('hex')
   const reviewers = pinnedReviewers(head, provider)
+  if (standalone && (reviewers.standards.model || reviewers.security.model ||
+      issue !== '-' && reviewers.issue.model)) clean()
   const {isDeepStrictEqual} = require('node:util')
   if (!isDeepStrictEqual(reviewers.standards, reviewers.bug) ||
       issue !== '-' && !isDeepStrictEqual(reviewers.standards, reviewers.issue)) level = 'Comprehensive'
