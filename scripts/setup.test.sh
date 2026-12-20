@@ -1875,12 +1875,14 @@ out=$(new_project tsproj --language typescript) || fail "setup --language typesc
     mv "$work/edit" "$file"
   done
   echo 'export const count = 1;' > app.cjs
-  git add .github/review-declaration* app.cjs
+  echo 'export {};' > app.mts
+  echo 'export {};' > app.cts
+  git add .github/review-declaration* app.cjs app.mts app.cts
   mkdir "$work/formatter"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$calls"' > "$work/formatter/npx"
   chmod +x "$work/formatter/npx"
   calls="$work/formatted" PATH="$work/formatter:$PATH" bash .githooks/pre-commit
-  [ "$(cat "$work/formatted")" = '--no -- prettier --write --log-level warn -- app.cjs' ] || {
+  [ "$(cat "$work/formatted")" = '--no -- prettier --write --log-level warn -- app.cjs app.cts app.mts' ] || {
     cat "$work/formatted" >&2
     exit 1
   }
@@ -1900,9 +1902,17 @@ STUB
   chmod +x "$work/record/npx"
   export PATH="$work/record:$PATH"
   bash scripts/check
-  grep -Fxq -- '--no -- prettier --check **/*.{js,jsx,mjs,cjs,ts,tsx} !.github/*.cjs' "$GH_LOG.npx"
+  grep -Fxq -- '--no -- prettier --check **/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts} !.github/*.cjs' "$GH_LOG.npx"
   grep -Fxq -- '--no -- eslint . --ignore-pattern .github/*.cjs' "$GH_LOG.npx"
   grep -Fxq -- '--no -- vitest run --passWithNoTests --exclude .github/*.cjs' "$GH_LOG.npx"
+  if grep -Fxq -- '--no -- tsc' "$GH_LOG.npx"; then exit 1; fi
+  for ext in mts cts ts tsx; do
+    echo 'export {};' > "app.$ext"
+    : > "$GH_LOG.npx"
+    bash scripts/check
+    grep -Fxq -- '--no -- tsc' "$GH_LOG.npx" || { echo "tsc skipped .$ext" >&2; exit 1; }
+    rm "app.$ext"
+  done
   echo '// staged' >> .github/door.cjs
   echo 'export {};' > app.cjs
   git add .github/door.cjs app.cjs
