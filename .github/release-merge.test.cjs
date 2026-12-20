@@ -52,6 +52,12 @@ for (const [reason,change] of Object.entries({
   assert.throws(s.run)
   assert.deepEqual(s.writes,[])
 })
+test('an unlinked success cannot clear a failure on the release PR',()=>{
+  const s=scenario(s=>s.runs.push(failedBuild(s),
+    {...failedBuild(s),id:4,conclusion:'success',pull_requests:[]}))
+  assert.throws(s.run,/Workflow failed to start/)
+  assert.deepEqual(s.writes,[])
+})
 function failedBuild(s) {
   return {...s.runs[0],path:'.github/workflows/build.yml',id:3,conclusion:'startup_failure'}
 }
