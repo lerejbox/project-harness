@@ -521,6 +521,7 @@ test('Recover only the interrupted assignment once on the pinned pass', () => {
   r.retry('Issue',3)
   const issue = r.report('Issue',clean)
   r.retry('Issue',3,'unknown')
+  r.retry('Issue',3,'read-failure')
   r.retry('Issue',0)
   r.retry('Issue',3)
   r.call('bug',null,0,r.head,r.base,'codex')

@@ -152,13 +152,13 @@ function start(pass, axis, launch) {
   if (!cause) return write(file, launch)
   clean()
   const original = read(file)
-  requireThat(!pass.standalone && ['interrupted','read-failure'].includes(cause) &&
+  requireThat(!pass.standalone && cause === (axis === 'bug' ? 'read-failure' : 'interrupted') &&
     !fs.existsSync(path.join(pass.dir, axis + '-reply')) &&
     !(axis === 'Combined' && fs.existsSync(path.join(pass.dir, 'combined'))),
     'expected an interrupted Finish assignment without a reply.')
   if (axis === 'bug') {
     const result = read(path.join(pass.dir, 'bug'))
-    requireThat(cause === 'read-failure' && result.id === pass.id && result.range === pass.range &&
+    requireThat(result.id === pass.id && result.range === pass.range &&
       result.status === 'incomplete' && !result.plain && result.findings.length === 0 &&
       text(result.summary), 'expected a documented incomplete Bug read without findings.')
   } else if (!launch.native) launch.reviewer = original.reviewer

@@ -105,7 +105,7 @@ Escalation broadens local checks only. Keep the same reservation, combined findi
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Stop on any change to the pinned head, even when the tree stays clean.
 
-For a separate Bug review, the wrapper checks the reviewer’s declared file list against Git and counts declared findings. It cannot prove what the reviewer inspected. Apart from a documented read failure under bounded corrections, the guardrail exception above applies to a nonzero wrapper exit only if the provider succeeded and its full reply shows that the refusal alone caused the final declaration check to fail. Stop on an unreadable or missing brief or any other error.
+For a separate Bug review, the wrapper checks the reviewer’s declared file list against Git and counts declared findings. It cannot prove what the reviewer inspected. For a documented file read failure, follow [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections). A read failure never qualifies as a skip. The guardrail exception above applies to a nonzero wrapper exit only if the provider succeeded and its full reply shows that the refusal alone caused the final declaration check to fail. Stop on an unreadable or missing brief or any other error.
 
 #### Reviewer briefs
 
