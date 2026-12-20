@@ -44,10 +44,33 @@ for (const [reason,change] of Object.entries({
   stale:s=>s.runs[0].pull_requests[0].base={ref:'main',sha:'d'.repeat(40)},
   pending:s=>s.checks[2].state='PENDING', failed:s=>s.runs[0].conclusion='failure',
   missing:s=>s.runs.pop(),unprotected:s=>s.rules=[],version:s=>s.input.version='v1.2.0',
+  unlinked:s=>s.runs.push({...failedBuild(s),pull_requests:[]}),
   notes:s=>s.pull.body='',blocked:s=>s.pull.mergeable_state='blocked',
   rerun:s=>s.runs.push({...s.runs[0],id:4,status:'in_progress'})
 })) test('no merge when '+reason,()=>{
   const s=scenario(change)
   assert.throws(s.run)
   assert.deepEqual(s.writes,[])
+})
+test('an unlinked success cannot clear a failure on the release PR',()=>{
+  const s=scenario(s=>s.runs.push(failedBuild(s),
+    {...failedBuild(s),id:4,conclusion:'success',pull_requests:[]}))
+  assert.throws(s.run,/Workflow failed to start/)
+  assert.deepEqual(s.writes,[])
+})
+function failedBuild(s) {
+  return {...s.runs[0],path:'.github/workflows/build.yml',id:3,conclusion:'startup_failure'}
+}
+test('a startup failure without a job blocks promotion even after checks passed',()=>{
+  const s=scenario(s=>s.runs.push(failedBuild(s)))
+  assert.throws(s.run,/Workflow failed to start/)
+  assert.deepEqual(s.writes,[])
+})
+for (const [reason,change] of Object.entries({
+  recovered:s=>s.runs.unshift({...failedBuild(s),id:4,conclusion:'success'},failedBuild(s)),
+  otherPR:s=>s.runs.push({...failedBuild(s),pull_requests:[{number:13}]}),
+  otherHead:s=>s.runs.push({...failedBuild(s),head_sha:'d'.repeat(40)})
+})) test('allow promotion with startup failure for '+reason,()=>{
+  const s=scenario(change)
+  assert.equal(s.run(),'c'.repeat(40))
 })
