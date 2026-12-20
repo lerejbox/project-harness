@@ -26,7 +26,7 @@ Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs
 
 Use `git diff --no-ext-diff --no-textconv --no-relative --ignore-submodules=none <fixed-point>...<head> --` throughout so local display settings cannot hide part of the change. Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
-Review the committed range on a local branch. Check the tree with `git status --porcelain --untracked-files=normal --ignore-submodules=none`. Stop on error. Disclose and exclude any local changes. If Bug applies, require a clean tree before proceeding.
+Review the committed range on a local branch. Check the tree with `git status --porcelain --untracked-files=normal --ignore-submodules=none`. Stop on error. Require a clean tree before reservation if Bug applies or the reviewed commit selects a saved model for Standards, Security or an applicable Issue review. Otherwise disclose and exclude local changes.
 
 If the diff fails or is empty, tell the user and stop.
 
