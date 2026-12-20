@@ -62,3 +62,46 @@ if SEMGREP_STATUS=2 bash scripts/check > log 2>&1; then
 fi
 grep -q 'semgrep could not finish the scan (exit 2)' log
 grep -q '^FAIL: Semgrep' log
+
+# Return one valid file before Git fails, leaving every other command intact.
+git() {
+  if [[ "$1" == ls-files && "$*" == *"$PARTIAL_LIST"* ]]; then
+    printf 'CLAUDE.md\0'
+    return 128
+  fi
+  command git "$@"
+}
+export -f git
+partial_list() {
+  if PARTIAL_LIST="$1" bash scripts/check > log 2>&1; then
+    echo "FAIL: accepted a partial $2 inventory" >&2
+    exit 1
+  fi
+  grep -q "^FAIL: .*$2.*git ls-files" log || { cat log; exit 1; }
+}
+partial_list '*.md' Markdown
+partial_list '*/CLAUDE.md' CLAUDE.md
+unset -f git
+
+mkdir nested
+echo invalid > nested/CLAUDE.md
+if bash scripts/check > log 2>&1; then
+  echo "FAIL: accepted invalid nested/CLAUDE.md" >&2
+  exit 1
+fi
+grep -Fq 'FAIL: nested/CLAUDE.md stops Claude Code' log
+git add nested/CLAUDE.md CLAUDE.md
+rm nested/CLAUDE.md
+cat > "$work/bin/lychee" <<'EOF'
+#!/usr/bin/env bash
+for file; do
+  [[ "$file" != *.md || -f "$file" ]] || exit 1
+done
+EOF
+dispatch custom changed
+rm CLAUDE.md
+if bash scripts/check > log 2>&1; then
+  echo "FAIL: accepted missing root CLAUDE.md" >&2
+  exit 1
+fi
+grep -Fq 'FAIL: Restore the root CLAUDE.md' log

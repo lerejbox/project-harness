@@ -73,19 +73,33 @@ have_tool() {
 if have_tool lychee "links were not checked"; then
   # Only the repo's own files: installed dependencies (.venv, node_modules) carry Markdown with broken links.
   git ls-files -z --cached --others --exclude-standard -- '*.md' |
-    while IFS= read -r -d '' file; do [ -f "$file" ] && printf '%s\0' "$file"; done |
-    xargs -0 lychee --offline --include-fragments --no-progress || problem "broken links above. Fix the path or heading they point to."
+    while IFS= read -r -d '' file; do
+      [ -f "$file" ] || continue
+      printf '%s\0' "$file" || exit 1
+    done |
+    xargs -0 lychee --offline --include-fragments --no-progress
+  links=("${PIPESTATUS[@]}")
+  (( links[0] == 0 )) || problem "Cannot verify Markdown links. Resolve the git ls-files failure and rerun scripts/check."
+  (( links[1] == 0 )) || problem "Could not send the Markdown files to lychee."
+  (( links[2] == 0 )) || problem "broken links above. Fix the path or heading they point to."
 fi
 
 # --- Repo checks: Claude Code loads AGENTS.md ----------------------------------
 
 # Claude Code loads a CLAUDE.md in place of the AGENTS.md in its folder. A CLAUDE.md holding only the line @AGENTS.md imports that AGENTS.md instead.
 [ -f CLAUDE.md ] || problem "Restore the root CLAUDE.md with the single line @AGENTS.md."
-while IFS= read -r -d '' file; do
-  [ -f "$file" ] || continue
-  [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
-  problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete the extra text so $file contains only @AGENTS.md."
-done < <(git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md')
+git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md' | (
+  fail=0
+  while IFS= read -r -d '' file; do
+    [ -f "$file" ] || continue
+    [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
+    problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete the extra text so $file contains only @AGENTS.md."
+  done
+  exit "$fail"
+)
+instructions=("${PIPESTATUS[@]}")
+(( instructions[0] == 0 )) || problem "Cannot verify CLAUDE.md files. Resolve the git ls-files failure and rerun scripts/check."
+(( instructions[1] == 0 )) || fail=1
 
 # --- Repo checks: no secret in the branch's commits --------------------------
 
