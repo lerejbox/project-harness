@@ -642,9 +642,9 @@ py_lint='uv run --frozen ruff check .'
 py_types='uv run --frozen basedpyright'
 py_tests='uv run --frozen pytest -q || [ $? -eq 5 ]' # 5: no tests collected yet
 # The harness runs its CommonJS tests with Node, independently of project checks.
-ts_format='npx --no -- prettier --check "**/*.{js,jsx,mjs,cjs,ts,tsx}" "!.github/*.cjs"'
+ts_format='npx --no -- prettier --check "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}" "!.github/*.cjs"'
 ts_lint='npx --no -- eslint . --ignore-pattern ".github/*.cjs"'
-ts_types='! git ls-files --cached --others --exclude-standard -- "*.ts" "*.tsx" | grep -q . || npx --no -- tsc' # tsc fails when there is no .ts file
+ts_types='! git ls-files --cached --others --exclude-standard -- "*.ts" "*.tsx" "*.mts" "*.cts" | grep -q . || npx --no -- tsc' # tsc fails when there are no TypeScript inputs
 ts_tests='npx --no -- vitest run --passWithNoTests --exclude ".github/*.cjs"'
 
 check_marker="# type checker, module boundaries, dead code, security scan, and the full test suite."
@@ -826,7 +826,7 @@ EOF
 { $ts_tests; } || problem "tests failed above."
 EOF
   printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
-  formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' ':(exclude,glob).github/*.cjs'" |
+  formatter_hook typescript 'git --literal-pathspecs diff --quiet -- "${staged[@]}" || { echo "Cannot safely format staged files. Check for unstaged edits before committing." >&2; exit 1; }; npx --no -- prettier --write --log-level warn' "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.mts' '*.cts' ':(exclude,glob).github/*.cjs'" |
     insert_after .githooks/pre-commit "$hook_marker" || die "Cannot wire the formatter."
   append_missing_lines .gitignore "${typescript_ignores[@]}"
   register_check_settings .prettierrc.json eslint.config.js tsconfig.json
