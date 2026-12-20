@@ -268,6 +268,9 @@ empty_clone onboarding
   done
   test -f .harness/manifest.json
   test -f .harness/lib/dev-merge.cjs
+  test -f .harness/lib/close-dev.cjs
+  grep -Fq 'node .harness/lib/close-dev.cjs' .github/workflows/close-dev.yml
+  grep -Fq 'node .harness/lib/close-dev.cjs' .github/workflows/dev-merge.yml
   for file in docs/one-way-doors.md .gitleaks.toml .gitleaksignore .semgrepignore .lycheeignore lychee.toml; do
     [ "$(printf '%s\n' "$file" | bash .github/harness-files.sh)" = "$file" ]
   done
