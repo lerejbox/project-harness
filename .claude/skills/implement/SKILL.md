@@ -9,7 +9,9 @@ Work on a branch for the issue, never on the default branch. Before building, ad
 
 **Coordinating multiple authorized issues.** Track each issue separately. A mandatory stop ends work on that change and blocks its dependents. Keep independent issues moving. Keep assignments waiting for capacity queued under the [launch rules](../standards-review/SKILL.md#4-run-the-independent-reviews). Never requeue a stopped review.
 
-When a slot opens, a worker finishes or a dependency clears, start the next ready work that fits. Check the whole queue again before handoff. Continue any ready work within scope and capacity. For each remaining issue, report its saved state and active owner or blocker.
+When a slot opens, a worker finishes or a dependency clears, start the next ready work that fits. Check the whole queue before handoff and continue every ready step within scope and capacity.
+
+**When asked to settle issues**, follow each through delivery. Check the actual outcome of delegated work, CI and merges. After a merge, verify the linked issue closed and follow the [closure rules](../../../docs/agents/issue-tracker.md#commits-and-closing) if it stayed open. If a human must merge or another blocker leaves no authorized next step, tell the user immediately which issue is open, what is saved, why it stopped and who can act next. Never wait for the user to ask for status.
 
 ## Build
 

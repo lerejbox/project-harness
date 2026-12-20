@@ -64,7 +64,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
-**Strict stop.** A mandatory stop or exhausted review limit ends work on that change for workers and coordinator alike. Never retry, turn a stop into a skip, publish the change separately or in a batch, or ask for a waiver. Preserve the evidence. In the final handoff, state once why work stopped, where it remains and what is unfinished. Continue unrelated work independently.
+**Strict stop.** A mandatory stop or exhausted review limit ends work on that change for workers and coordinator alike. Never retry, turn a stop into a skip, publish the change separately or in a batch, or ask for a waiver. Preserve the evidence. Report the stop immediately to the coordinator or user. The coordinator must notify the user promptly, even while other issues continue. Include the issue, saved work, blocker and who can act next. Continue unrelated work independently.
 
 #### Choose the review level
 
