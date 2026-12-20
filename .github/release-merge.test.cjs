@@ -68,8 +68,18 @@ test('installed release dispatch pins the approved merge with development auto-m
   }
 })
 
+test('prerelease dispatch fails before the first request',()=>{
+  const {input}=scenario()
+  input.version='v1.2.3-rc.1'
+  const requests=[]
+  assert.throws(()=>promote(input,args=>requests.push(args)),/Invalid release inputs/)
+  assert.deepEqual(requests,[])
+})
+
 test('one pinned promotion after integrated checks including an external check',()=>{
   const s=scenario()
+  s.input.version='v1.2.3'
+  s.pull.title='Release v1.2.3'
   assert.equal(s.run(),'c'.repeat(40))
   assert.deepEqual(s.writes,[['api','repos/example/app/pulls/12/merge','--method','PUT',
     '-f','sha='+'a'.repeat(40),'-f','merge_method=merge']])
