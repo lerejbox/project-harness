@@ -13,3 +13,4 @@ check_reachability() {
 }
 
 check_reachability .agents/skills/maintain/SKILL.md
+check_reachability .claude/skills/maintain/SKILL.md
