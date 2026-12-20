@@ -100,7 +100,7 @@ Before launching any reviewer, including a standalone review, [reserve the pass]
 
 For a combined review [record the verdict](../../../docs/agents/review-pass.md#record-assignments) before acting on the result. Stop on a conflict between the recorded level and the evidence.
 
-Escalation broadens local checks only. Keep the same reservation, combined findings and skips, and independent Security assignment with any refutations. Leave refused scopes skipped. Stop if coverage remains uncertain.
+Escalation broadens local checks only. Keep the same reservation, combined findings and skips, and independent Security assignment with any refutations. Stop if coverage remains uncertain.
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Stop on any change to the pinned head, even when the tree stays clean.
 
