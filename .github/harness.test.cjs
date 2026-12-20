@@ -96,6 +96,7 @@ test('auto-merge is optional during setup and config, and old projects stay manu
   const {run,read,settings} = installed(t)
   const index = output => output.stderr.match(/(\d+) +\[.\] Auto-merge/)[1]
   const off = fresh.run('setup',index(fresh.run('setup','\n',setup))+'\n\n',setup)
+  assert.match(off.stderr,/Auto-merge +.*dev only.*\n.*\/release .*main .*CI/)
   assert.equal(JSON.parse(off.stdout).autoMerge,false)
   const toggle = () => run('config',index(run('config','no\n'))+'\n\nyes\n')
   assert.equal(toggle().status,0)

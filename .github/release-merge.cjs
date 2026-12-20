@@ -3,9 +3,9 @@ const {execFileSync} = require('node:child_process')
 const {readFileSync} = require('node:fs')
 
 // Run only the trusted main checkout. The PR and the dispatch inputs are data.
-function promote({repo,base,head,pr,version,enabled},request) {
-  if (enabled!==true || !/^[1-9]\d*$/.test(pr) || !/^[a-f0-9]{40}$/.test(head) ||
-      !/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw Error('Invalid or disabled release')
+function promote({repo,base,head,pr,version},request) {
+  if (!/^[1-9]\d*$/.test(pr) || !/^[a-f0-9]{40}$/.test(head) ||
+      !/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw Error('Invalid release inputs')
   const root='repos/'+repo
   const route=root+'/pulls/'+pr
   function current() {
@@ -62,8 +62,7 @@ if (require.main===module) {
   const {GITHUB_EVENT_PATH,GITHUB_EVENT_NAME,GITHUB_REF,GITHUB_REPOSITORY:repo,GITHUB_SHA:base}=process.env
   if (GITHUB_EVENT_NAME!=='workflow_dispatch' || GITHUB_REF!=='refs/heads/main') throw Error('Expected main dispatch')
   const {pr,head,version}=JSON.parse(readFileSync(GITHUB_EVENT_PATH,'utf8')).inputs
-  const enabled=repo==='lerejbox/project-harness' || require('./harness-settings.cjs').load().cfg.autoMerge
-  console.log(promote({repo,base,head,pr,version,enabled},args=>
+  console.log(promote({repo,base,head,pr,version},args=>
     JSON.parse(execFileSync('gh',args,{encoding:'utf8',maxBuffer:16*1024*1024,timeout:30000}))))
 }
 module.exports={promote}

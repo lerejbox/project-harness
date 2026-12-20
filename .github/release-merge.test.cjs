@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const {promote} = require('./release-merge.cjs')
 function scenario(change = () => {}) {
   const head='a'.repeat(40), base='b'.repeat(40), repo='example/app'
-  const input={repo,base,pr:'12',head,version:'v1.1.0',enabled:true}
+  const input={repo,base,pr:'12',head,version:'v1.1.0'}
   const branch=(ref,sha)=>({repo:{full_name:repo},ref,sha})
   const pull={head:branch('dev',head),base:branch('main',base),state:'open',draft:false,
     mergeable:true,mergeable_state:'clean',title:'Release v1.1.0',
@@ -32,6 +32,42 @@ function scenario(change = () => {}) {
   }
   return {...state,run:()=>promote(input,request)}
 }
+test('installed release dispatch pins the approved merge with development auto-merge on or off',t=>{
+  const fs=require('node:fs')
+  const path=require('node:path')
+  const cwd=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'release-'))
+  t.after(()=>fs.rmSync(cwd,{recursive:true,force:true}))
+  fs.mkdirSync(path.join(cwd,'.github'))
+  const {input:{repo,base,head,pr,version},pull,runs,checks}=scenario()
+  const event=path.join(cwd,'event.json')
+  fs.writeFileSync(event,JSON.stringify({inputs:{head,pr,version}}))
+  const stub=path.join(cwd,'gh.cjs')
+  fs.writeFileSync(stub,`
+    const {pull,runs,checks}=${JSON.stringify({pull,runs,checks})}
+    require('node:child_process').execFileSync=(cmd,args)=>{
+      if (cmd!=='gh') throw Error(cmd)
+      if (args[0]==='pr') return JSON.stringify(checks)
+      if (args[1]==='repos/example/app') return JSON.stringify({allow_merge_commit:true,delete_branch_on_merge:false})
+      if (args[1].includes('/actions/runs?')) return JSON.stringify([{workflow_runs:runs}])
+      if (args[1].endsWith('/pulls/12')) return JSON.stringify(pull)
+      require('node:fs').appendFileSync('writes',JSON.stringify(args))
+      return JSON.stringify({merged:true,sha:'c'.repeat(40)})
+    }
+  `)
+  for (const autoMerge of [false,true]) {
+    const cfg={...require('./harness-settings.cjs').defaults('available'),autoMerge}
+    fs.writeFileSync(path.join(cwd,'.github/harness-config.json'),JSON.stringify(cfg))
+    fs.writeFileSync(path.join(cwd,'writes'),'')
+    const result=require('node:child_process').spawnSync(process.execPath,
+      ['--require',stub,require.resolve('./release-merge.cjs')],{cwd,encoding:'utf8',env:{
+        GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_EVENT_PATH:event,GITHUB_REF:'refs/heads/main',
+        GITHUB_REPOSITORY:repo,GITHUB_SHA:base}})
+    assert.equal(result.status,0,result.stderr)
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cwd,'writes'))),
+      ['api','repos/example/app/pulls/12/merge','--method','PUT','-f','sha='+head,'-f','merge_method=merge'])
+  }
+})
+
 test('one pinned promotion after integrated checks including an external check',()=>{
   const s=scenario()
   assert.equal(s.run(),'c'.repeat(40))
@@ -39,7 +75,7 @@ test('one pinned promotion after integrated checks including an external check',
     '-f','sha='+'a'.repeat(40),'-f','merge_method=merge']])
 })
 for (const [reason,change] of Object.entries({
-  disabled:s=>s.input.enabled=false, moved:s=>s.moved=true, fork:s=>s.pull.head.repo.full_name='fork/app',
+  moved:s=>s.moved=true, fork:s=>s.pull.head.repo.full_name='fork/app',
   changed:s=>s.pull.head.sha='d'.repeat(40),retarget:s=>s.pull.base.ref='dev',
   stale:s=>s.runs[0].pull_requests[0].base={ref:'main',sha:'d'.repeat(40)},
   pending:s=>s.checks[2].state='PENDING', failed:s=>s.runs[0].conclusion='failure',
