@@ -27,6 +27,15 @@ function promote({repo,base,head,pr,version,enabled},request) {
     .flatMap(page=>page.workflow_runs)
   const checks=request(['pr','checks',pr,'--repo',repo,'--json','name,state,link'])
   if (checks.some(c=>c.state!=='SUCCESS')) throw Error('Release checks incomplete')
+  const byWorkflow=new Map()
+  for (const run of runs) {
+    if (run.head_sha!==head || (run.pull_requests?.length &&
+        !run.pull_requests.some(p=>String(p.number)===pr))) continue
+    const key=run.path+':'+run.event
+    if (!byWorkflow.has(key) || byWorkflow.get(key).id<run.id) byWorkflow.set(key,run)
+  }
+  if ([...byWorkflow.values()].some(r=>r.conclusion==='startup_failure'))
+    throw Error('Workflow failed to start')
   for (const [name,event] of [['Check','pull_request'],['Harness','pull_request_target']]) {
     const path='.github/workflows/'+name.toLowerCase()+'.yml'
     const latest=runs.filter(r=>r.path===path && r.event===event &&
