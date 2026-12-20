@@ -8,6 +8,11 @@ log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 export log PR=7 BASE=dev SOURCE=topic REPO=lerejbox/project-harness SOURCE_REPO=lerejbox/project-harness
 gh() {
+  if [[ $1 == api && $2 == "repos/$REPO/issues/$PR" && $3 == --jq ]]; then
+    [ "${lookup:-}" != error ] || return 1
+    echo "$lookup"
+    return
+  fi
   case "$*" in
     *changed_files*) echo 2 ;;
     *patch*) ;;
@@ -39,5 +44,12 @@ check docs/memory/checkout.md pass "$label"
 check CODING_STANDARDS.md pass "$label"
 check .agents/skills/implement/SKILL.md pass "$label"
 check $'AGENTS.md\napp.js' fail "$label"
-check $'docs/usage.md\napp.js' pass "-X DELETE repos/$REPO/issues/7/labels/harness"
+remove="-X DELETE repos/$REPO/issues/7/labels/harness"
+check $'docs/usage.md\napp.js' pass "$remove"
+export deny=yes lookup=false
+check app.js fail "$remove"
+export lookup=error
+check app.js fail "$remove"
+export lookup=true
+check app.js pass "$remove"
 echo 'Harness labels passed'
