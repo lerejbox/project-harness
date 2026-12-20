@@ -91,7 +91,7 @@ flowchart TD
 | Releases | CI tests the batch before you merge. Optionally, run `/release` to summarize it and resume after merging to tag the release. |
 | Git safeguards | Block direct pushes to `main` in the setup clone. Requires GitHub branch protection.                        |
 | Project memory | After a mistake, /retro can suggest a rule for you to approve and keep in this project.                     |
-| Planning and maintenance | Enable Grill to work through a plan or Maintain to check project health on request. |
+| Planning and maintenance | Enable Grill to work through a plan or `/maintain` to check the whole repo for conflicting instructions, stale docs and tests, duplicate logic and unused code. It reports findings and files issues by default. It records evidence before proposing removals and makes changes only when you ask. |
 | Updates | Review official updates before applying them. Your project settings, instructions and decisions stay yours. |
 
 ## Editing Harness Files with your Agent
