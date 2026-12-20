@@ -231,6 +231,27 @@ test('dev advancing after Check preserves the same reviewed diff and accepts new
   assert.match(repo.watch(edited, 0, 'pass', {STUB_CHECK:JSON.stringify(workflow(original, 100))}), /ready for owner/)
 })
 
+test('An older PR base must be on live dev with the same clean reviewed range', () => {
+  for (const mode of ['independent','diverged','conflict','advanced onto head']) {
+    const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
+    collect(repo, [])
+    repo.call('publish')
+    repo.git('switch', '-q', 'dev')
+    repo.edit('first','earlier dev')
+    const previous = repo.commit('first PR')
+    if (mode === 'diverged') repo.git('reset','--keep',repo.base)
+    if (mode === 'advanced onto head') repo.git('-c','user.name=t','-c','user.email=t@example.com','merge','-qm','merged PR',repo.head)
+    else {
+      repo.edit(mode === 'conflict' ? 'app' : 'second','later dev')
+      repo.commit('second PR')
+    }
+    repo.git('switch', '-q', 'change')
+    const pr = {...live(repo), baseRefName:'dev', baseRefOid:previous}
+    if (mode === 'independent') assert.match(repo.watch(pr), /ready for owner/)
+    else repo.watch(pr,3)
+  }
+})
+
 test('dev advancing onto the PR head invalidates the reviewed range', () => {
   const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
   collect(repo, [])

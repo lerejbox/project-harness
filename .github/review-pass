@@ -349,13 +349,18 @@ function verifyDevTip(pass, head, tip) {
     git('merge-base', '--all', tip, head) === pass.base, 'reviewed dev range changed.')
 }
 
-function current(id, head, checking = false) {
-  const pass = reservation(id, head, checking)
-  requireThat(!pass.standalone, 'standalone review cannot clear Finish.')
+function remoteTip(pass) {
   const ref = 'refs/heads/' + pass.ref.slice('origin/'.length)
   const remote = git('ls-remote', '--exit-code', 'origin', ref)
   const [tip, name] = remote.split('\t')
   requireThat(name === ref, 'remote base changed.')
+  return tip
+}
+
+function current(id, head, checking = false) {
+  const pass = reservation(id, head, checking)
+  requireThat(!pass.standalone, 'standalone review cannot clear Finish.')
+  const tip = remoteTip(pass)
   if (pass.ref === 'origin/dev') verifyDevTip(pass, head ?? pass.head, tip)
   else requireThat(tip === pass.base, 'remote base changed.')
   clean()
@@ -477,7 +482,15 @@ function snapshot(pass, pr, final) {
   requireThat(String(live.number) === pr && live.state === 'OPEN' && live.isCrossRepository === false &&
     'origin/' + live.baseRefName === pass.ref && (pass.ref === 'origin/dev' || live.baseRefOid === pass.base) &&
     'refs/heads/' + live.headRefName === pass.branch && live.headRefOid === final, 'PR scope changed.')
-  if (pass.ref === 'origin/dev') verifyDevTip(pass, final, live.baseRefOid)
+  if (pass.ref === 'origin/dev') {
+    // GitHub can retain the PR's previous base after another PR merges.
+    const devTip = remoteTip(pass)
+    verifyDevTip(pass, final, devTip)
+    requireThat(matchesBase({ref:live.baseRefName, sha:live.baseRefOid}, {devTip, final, base:pass.base}),
+      'PR base outside the reviewed dev history.')
+    if (devTip !== live.baseRefOid) git('merge-tree', '--write-tree', devTip, final)
+    live.devTip = devTip
+  }
   return live
 }
 
@@ -609,7 +622,7 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved) {
   requireThat(wait.status === 0, 'CI did not pass.')
   const live = snapshot(pass, pr, final)
   const check = passed(live.statusCheckRollup, 'Check')
-  const devTip = pass.ref === 'origin/dev' ? live.baseRefOid : undefined
+  const devTip = live.devTip
   const links = passed(live.statusCheckRollup, 'Harness')
   const harness = links.map(runId)
   const jobs = observed(live)

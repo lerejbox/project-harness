@@ -53,6 +53,7 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 
 Keep the same pass and PR. Describe corrections in a PR comment and link to GitHub Checks for CI results. Keep the PR body intact unless the submitted commit changes. Stop on uncertainty, a failed fix or any need for more product changes.
 
+- **Older dev snapshot.** GitHub may show the base from before another PR merged. Verify that commit is an ancestor of live dev and both give the same unique reviewed merge base with a clean merge. For an older verifier that stopped solely on this mismatch after all checks passed, keep its record and the PR in draft. Within the original deadline, verify the unchanged PR, original head, body, evidence, jobs and workflow runs once against live dev. Give that evidence to the owner for manual merge only. Never clear the stop automatically, retry CI or repeat a review. Stop on any other discrepancy.
 - **Network read interrupted.** When the verifier permits resumption, repeat the same wait command once within the original deadline. Keep the PR, commits and evidence unchanged. Stop on a second interruption.
 - **Test setup failed.** Correct a diagnosed fixture or environment problem once. Confirm the intended regression fails before the fix and passes afterwards. Preserve the assertions.
 - **CI failed.** Confirm the failed checks and all failed commit IDs on this PR. Stop on incomplete history, the third distinct failed commit, or an expired deadline. Choose one route.
