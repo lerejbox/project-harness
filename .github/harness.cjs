@@ -110,7 +110,8 @@ async function features(cfg, setup, fromMenu, protection) {
     option(cfg.checks,'lint',()=> 'Lint               Flag common mistakes '+local()),
     option(cfg.checks,'types','Types              Check types in PR CI only'),
     option(cfg.checks,'tests','Full test suite    Run project tests in PR CI only'),
-    option(cfg,'autoMerge','Auto-merge         Merge reviewed, reversible changes to dev after checks pass'),
+    option(cfg,'autoMerge','Auto-merge         Target dev only. Merge reviewed, reversible changes after checks pass'),
+    '    With either setting, /release attempts to merge to main after CI passes.',
     '', accent('  Others'),
     locked('Create dev branch  Push and check out dev. Keep main as default.'),
     ...(setup ? [

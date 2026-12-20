@@ -80,7 +80,7 @@ flowchart TD
     class pause blocked
 ```
 
-**In your project**, reversible application changes from the same repository auto-merge by default after review and checks. If another PR merges first, yours can still merge without rebasing or rerunning CI. You review conflict resolutions after fresh checks.
+**In your project**, reversible application changes from the same repository auto-merge into `dev` by default after review and checks. Turning off Auto-merge affects only development PRs. If another PR merges first, yours can still merge without rebasing or rerunning CI. You review conflict resolutions after fresh checks.
 
 **In the official Project Harness repository**, every development PR gets the `harness` label, even a README edit. The owner reviews and merges each one.
 
@@ -92,7 +92,7 @@ flowchart TD
 | AI reviews | Reviewers check requirements, coding standards, bugs and security.                                         |
 | Automated checks | Project Harness detects Python and TypeScript and sets up the checks you enable, from formatting to tests. |
 | Auto-merge | A two-way door means reverting fully undoes the change. Lasting effects or a project rule make it a one-way door and require your approval. |
-| Releases | `/release` approves the current GitHub `dev` commit, including harness edits and one-way doors. Confirm the suggested version or supply your own. Failed CI pauses the release. If `dev` changes, run `/release` again. The tag includes the patch notes. |
+| Releases | `/release` approves the current GitHub `dev` commit, including harness edits and one-way doors. Confirm the suggested version or supply your own. After integration CI passes, the agent attempts to merge that commit into `main` even if Auto-merge is off. If automation is blocked, use **Create a merge commit** after meeting repository requirements. Failed CI pauses the release. If `dev` changes, run `/release` again. The tag includes the patch notes. |
 | Git safeguards | Block direct pushes to `main` in the setup clone. Requires GitHub branch protection.                        |
 | Project memory | After a mistake, /retro can suggest a rule for you to approve and keep in this project.                     |
 | Planning and maintenance | Enable Grill to work through a plan or `/maintain` to check the whole repo for conflicting instructions, stale docs and tests, duplicate logic and unused code. It reports findings and files issues by default. It records evidence before proposing removals and makes changes only when you ask. |
