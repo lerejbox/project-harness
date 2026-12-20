@@ -126,10 +126,10 @@ claude_review() {
     set -- "$@" --model "$model" --setting-sources ""
     if [[ -n $effort && $effort != - ]]; then set -- "$@" --effort "$effort"; fi
   fi
-  # Print mode receives the pinned diff on stdin. No tools, saved session or connectors.
+  # The pinned diff arrives on stdin. Allow file lookup without shell or edit tools.
   input=$work/diff
   run_limited claude -p "$brief" --permission-mode default --strict-mcp-config \
-    --no-session-persistence --tools "" --output-format json "$@"
+    --no-session-persistence --tools Read,Glob,Grep --output-format json "$@"
   last_message=$raw
   if [ -n "$model" ]; then
     node -e '
@@ -156,9 +156,10 @@ claude_review() {
 codex_review() {
   input=$work/diff
   # --ephemeral and --ignore-user-config: a fresh session that the user's config, MCP servers and model choice stay out of.
-  # --sandbox read-only: its commands can read the repo but change nothing and reach no network; exec asks nothing.
+  # Ignoring user config also drops the Windows sandbox backend needed for noninteractive reads.
   # --disable: no connectors or plugins, no sub-agents, no memories of earlier sessions, no browser or computer use.
   if [ -n "$model" ]; then set -- --model "$model" -c "model_reasoning_effort=$effort"; fi
+  if [[ $OSTYPE == msys* ]]; then set -- -c windows.sandbox=elevated "$@"; fi
   if [ "$axis" = Bug ]; then set -- "$@" -o "$last_message" --output-schema "$checks/review-declaration.json"
   else set -- "$@" -o "$last_message"; fi
   run_limited codex exec --ephemeral --ignore-user-config --sandbox read-only --color never \
