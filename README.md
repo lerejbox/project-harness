@@ -59,7 +59,7 @@ flowchart TD
         pr --> ci{"GitHub checks"}
         pr -->|Conflict| resolve["Agent resolves the conflict"]
         resolve -->|Fresh checks pass| manual
-        ci -->|Pass · Two-way door| auto["Auto-merge to dev"]
+        ci -->|Pass · Two-way application change| auto["Auto-merge to dev"]
         ci -->|Pass · One-way door or harness edit| manual["You review and merge to dev"]
     end
 
@@ -80,7 +80,9 @@ flowchart TD
     class pause blocked
 ```
 
-**Auto-merge to dev** is on by default for reversible application changes from the same repository. If another PR merges first, yours can still merge without rebasing or rerunning CI. A conflict resolution changes the code, so you review it after fresh checks. Development PRs in the official Project Harness repository stay manual.
+**In your project**, reversible application changes from the same repository auto-merge by default after review and checks. If another PR merges first, yours can still merge without rebasing or rerunning CI. You review conflict resolutions after fresh checks.
+
+**In the official Project Harness repository**, every development PR gets the `harness` label, even a README edit. The owner reviews and merges each one.
 
 ## Features
 
@@ -100,5 +102,7 @@ flowchart TD
 
 | Agent access after installation | Files |
 | --- | --- |
-| Can edit with your approval | Project instructions (`AGENTS.md`), coding standards (`CODING_STANDARDS.md`), project docs and skills you create |
+| Can edit with your approval | Project instructions (`AGENTS.md`), coding standards (`CODING_STANDARDS.md`), project memory (`MEMORY.md` or `docs/memory/`) and skills you create |
 | 🔒 Locked | Everything in `.harness/`, bundled skills such as `implement` and `retro`, and the hooks and GitHub workflows installed by Project Harness |
+
+Both kinds of changes get a separate `harness` PR for you to review and merge. Only the updater changes locked files. When a change comes from `/retro`, the PR explains what went wrong, what the agent learned and how the new rule would help.
