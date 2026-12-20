@@ -106,6 +106,8 @@ if ! printf '%s\n' "$checks" | awk -F '\t' '$2 == "Check" && $4 == "Check" && ($
 fi
 if [ -n "$failed" ]; then
   echo "wait-for-checks: $(printf '%s\n' "$failed" | count) of $total checks failed: $(printf '%s\n' "$failed" | cut -f2 | join)"
+  # Distinguish a confirmed terminal failure from a watcher error for Finish.
+  if [ "${BASH_SOURCE[0]}" != "$0" ]; then exit 4; fi
   exit 1
 fi
 # Workflow and job display names are not unique. Verify the workflow file on this head too.
@@ -155,7 +157,7 @@ if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
 verify() {
   if [ -n "$review_id" ]; then
-    node "$(dirname "$0")/../.github/review-pass" ci "$review_id" "$pr" "$work"
+    node "$(dirname "$0")/../.github/review-pass" ci "$review_id" "$pr" "$work" "$expires"
   else
     wait_for_checks
   fi
@@ -165,6 +167,11 @@ verify() {
 limit_seconds=${WAIT_FOR_CHECKS_TIMEOUT_SECONDS:-1200}
 [[ $limit_seconds =~ ^[1-9][0-9]{0,3}$ ]] && [ "$limit_seconds" -ge 3 ] && [ "$limit_seconds" -le 1200 ] ||
   { echo "wait-for-checks: invalid deadline (3-1200 seconds)."; exit 3; }
+started=$(date +%s) || exit 3
+if [ -n "$review_id" ]; then
+  limit_seconds=$(node "$(dirname "$0")/../.github/review-pass" remaining-ci "$review_id" "$limit_seconds") || exit 3
+fi
+expires=$((started + limit_seconds))
 work=$(mktemp -d) || exit 3
 trap 'rm -f "$work/check-error" "$work/expired"; rmdir "$work"' EXIT
 reserve=15

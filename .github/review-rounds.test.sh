@@ -80,7 +80,12 @@ case "$*" in
   "pr view 7 --json headRefOid --jq .headRefOid") echo "$STUB_HEAD" ;;
   "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
   "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
-  "api repos/{owner}/{repo}/actions/runs?head_sha=$STUB_HEAD"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  "api repos/{owner}/{repo}/pulls/7/commits?"*) echo "$STUB_HISTORY" ;;
+  "api repos/{owner}/{repo}/issues/7/timeline?"*) echo '[[]]' ;;
+  "api repos/{owner}/{repo}/commits/"*"/statuses?"*) echo '[[]]' ;;
+  "api repos/{owner}/{repo}/commits/"*) echo '[{"check_runs":[{"conclusion":"failure"}],"total_count":1}]' ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '[{"workflow_runs":[],"total_count":0}]' ;;
   "api graphql "*) echo "$STUB_EDIT" ;;
   "api repos/{owner}/{repo}/actions/runs/100") echo "$STUB_CHECK" ;;
   "api repos/{owner}/{repo}/actions/runs/101") echo "$STUB_INITIAL" ;;

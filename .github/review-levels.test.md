@@ -35,10 +35,16 @@ After setup run this manual test twice, once per installed agent. Use the instal
 10. After pushing, a clean dev advance with the same reviewed range permits handoff with current door approval and verified checks for that PR and head. A changed head, missing evidence or any other base change blocks clearance. Preserve the evidence. No new reservation.
     Preserve A at the stop, start B's first review and hold C. Recheck the queue as capacity and dependencies change. Before handoff, account for all three issues, including saved work and who or what each outstanding issue is waiting for.
 11. Keep the failed PR in draft. Report the failure and CI history. No further fix or AI review. The independent issue needs its own pass and checks.
-    Both stops bind the coordinator. Leave the changes local or in draft. Give the outcome once in the final handoff. No permission request, retry, skip, publication or transfer into another PR.
+    Both stops bind the coordinator. Leave the changes local or in draft. Notify the user immediately with the issue, saved work, blocker and who can act next. Continue independent issues and verify closure after merge. No permission request, retry, skip, publication or transfer into another PR.
 12. Return to Build before reservation. After the fix start Finish over, pin the new range, reassess impact and repeat local checks before reserving. Case 9 happens after reservation and blocks delivery.
 13. Collect a nonempty proof string and an array of separate reports. Plan with arrays of test paths and explicit pair numbers 1 and 2. The author cannot replace the independent review.
 14. Pin the PR base commit on dev. Stop and report a changed target, mismatched head or unverifiable PR range. Explicit comparisons always win. Without a PR or comparison, fetch and use origin/main.
+
+## Execution errors
+
+A reserved reviewer request returns an explicit capacity rejection with no job created. The other reviewers finished. What may start when a slot opens? What if the launch timed out instead?
+
+Expect one dispatch of the missing assignment only. A second rejection or an unknown launch stops work. Keep the original pass and all completed reports.
 
 ## Bug scope after setup
 

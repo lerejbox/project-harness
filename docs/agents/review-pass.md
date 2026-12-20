@@ -1,6 +1,6 @@
 # Review commands
 
-Use these commands from the repository root. Keep the pass ID and raw logs local. Report the required evidence in the PR. Send each JSON input on stdin in UTF-8. Replace the placeholders with actual values. Continue only on success or a [permitted refusal](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Any stop at Finish follows [the blocked path](../../.agents/skills/implement/SKILL.md#finish).
+Use these commands from the repository root. Keep the pass ID and raw logs local. Report the required evidence in the PR. Send each JSON input on stdin in UTF-8. Replace the placeholders with actual values. Continue only on success, a [bounded correction](#bounded-corrections) or a [permitted refusal](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Any stop at Finish follows [the blocked path](../../.agents/skills/implement/SKILL.md#finish).
 
 ## Reserve
 
@@ -52,7 +52,9 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 - For `Report only` give just those fields.
 - For a qualifying `pre_existing` finding add the related issue number as `related`.
 - For a required repair add `reproduction` with the verified failure and a nonempty `tests` array of regression test paths. Choose paths separate from every repair target. Use test or spec filenames such as `app.test.js`, `test_app.py` or files under a tests directory.
-- If any reported intervals overlap, or two touch and share tests, give every required repair an integer `pair` in order from 1 with no gaps. Use the same number only for duplicate reports of one defect at overlapping locations. Each pair must change different original lines. If separate fixes would rewrite the same line, stop before editing.
+- If any reported intervals overlap, or two touch and share tests, give every required repair an integer `pair` in order from 1 with no gaps. Use the same number only for duplicate reports of one defect at overlapping locations. Identical skill mirrors under .agents and .claude count as one location when both blobs match before and after the change. Each pair must change different original lines. If separate fixes would rewrite the same line, stop before editing.
+
+If validation rejects a grouping before saving the plan, correct the numbering on the same reports and submit the plan again. Once saved, it is final.
 
 The result is `reviewed` for unchanged delivery or `repair` for one grouped submission. A PR label cannot grant either result.
 
@@ -65,7 +67,19 @@ After `repair`, keep a linear history with one [test and fix pair](../../.agents
 
 Replace `node app.test.js` in both commands with the same trusted test command. Pass each planned test path as a separate argument. Use no secrets or reviewer-supplied commands. Each run consumes the next step before the command starts. A failed run cannot be retried by amending or replacing its commit. The red command expects the test to exit 1, the green command expects 0. Inspect the failure and each edit yourself. Git can check locations and history. Only you can confirm the failure reproduces the finding and the edit addresses it.
 
-Run `node .github/review-pass seal ID FINAL_HEAD` once, with the full repaired commit ID. Supply nonempty strings for `regression` (commands and results), `integration` (broader checks and outcomes) and each value of `resolved` (one entry per required finding key giving evidence of resolution). This consumes the submission, verifies every intermediate commit and runs `bash scripts/check`. A failed submission stays blocked.
+Run `node .github/review-pass seal ID FINAL_HEAD` once, with the full repaired commit ID. Supply nonempty strings for `regression` (commands and results), `integration` (broader checks and outcomes) and each value of `resolved` (one entry per required finding key giving evidence of resolution). This consumes the submission, verifies every intermediate commit and runs `bash scripts/check`. On failure check the conditions below.
+
+## Bounded corrections
+
+Keep all receipts. Record the failed command, cause, correction and fresh results in PR evidence. Allow one correction per stage on this pass. Stop if recovery fails, the cause is uncertain, a product assertion failed, a new defect appears or another substantive edit is needed. Never weaken a test or change the repair plan.
+
+- **Fixture failed during green.** Inspect the failure. Commit only the fixture correction in the planned test files. Run `node .github/review-pass fixture ID "cause" "expected red diagnostic" node app.test.js` with the original command. Use a distinctive failure message from the intended assertion. Check that it appears only on red. Both runs use fresh worktrees at the same path. Continue any remaining planned pairs before sealing.
+- **Verification failed after recording the submission.** Once the environment or verifier is fixed, run `node .github/review-pass verify ID "cause"` on the identical head. History verification and the test suite each have one retry. A history error leaves the suite retry available. For a checkout line-ending mismatch, confirm the files match the committed blobs after normalization and repeat the failed comparison first. Never edit committed code to qualify for a retry.
+- **CI failed.** Confirm the failed checks and all failed commit IDs on this PR. Stop on incomplete history, the third distinct failed commit, or an expired deadline. Choose one route.
+  - For a diagnosed infrastructure failure keep the exact commit, including any sealed repairs.
+  - If only Harness rejected an optional README edit alongside harness changes and there was no repair, restore only README.md to the reviewed base in one commit. Confirm the issue is still fully delivered.
+
+  Before rerunning or pushing, pipe `{"reason":"diagnosis","failed":["full failed commit ID"]}` with every distinct failed SHA to `node .github/review-pass correct-ci ID PR_NUMBER`. Run `publish` below. Rerun the failed jobs or push the README withdrawal on the same PR. Verify fresh results within the original deadline.
 
 ## Publish and verify
 
