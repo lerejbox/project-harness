@@ -5,7 +5,7 @@ const {readFileSync} = require('node:fs')
 // Run only the trusted main checkout. The PR and the dispatch inputs are data.
 function promote({repo,base,head,pr,version},request) {
   if (!/^[1-9]\d*$/.test(pr) || !/^[a-f0-9]{40}$/.test(head) ||
-      !/^v\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(version)) throw Error('Invalid release inputs')
+      !/^v\d+\.\d+\.\d+$/.test(version)) throw Error('Invalid release inputs')
   const root='repos/'+repo
   const route=root+'/pulls/'+pr
   function current() {
