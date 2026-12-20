@@ -95,3 +95,10 @@ test('both routes have write access and invoke the same helper after merge',()=>
   assert.match(read('close-dev'),/branches: \[dev\][\s\S]*types: \[closed\][\s\S]*pull_request\.merged/)
   assert.match(read('dev-merge'),/dev-merge\.cjs[\s\S]*close-dev\.cjs/)
 })
+test('a populated issue without rendered Markdown reports the missing field',()=>{
+  const f=fixture()
+  f.pull.body='Closes #8'
+  assert.throws(()=>settle(repo,event,(path,fields)=>path==='issues/8' && !fields
+    ? {state:'open',body:'- [x] Done'} : f.api(path,fields)),/Missing rendered body for #8/)
+  assert.deepEqual(f.writes,[])
+})
