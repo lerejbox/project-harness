@@ -261,6 +261,30 @@ test('Only interrupted reads can resume for the same PR and evidence', () => {
   }
 })
 
+test('A watcher interruption pins observed jobs and cannot erase a failed check', () => {
+  for (const bucket of ['pass','fail']) {
+    const repo = fixture()
+    collect(repo, [])
+    const pr = live(repo)
+    repo.watch(pr,3,bucket,{STUB_WATCH_DNS:'1'})
+    if (bucket === 'pass') pr.statusCheckRollup[0].detailsUrl += '1'
+    repo.watch(pr,3)
+  }
+})
+
+test('A confirmed Harness infrastructure correction accepts a fresh job after the edit', () => {
+  const repo = fixture()
+  collect(repo, [])
+  const pr = live(repo)
+  pr.statusCheckRollup[1].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail')
+  repo.correct(pr,0,[repo.head])
+  const updated = live(repo)
+  updated.statusCheckRollup[1].detailsUrl += '1'
+  const rerun = {...workflow(updated,101),run_attempt:2}
+  assert.match(repo.watch(updated,0,'pass',{STUB_INITIAL:JSON.stringify(rerun)}),/ready for owner/)
+})
+
 test('Failed CI blocks publication and cannot be replayed, repaired or reviewed again', () => {
   const repo = startRepair()
   repo.edit('app', 'module.exports = "once"\n')

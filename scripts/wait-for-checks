@@ -10,18 +10,19 @@ review_id=${2:-}
 [ "$#" -le 2 ] && { [ "$#" -lt 2 ] || [ -n "$review_id" ]; } || exit 2
 [ -n "$pr" ] || { echo "usage: bash scripts/wait-for-checks <pull request number>" >&2; exit 2; }
 
-# Sets checks to one line per check: bucket (pass, fail, pending, skipping or cancel), name, link, workflow.
-# A pull request with no checks yet gives an empty list; any other gh error ends the script.
 read_error() {
   local error=$work/check-error
   cat "$error"
-  if [ "${BASH_SOURCE[0]}" != "$0" ] && grep -Eiq "could not resolve host|no such host|connection reset by peer|i/o timeout" "$error"; then exit 5; fi
+  # Let Finish classify transport errors only before any observed failure.
+  if [ "${BASH_SOURCE[0]}" != "$0" ] && [ -z "${observed_failure:-}" ]; then exit 5; fi
 }
 
+# Each line contains bucket, name, link and workflow.
 read_checks() {
   local error
   error=$work/check-error
   if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
+    if printf '%s\n' "$checks" | grep -Eq '^(fail|cancel)[[:space:]]'; then observed_failure=1; fi
     rm -f "$error"
     return 0
   fi
