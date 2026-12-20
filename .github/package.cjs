@@ -110,7 +110,7 @@ function stageTree(repo,dir,info,cfg) {
 }
 
 // Read the same rendered templates setup ships, without writing project files.
-function preview(before,after,commit) {
+function preview(before,after,commit,comparison) {
   const instructions={}
   for (const file of ['AGENTS.md','CODING_STANDARDS.md']) {
     const read=dir=>fs.readFileSync(path.join(dir,file),'utf8')
@@ -119,19 +119,20 @@ function preview(before,after,commit) {
   }
   const tag=(...args)=>git('-C',after,'cat-file',...args,'FETCH_HEAD')
   const notes=tag('-t').trim()==='tag' ? tag('tag').split('\n\n').slice(1).join('\n\n').trim() : ''
-  console.log(JSON.stringify({commit,notes,instructions}))
+  console.log(JSON.stringify({commit,comparison,notes,instructions}))
 }
 
 function update(args) {
   const {info,cfg}=verify()
   if (info.source!==official) throw Error('This installation does not track the official repository.')
+  const compare=target=>'https://github.com/'+official+'/compare/'+info.release+'...'+target
   if (!args.length || (args.length===1 && args[0]==='--check')) {
     const tags=git('ls-remote','--tags','--refs',remote,'refs/tags/v*').split('\n')
       .map(line=>line.split('refs/tags/')[1]).filter(tag=>version.test(tag)).sort(newer)
     const latest=tags.at(-1)
     if (!latest) throw Error('No official version tags found.')
     console.log('Installed '+info.release+'. Latest tag '+latest+'.')
-    if (newer(latest,info.release)>0) console.log('Review https://github.com/'+official+'/compare/'+info.release+'...'+latest+
+    if (newer(latest,info.release)>0) console.log('Review '+compare(latest)+
       '\nOn a clean issue branch run harness update '+latest)
     return
   }
@@ -154,7 +155,7 @@ function update(args) {
     if (!require('node:util').isDeepStrictEqual(info,old)) throw Error('Recorded files differ from the installed release. Inspect the manifest and original tag.')
     const next=render(after,tag,cfg)
     if (next.format!==info.format || next.source!==official) throw Error('Incompatible release. Review migration instructions.')
-    if (previewOnly) return preview(before,after,next.commit)
+    if (previewOnly) return preview(before,after,next.commit,compare(tag))
     for (const name of Object.keys(next.files)) {
       const file=physical(name,cfg)
       if (!Object.hasOwn(info.files,name) && regular(file)) throw Error('New package file conflicts with '+file)

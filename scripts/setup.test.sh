@@ -321,7 +321,8 @@ empty_clone onboarding
   node .github/harness.cjs update v9.8.8 --preview > "$work/preview.json"
   node - "$work/preview.json" <<'NODE'
 const assert = require('node:assert/strict')
-const {instructions,notes,commit} = require(process.argv[2])
+const {instructions,notes,commit,comparison} = require(process.argv[2])
+assert.equal(comparison,'https://github.com/lerejbox/project-harness/compare/v9.8.7...v9.8.8')
 assert.match(notes,/New support/)
 assert.match(commit,/^[a-f0-9]{40}$/)
 assert.deepEqual(Object.keys(instructions),['AGENTS.md','CODING_STANDARDS.md'])
