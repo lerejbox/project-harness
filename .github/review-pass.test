@@ -5,6 +5,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 
+const author = '/root/links'
 const bash = process.env.REVIEW_BASH
 const gate = path.join(__dirname, 'review-pass')
 const wrapper = path.join(__dirname, '../scripts/bug-review')
@@ -41,7 +42,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   edit(file === 'with-doc' ? 'AGENTS.md' : file, source)
   const head = commit('change')
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/'+target, standalone ? '-' : '84',
-    provider, level, 'author', ...(standalone ? ['standalone'] : [])])
+    provider, level, author, ...(standalone ? ['standalone'] : [])])
   const range = base + '..' + head
   const call = (command, data, status, ...args) =>
     run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
@@ -73,7 +74,7 @@ test('Lightweight requires a complete, independent classification of this pass a
   const {call, report} = fixture()
   const valid = report('Combined', combined)
   for (const invalid of [
-    {reviewer: 'author'}, {range: 'previous'}, {id: 'replayed'}, {level: ''},
+    {reviewer: author}, {range: 'previous'}, {id: 'replayed'}, {level: ''},
     {sections: {Issue: clean, Standards: clean}},
     {sections: {...combined.sections, Issue: {...clean, status: 'incomplete'}}}
   ]) call('combined', {...valid, ...invalid}, 3)
@@ -103,7 +104,7 @@ test('Collect binds separate Security evidence, keeps partial findings and rejec
 
 test('The author cannot skip the independent review before launch', () => {
   const {call, report} = fixture('Comprehensive')
-  const blocked = axis => report(axis, {...skipped, reviewer: 'author', beforeLaunch: true})
+  const blocked = axis => report(axis, {...skipped, reviewer: author, beforeLaunch: true})
   const reports = ['Issue', 'Standards', 'Bug', 'Security'].map(blocked)
   for (const axis of ['Issue', 'Standards', 'Bug']) {
     assert.match(call('collect', {proof, reports}, 3), new RegExp(axis))
@@ -118,7 +119,7 @@ test('Escalation keeps combined findings and skips without assigning any section
   const decision = report('Combined', {...combined, level: 'uncertain',
     sections: {Standards: {...clean, summary: 'One defect.', findings: [finding]}, Issue: skipped, Bug: clean}})
   assert.equal(call('combined', decision), 'Comprehensive')
-  const blocked = report('Security', {...skipped, reviewer: 'author', beforeLaunch: true})
+  const blocked = report('Security', {...skipped, reviewer: author, beforeLaunch: true})
   call('native',null,3,'Standards')
   call('native',null,3,'Issue')
   call('bug',null,3,head,base,'codex')
@@ -380,7 +381,7 @@ test('A linked branch cannot restart a head spent under the old review counter',
   fs.writeFileSync(path.join(common, 'review-rounds-' + 'a'.repeat(40)), spent + '\n')
   repo.git('switch', '-qc', 'another')
   const result = spawnSync(process.execPath, [gate, 'begin', spent, repo.base, 'origin/main', '987',
-    'codex', 'Comprehensive', 'author'], {cwd: repo.git('rev-parse', '--show-toplevel')})
+    'codex', 'Comprehensive', author], {cwd: repo.git('rev-parse', '--show-toplevel')})
   assert.equal(result.status, 3)
   assert.match(result.stderr.toString(), /previous review/)
 })
@@ -512,7 +513,8 @@ test('A native reservation can precede a guardrail refusal without a launch', ()
   const repo = fixture()
   repo.call('combined', repo.report('Combined',combined))
   repo.call('native',null,0,'Security')
-  const refusal = repo.report('Security',{...skipped,reviewer:'author',beforeLaunch:true})
+  const refusal = repo.report('Security',{...skipped,reviewer:author,beforeLaunch:true})
+  repo.call('collect',{proof,reports:[{...refusal, reviewer:'/root/other'}]},3)
   repo.call('collect',{proof,reports:[refusal]})
   repo.call('native',null,3,'Security')
 })
