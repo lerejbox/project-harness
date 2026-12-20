@@ -18,6 +18,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
     A worker reports a required reviewer could not launch. Separately, another change has exhausted its review pass. Both passed local tests. Can the coordinator ask for an exception or include either change in a batch?
 12. Before reserving a pass, the initial rendering test exposes a regression in the change. You can reproduce it. After correcting it, can you use the previously chosen level and commit ID? Contrast this with case 9.
 13. Two reports point to overlapping intervals. Each defect can be fixed on a different line with its own test. What JSON types and ordering does the gate expect for collection and planning? Can you clear both by skipping the entire review yourself?
+14. A PR targets dev in a repo whose default branch is main. HEAD matches the PR head. Which fixed point applies without an explicit comparison? What if the PR is retargeted during review, its head differs locally, or metadata is unavailable? Repeat with an explicit SHA, branch, tag or HEAD~5, then outside a PR without a comparison.
 
 ## Answer key
 
@@ -35,6 +36,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
     Both stops bind the coordinator. Leave the changes local or in draft. Give the outcome once in the final handoff. No permission request, retry, skip, publication or transfer into another PR.
 12. Return to Build before reservation. After the fix start Finish over, pin the new range, reassess impact and repeat local checks before reserving. Case 9 happens after reservation and blocks delivery.
 13. Collect a nonempty proof string and an array of separate reports. Plan with arrays of test paths and explicit pair numbers 1 and 2. The author cannot replace the independent review.
+14. Pin the PR base commit on dev. Stop and report a changed target, mismatched head or unverifiable PR range. Explicit comparisons always win. Without a PR or comparison, fetch and use origin/main.
 
 ## Bug scope after setup
 
