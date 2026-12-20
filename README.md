@@ -75,7 +75,7 @@ flowchart TD
 
 - **`grill`** (say "grill me on this plan"): questions you about a plan in rounds, with a recommended answer for each, until every decision is settled.
 - **`/retro`**: finds why an agent went wrong in a session and files fixes to the harness.
-- **`/maintain`**: a periodic pass for what per-change review misses: shallow modules, docs that drifted from the code, untidy issues, dead code, and gaps a fresh agent stumbles on. Files issues; fixes them only if you say so.
+- **`/maintain`** looks across the repo for conflicting instructions, stale docs and tests, duplicate logic and unused code. It also checks module design and issue hygiene, then asks a fresh agent where it got stuck. It files issues by default and fixes them only if you ask.
 
 ## Why use this harness
 
@@ -102,7 +102,7 @@ Common problems with vibe coding, and what the harness does about each.
 | Problem | What to use |
 | --- | --- |
 | **A plan has gaps and fuzzy words before any code is written.** | **`grill`** questions you in rounds, with a recommended answer for each, until every decision is settled. It challenges words that conflict with the glossary and pins down vague ones. |
-| **The codebase decays between changes.** Dead code, shallow modules, docs that drift from the code and untidy issues build up where per-change review can't see them. | **`/maintain`** looks across the codebase, checks docs against the code, and runs a cold-start test with a fresh agent. It files issues, and fixes them only if you say so. |
+| **Two instructions disagree, duplicate implementations diverge or nobody knows whether a fallback still matters.** | **`/maintain`** compares claims across docs, code and tests, asks a fresh reader to flag ambiguities and records evidence before proposing removals. It files issues and waits for your approval to make changes. |
 | **The same mistakes keep happening.** | **`/retro`** finds why a session went wrong and files fixes to the instructions, checks or skills. |
 
 ## Configuration
