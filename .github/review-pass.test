@@ -63,7 +63,14 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
       STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
   const correct = (pr, status, failed, history = [pr.headRefOid]) => run(process.execPath,[gate,'correct-ci',id,'7'],
     JSON.stringify({reason:'Mixed documentation and harness changes',failed}),status,{STUB_PR:JSON.stringify(pr),STUB_HISTORY:JSON.stringify([history.map(sha => ({sha}))])})
-  return {call, report, range, git, edit, commit, head, id, base, watch, correct, cwd}
+  const retry = (axis, status, cause = 'interrupted') => run(process.execPath,
+    [gate, ...(axis === 'Bug' ? ['bug', id, head, base, provider] : ['native', id, axis])],
+    '', status, {REVIEW_RECOVERY:cause})
+  function bug(status, findings = []) {
+    run(process.execPath, ['-e', 'require(process.argv[1]).recordBug(process.argv[2],"codex","reader",JSON.parse(process.argv[3]))',
+      gate, id, JSON.stringify({status, reason:'Fixture read failed', findings})])
+  }
+  return {retry, bug, call, report, range, git, edit, commit, head, id, base, watch, correct, cwd}
 }
 
 const clean = {status: 'complete', summary: 'No findings.', findings: []}
@@ -507,6 +514,43 @@ test('A watcher timeout never becomes a confirmed failure even if a failure appe
   pr.statusCheckRollup[0].conclusion = 'FAILURE'
   repo.watch(pr,3,'fail',{WAIT_FOR_CHECKS_TIMEOUT_SECONDS:'4', STUB_DELAY:'3'})
   repo.correct(pr,3,[repo.head])
+})
+
+test('Recover only the interrupted assignment once on the pinned pass', () => {
+  const r = fixture('Comprehensive')
+  r.retry('Issue',3)
+  const issue = r.report('Issue',clean)
+  r.retry('Issue',3,'unknown')
+  r.retry('Issue',3,'read-failure')
+  r.retry('Issue',0)
+  r.retry('Issue',3)
+  r.call('bug',null,0,r.head,r.base,'codex')
+  r.bug('incomplete')
+  r.retry('Bug',3)
+  r.retry('Bug',0,'read-failure')
+  r.retry('Bug',3,'read-failure')
+  const reports = [issue,r.report('Standards',clean),r.report('Security',skipped)]
+  r.call('collect',{proof,reports},3)
+  r.bug('complete')
+  r.call('collect',{proof,reports})
+  r.retry('Standards',3)
+})
+
+test('Recovery preserves completed work and refuses ambiguous or changed evidence', () => {
+  const r = fixture()
+  assert.equal(JSON.parse(r.call('assignments')).author,author)
+  r.call('combined',r.report('Combined',combined))
+  r.retry('Combined',3)
+  for (const status of ['complete','incomplete']) {
+    const c = fixture('Comprehensive')
+    c.call('bug',null,0,c.head,c.base,'codex')
+    c.bug(status,status === 'complete' ? [] : [{...finding,severity:'important'}])
+    c.retry('Bug',3,'read-failure')
+  }
+  r.call('native',null,0,'Security')
+  r.edit('app','changed')
+  r.commit('unexpected edit')
+  r.retry('Security',3)
 })
 
 test('A native reservation can precede a guardrail refusal without a launch', () => {
