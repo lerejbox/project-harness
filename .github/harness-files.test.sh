@@ -36,6 +36,9 @@ expect() {
 
 expect harness 'AGENTS.md'
 expect harness 'CODING_STANDARDS.md'
+expect harness 'docs/memory/checkout.md'
+expect harness 'MEMORY.md'
+expect other 'docs/usage.md'
 expect harness 'scripts/check'
 # scripts/check discovers new shell suites before anyone lists them by name.
 expect harness 'scripts/new.test.sh'

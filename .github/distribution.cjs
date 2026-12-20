@@ -79,7 +79,7 @@ function build(index, config, release, commit, source) {
         .replace(/\.github\/[\w.-]+/g,name=>paths.get(name) || name)
       if (file === '.github/door-snapshot.cjs') body = body.replaceAll("join(__dirname, 'harness-", "join(__dirname, '../../.github/harness-")
       if (file === '.github/harness.cjs') body = body.replaceAll('.harness/lib/harness.cjs','.github/harness.cjs')
-      if (file.endsWith('/retro/SKILL.md')) body += '\nFor approved changes, put project lessons in AGENTS.md, CODING_STANDARDS.md, project docs or a project-owned skill. Leave shipped skills and .harness unchanged.\n'
+      if (file.endsWith('/retro/SKILL.md')) body += '\nKeep approved lessons in the project-owned harness files listed in the issue guide. Leave shipped skills and .harness to the updater.\n'
     }
     const dest = destination(file)
     output.set(dest,{body,mode:modes[file] || '100644'})
