@@ -24,10 +24,9 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   }
   const git = (...args) => run('git', args)
   const edit = (name, body) => fs.writeFileSync(path.join(cwd, name), body)
-  function commit(message, stage, testFile = 'app.test.js') {
+  function commit(message) {
     git('add', '-A')
     git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', message + ' (#84)')
-    if (stage) call('test', null, 0, stage, 'node', testFile)
     return git('rev-parse', 'HEAD')
   }
   git('init', '-q', '-b', target)
@@ -40,20 +39,20 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   git('switch', '-qc', 'change')
   if (file === 'with-doc') edit('README.md','Extra explanation')
   edit(file === 'with-doc' ? 'AGENTS.md' : file, source)
-  if (file === 'mirrors') {
-    for (const folder of ['.agents', '.claude']) {
-      fs.mkdirSync(path.join(cwd, folder, 'skills', 'demo'), {recursive:true})
-      edit(folder + '/skills/demo/SKILL.md','before\n')
-    }
-    edit('app','module.exports = "once"\n')
-  }
   const head = commit('change')
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/'+target, standalone ? '-' : '84',
     provider, level, 'author', ...(standalone ? ['standalone'] : [])])
   const range = base + '..' + head
   const call = (command, data, status, ...args) =>
     run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
-  const report = (axis, result) => ({id, range, axis, reviewer: axis + '-reader', ...result})
+  const claimed = new Set()
+  function report(axis, result) {
+    if (!result.beforeLaunch && axis !== 'Bug' && !claimed.has(axis)) {
+      call('native', null, 0, axis)
+      claimed.add(axis)
+    }
+    return {id, range, axis, reviewer: axis + '-reader', ...result}
+  }
   const watch = (pr, status = 0, bucket = 'pass', env = {}) => run(bash,
     [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
     {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket,
@@ -123,7 +122,7 @@ test('Escalation keeps combined findings and excludes a refused scope from the s
   const standard = report('Standards', clean)
   const reports = [standard, blocked]
   call('collect', {proof, reports: [standard]}, 3)
-  for (const axis of ['Issue', 'Bug']) call('collect', {proof, reports: [...reports, report(axis, clean)]}, 3)
+  call('native',null,3,'Issue')
   for (const invalid of [{...blocked, findings: [finding]}, {...blocked, reviewer: 'other'}, {...blocked, ...clean}]) {
     call('collect', {proof, reports: [standard, invalid]}, 3)
   }
@@ -143,9 +142,6 @@ test('Independent verification is required for every retained Security item', ()
   assert.deepEqual(JSON.parse(kept), {'Security.1': finding})
 })
 
-const repair = {rating: 'Normal use', reason: 'Breaks the saved hint.', reproduction: 'Saved input shows two hints.',
-  tests: ['app.test.js']}
-const plan = {'Combined.Issue.1': repair}
 function collect(repo, findings = [finding]) {
   const {call, report} = repo
   const issue = {status: 'complete', summary: 'Checked the hint.', findings}
@@ -153,147 +149,44 @@ function collect(repo, findings = [finding]) {
   call('collect', {proof, reports: [report('Security', skipped)]})
 }
 
-test('Plan freezes verified findings and regression paths before edits and only once', () => {
-  const repo = fixture()
-  const {call} = repo
-  call('plan', plan, 3)
-  collect(repo)
-  for (const invalid of [{}, {...plan, extra: repair}, {'Combined.Issue.1': {...repair, reproduction: ''}},
-    {'Combined.Issue.1': {...repair, tests: ['other']}},
-    {'Combined.Issue.1': {...repair, rating: 'Report only'}}]) call('plan', invalid, 3)
-  assert.equal(call('plan', plan), 'repair')
-  call('plan', plan, 3)
-  const other = fixture()
-  collect(other, [{...finding, file: 'unrelated'}])
-  other.call('plan', plan, 3)
-  const dirty = fixture()
-  collect(dirty)
-  dirty.edit('pending', 'changed')
-  dirty.call('plan', plan, 3)
-})
-
-test('Publication with no local fixes requires the original head, live base and every disposition', () => {
-  const repo = fixture()
-  const {call, range, edit, commit, base, git} = repo
-  collect(repo, [finding, {...finding, severity: 'pre_existing'}])
-  call('publish', null, 3)
-  const decisions = {
-    'Combined.Issue.1': {rating: 'Report only', reason: 'Message preference.'},
-    'Combined.Issue.2': {rating: 'Always', reason: 'Unrelated pre-existing loss.'}
+test('Native reviewers claim each scheduled slot once for both providers', () => {
+  for (const provider of ['claude','codex']) {
+    const {call} = fixture('Comprehensive',provider)
+    for (const axis of ['Issue','Standards','Security']) {
+      call('native',null,0,axis)
+      call('native',null,3,axis)
+    }
+    call('native',null,3,'Bug')
+    call('native',null,3,'Combined')
   }
-  call('plan', decisions, 3)
-  decisions['Combined.Issue.2'].related = 99
-  assert.equal(call('plan', decisions), 'reviewed')
-  assert.deepEqual(JSON.parse(call('publish')), {reviewed: range, final: repo.head})
-  git('update-ref', 'refs/heads/main', repo.head)
-  call('publish', null, 3)
-  git('update-ref', 'refs/heads/main', base)
-  edit('app', 'later')
-  commit('later')
-  call('publish', null, 3)
 })
 
-test('A remote-only base change invalidates the review before a repair can open', () => {
+test('Publication requires the original review and rejects unclaimed reports', () => {
+  const repo = fixture()
+  repo.call('publish',null,3)
+  repo.call('combined',{...combined,id:repo.id,range:repo.range,axis:'Combined',reviewer:'unknown'},3)
+  collect(repo,[])
+  repo.edit('app','unreviewed')
+  repo.commit('extra')
+  repo.call('publish',null,3)
+})
+
+function startRepair() {
   const repo = fixture()
   collect(repo)
-  repo.git('update-ref', 'refs/heads/main', repo.head)
-  repo.call('plan', plan, 3)
-})
-
-function startRepair(source) {
-  const repo = fixture(undefined, undefined, source)
-  collect(repo)
-  repo.call('plan', plan)
   return repo
 }
 
-function regression(repo, expected = 0) {
-  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n')
-  repo.commit('test rendered hint')
-  repo.call('test', null, expected, 'red', 'node', 'app.test.js')
-}
-
-const proofOfRepair = {regression: 'node app.test.js failed, then passed', integration: 'scripts/check loads app',
-  resolved: {'Combined.Issue.1': 'Saved input now shows one hint.'}}
-
-test('Seal one tested repair, with no new review and no second submission', () => {
+test('Publish ordinary fixes without a plan or seal and keep the final head pinned', () => {
   const repo = startRepair()
-  const {call, edit, commit, range, head} = repo
-  call('publish', null, 3)
-  regression(repo)
-  edit('app', 'module.exports = "once"\n')
-  const final = commit('show one hint', 'green')
-  call('publish', null, 3)
-  call('seal', proofOfRepair, 0, final)
-  assert.deepEqual(JSON.parse(call('publish')), {reviewed: range, tested: head + '..' + final, final})
-  call('seal', proofOfRepair, 3, final)
-  edit('app', 'module.exports = "twice"\n')
-  const next = commit('unreviewed')
-  call('publish', null, 3)
-  call('seal', proofOfRepair, 3, next)
-})
-
-test('Reject an unrelated file even if it was removed again before the final check', () => {
-  const repo = startRepair()
-  repo.edit('unrelated', 'new work\n')
-  repo.commit('different task')
-  repo.git('rm', '-q', 'unrelated')
-  repo.commit('undo different task')
-  regression(repo, 3)
-  repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('fix saved hint')
-  assert.match(repo.call('seal', proofOfRepair, 3, final), /outside repair/)
+  repo.edit('app.test.js','require("node:assert/strict").equal(require("./app"), "once")')
+  repo.edit('app','module.exports = "once"')
   repo.call('publish', null, 3)
-})
-
-test('A green suite cannot replace a preceding regression commit', () => {
-  const repo = startRepair()
-  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n')
-  repo.edit('app', 'module.exports = "once"\n')
-  const mixed = repo.commit('change with its tests')
-  assert.match(repo.call('seal', proofOfRepair, 3, mixed), /test-first/)
-  repo.call('publish', null, 3)
-})
-
-test('A second hunk in the right file still needs a reported location', () => {
-  const repo = startRepair('module.exports = "twice"\n// middle\n// different feature\n')
-  regression(repo)
-  repo.edit('app', 'module.exports = "once"\n// middle\n// unrelated edit\n')
-  const final = repo.commit('extra work')
-  assert.match(repo.call('seal', proofOfRepair, 3, final), /outside reported locations/)
-})
-
-function twoFindings(second = {...repair, tests: ['label.test.js']}) {
-  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// middle\n// wrong label\n')
-  collect(repo, [finding, {...finding, line: 3, description: 'Wrong label.'}])
-  repo.call('plan', {...plan, 'Combined.Issue.2': second})
-  regression(repo)
-  return repo
-}
-
-function labelTest(repo) {
-  repo.edit('label.test.js', 'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
-  repo.commit('test label', 'red', 'label.test.js')
-}
-
-const bothFixed = 'module.exports = "once"\n// middle\n// corrected label\n'
-const bothResults = {regression: 'node app.test.js and node label.test.js each failed then passed',
-  integration: 'scripts/check ran both test files and loaded the app',
-  resolved: {...proofOfRepair.resolved, 'Combined.Issue.2': 'Correct label.'}}
-
-test('Every fix in a grouped submission needs its own planned regression coverage', () => {
-  const repo = twoFindings()
-  repo.edit('app', bothFixed)
-  const head = repo.commit('fix both', 'green')
-  assert.match(repo.call('seal', bothResults, 3, head), /distinct repairs require separate regression commits/)
-  const grouped = twoFindings()
-  grouped.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
-  grouped.commit('fix hint', 'green')
-  labelTest(grouped)
-  grouped.edit('app', bothFixed)
-  const final = grouped.commit('fix label', 'green', 'label.test.js')
-  grouped.call('seal', bothResults, 0, final)
-  assert.equal(JSON.parse(grouped.call('publish')).final, final)
+  const final = repo.commit('fix and regression')
+  assert.deepEqual(JSON.parse(repo.call('publish')), {reviewed:repo.range,tested:repo.head + '..' + final,final})
+  repo.edit('app','later')
+  repo.commit('another change')
+  repo.call('publish',null,3)
 })
 
 function workflow(pr, id) {
@@ -329,7 +222,6 @@ function live(repo, harness = 'first') {
 test('dev advancing after Check preserves the same reviewed diff and accepts new Harness evidence', () => {
   const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
   collect(repo, [])
-  repo.call('plan', {})
   repo.call('publish')
   const original = {...live(repo), baseRefName:'dev'}
   assert.match(repo.watch(original), /record results/)
@@ -344,7 +236,6 @@ test('dev advancing after Check preserves the same reviewed diff and accepts new
 test('dev advancing onto the PR head invalidates the reviewed range', () => {
   const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
   collect(repo, [])
-  repo.call('plan', {})
   repo.call('publish')
   repo.git('update-ref', 'refs/heads/dev', repo.head)
   const pr = {...live(repo), baseRefName:'dev', baseRefOid:repo.head}
@@ -354,7 +245,6 @@ test('dev advancing onto the PR head invalidates the reviewed range', () => {
 test('CI verifies the final submission and a fresh Harness run after the evidence edit', () => {
   const repo = fixture()
   collect(repo, [])
-  repo.call('plan', {})
   assert.match(repo.watch(live(repo)), /record results/)
   assert.match(repo.watch(live(repo, 'edited')), /ready for owner/)
   repo.watch(live(repo, 'again'), 3)
@@ -362,16 +252,13 @@ test('CI verifies the final submission and a fresh Harness run after the evidenc
 
 test('Failed CI blocks publication and cannot be replayed, repaired or reviewed again', () => {
   const repo = startRepair()
-  regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('correct the hint', 'green')
-  repo.call('seal', proofOfRepair, 0, final)
+  const final = repo.commit('correct the hint')
+  repo.call('publish')
   const pr = live(repo)
   assert.match(repo.watch(pr, 3, 'fail'), /FAILED: Check/)
   repo.watch(pr, 3)
   repo.call('publish', null, 3)
-  repo.call('seal', proofOfRepair, 3, final)
-  repo.call('plan', plan, 3)
 })
 
 test('Conflicting fields in a review cannot be resolved by taking the last value', () => {
@@ -379,25 +266,6 @@ test('Conflicting fields in a review cannot be resolved by taking the last value
   const report = JSON.stringify(repo.report('Combined', combined))
   const duplicate = report.replace('"status":', '"sta\\u0074us":"incomplete","status":')
   assert.match(repo.call('combined', duplicate, 3), /Duplicate keys/)
-})
-
-test('An adjacent edit cannot borrow the first line of a reported hunk', () => {
-  const repo = startRepair('module.exports = "twice"\n// unrelated feature\n')
-  regression(repo)
-  repo.edit('app', 'module.exports = "once"\n// changed unrelated feature\n')
-  const final = repo.commit('also change the next line')
-  assert.match(repo.call('seal', proofOfRepair, 3, final), /outside reported locations/)
-})
-
-test('A reviewer can identify a contiguous source range for one finding', () => {
-  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// repeated hint\n')
-  collect(repo, [{...finding, endLine: 2}])
-  repo.call('plan', plan)
-  regression(repo)
-  repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('remove repeated hint', 'green')
-  repo.call('seal', proofOfRepair, 0, final)
-  assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
 
 test('A valid JSON record whose original finding changed cannot open repair', () => {
@@ -410,7 +278,7 @@ test('A valid JSON record whose original finding changed cannot open repair', ()
   const edited = saved.replaceAll(finding.description, 'Different finding.')
   assert.notEqual(edited, saved)
   fs.writeFileSync(file, edited)
-  assert.match(repo.call('plan', plan, 3), /changed record/)
+  assert.match(repo.call('publish', null, 3), /changed record/)
 })
 
 test('A combined verdict cannot contradict or omit its own coverage', () => {
@@ -421,16 +289,6 @@ test('A combined verdict cannot contradict or omit its own coverage', () => {
     repo.call('combined', {...report, ...extra}, 3)
   }
   repo.call('combined', report)
-})
-
-test('The coordinator cannot clear outstanding work with a contradictory decision', () => {
-  const repo = fixture()
-  collect(repo)
-  const reportOnly = {rating: 'Report only', reason: 'A preference.'}
-  for (const extra of [{unresolved: true}, {reproduction: 'The defect is confirmed.'}]) {
-    repo.call('plan', {'Combined.Issue.1': {...reportOnly, ...extra}}, 3)
-  }
-  repo.call('plan', plan)
 })
 
 test('A standalone reader without an issue or Bug brief can report Standards but never clear Finish', () => {
@@ -452,83 +310,15 @@ function rejectSecondLaunch(repo, head, name) {
 test('Changing branches cannot reserve the reviewed head or the repair again', () => {
   const repo = startRepair()
   rejectSecondLaunch(repo, repo.head, 'other')
-  regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('fix', 'green')
-  repo.call('seal', proofOfRepair, 0, final)
+  const final = repo.commit('fix')
+  repo.call('publish')
   rejectSecondLaunch(repo, final, 'other-repair')
-})
-
-test('Even a failed green commit is spent before another branch can review it', () => {
-  const repo = startRepair()
-  regression(repo)
-  const red = repo.git('rev-parse', 'HEAD')
-  repo.edit('app', 'module.exports = "wrong"\n')
-  const bad = repo.commit('failed repair')
-  assert.match(repo.call('test', null, 3, 'green', 'node', 'app.test.js'), /unexpected green/)
-  rejectSecondLaunch(repo, bad, 'failed-again')
-  repo.git('switch', '-qc', 'prior-test', red)
-  rejectSecondLaunch(repo, red, 'test-again')
-})
-
-test('Regression paths cannot name production files or overlap a planned repair', () => {
-  const repo = fixture('Lightweight', 'codex', '// test\n', false, 'app.test.js')
-  collect(repo, [{...finding, file: 'app.test.js'}])
-  repo.call('plan', plan, 3)
-  repo.call('plan', {'Combined.Issue.1': {...repair, tests: ['issue.test.js']}})
-  const app = fixture()
-  collect(app)
-  for (const file of ['src/api-test-utils/live.js', 'src/test_helper/main.js']) {
-    app.call('plan', {'Combined.Issue.1': {...repair, tests: [file]}}, 3)
-  }
-})
-
-test('A later fix in the same file cannot rewrite an earlier repair', () => {
-  const repo = twoFindings()
-  repo.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
-  repo.commit('fix hint', 'green')
-  labelTest(repo)
-  repo.edit('app', 'module.exports = "once" // other change\n// middle\n// corrected label\n')
-  const final = repo.commit('change hint again while correcting label')
-  assert.match(repo.call('seal', bothResults, 3, final), /outside reported locations/)
-  repo.call('publish', null, 3)
-})
-
-test('An insertion next to another finding consumes only the tested location', () => {
-  const repo = fixture('Lightweight', 'codex', '// hint\n// wrong label\n')
-  collect(repo, [finding, {...finding, line: 2, description: 'Wrong label.'}])
-  repo.call('plan', {...plan, 'Combined.Issue.2': {...repair, tests: ['label.test.js']}})
-  regression(repo)
-  repo.edit('app', '// hint\nmodule.exports = "once"\n// wrong label\n')
-  repo.commit('insert the hint', 'green')
-  labelTest(repo)
-  repo.edit('app', '// hint\nmodule.exports = "once"\n// corrected label\n')
-  const final = repo.commit('correct the label', 'green', 'label.test.js')
-  repo.call('seal', bothResults, 0, final)
-  assert.equal(JSON.parse(repo.call('publish')).final, final)
-})
-
-test('One test commit cannot cover two distinct fixes just because the test file is shared', () => {
-  const repo = twoFindings(repair)
-  repo.edit('app', bothFixed)
-  const final = repo.commit('bundle two fixes', 'green')
-  assert.match(repo.call('seal', bothResults, 3, final), /distinct repairs require separate regression commits/)
-})
-
-test('A written claim cannot substitute for running the test on both commits', () => {
-  const repo = startRepair()
-  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n')
-  repo.commit('only committed a test')
-  repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('fix without recording the runs')
-  assert.match(repo.call('seal', proofOfRepair, 3, final), /regression run/)
-  repo.call('publish', null, 3)
 })
 
 test('The existing deadline also bounds the initial review and PR checks', () => {
   const repo = fixture()
   collect(repo, [])
-  repo.call('plan', {})
   const out = repo.watch(live(repo), 3, 'pass', {WAIT_FOR_CHECKS_TIMEOUT_SECONDS: '4', STUB_DELAY: '3'})
   assert.match(out, /time limit reached/)
   repo.watch(live(repo), 3)
@@ -538,7 +328,6 @@ test('An old Harness rerun or a run before the final evidence edit cannot clear 
   for (const variant of ['rerun', 'before', 'unchanged']) {
     const repo = fixture()
     collect(repo, [])
-    repo.call('plan', {})
     const first = live(repo)
     repo.watch(first)
     const pr = live(repo, variant === 'rerun' ? 'rerun' : 'edited')
@@ -547,72 +336,6 @@ test('An old Harness rerun or a run before the final evidence edit cannot clear 
       {STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:51Z'})} : {}
     assert.match(repo.watch(pr, 3, 'pass', options), /evidence edit/)
   }
-})
-
-test('Amending a failed green commit cannot erase the attempt', () => {
-  const repo = startRepair()
-  regression(repo)
-  repo.edit('app', 'module.exports = "still wrong"\n')
-  repo.commit('failed repair')
-  assert.match(repo.call('test', null, 3, 'green', 'node', 'app.test.js'), /unexpected green/)
-  repo.edit('app', 'module.exports = "once"\n')
-  repo.git('add', 'app')
-  repo.git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--amend', '--no-edit')
-  repo.call('test', null, 3, 'green', 'node', 'app.test.js')
-  repo.call('seal', proofOfRepair, 3, repo.git('rev-parse', 'HEAD'))
-  repo.call('publish', null, 3)
-})
-
-test('Two reviewers can name the same defect at a line and its enclosing range', () => {
-  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// saved hint\n')
-  const narrow = {...clean, findings: [finding]}
-  const broad = {...clean, findings: [{...finding, endLine: 2}]}
-  repo.call('combined', repo.report('Combined', {...combined,
-    sections: {Issue: narrow, Standards: broad, Bug: clean}}))
-  repo.call('collect', {proof, reports: [repo.report('Security', clean)]})
-  const duplicate = {...repair, pair: 1}
-  assert.match(repo.call('plan', {...plan, 'Combined.Standards.1': repair}, 3), /number every repair pair/)
-  repo.call('plan', {'Combined.Issue.1': duplicate, 'Combined.Standards.1': duplicate})
-  regression(repo)
-  repo.edit('app', 'module.exports = "once"\n// saved hint\n')
-  const head = repo.commit('fix both reports of one defect', 'green')
-  repo.call('seal', {...proofOfRepair, resolved: {...proofOfRepair.resolved,
-    'Combined.Standards.1': 'The same test covers both reports.'}}, 0, head)
-  assert.equal(JSON.parse(repo.call('publish')).final, head)
-})
-
-test('One tested fix covers identical provider skill mirrors', () => {
-  const repo = fixture(undefined,undefined,undefined,false,'mirrors')
-  const files = ['.claude', '.agents'].map(dir => dir + '/skills/demo/SKILL.md')
-  collect(repo,files.map(file => ({...finding,file})))
-  const mirror = {...repair,pair:1}
-  repo.call('plan',{'Combined.Issue.1':mirror,'Combined.Issue.2':mirror})
-  repo.edit('app.test.js', 'for (const f of ' + JSON.stringify(files) +
-    ') require("node:assert/strict").equal(require("node:fs").readFileSync(f,"utf8").trim(),"after")')
-  repo.commit('test both guides','red')
-  for (const file of files) repo.edit(file,'after\n')
-  const final = repo.commit('repair both guides','green')
-  repo.call('seal',bothResults,0,final)
-  assert.equal(JSON.parse(repo.call('publish')).final,final)
-})
-
-test('Adjacent fixes can share the same test file with an explicit test-first order', () => {
-  const repo = fixture('Lightweight', 'codex', '// hint\n// wrong label\n')
-  collect(repo, [finding, {...finding, line: 2, description: 'Wrong label.'}])
-  const duplicate = {...repair, pair: 1}
-  assert.match(repo.call('plan', {'Combined.Issue.1': duplicate, 'Combined.Issue.2': duplicate}, 3),
-    /distinct repairs require separate regression commits/)
-  repo.call('plan', {'Combined.Issue.1': duplicate, 'Combined.Issue.2': {...repair, pair: 2}})
-  regression(repo)
-  repo.edit('app', '// hint\nmodule.exports = "once"\n// wrong label\n')
-  repo.commit('insert the hint', 'green')
-  repo.edit('app.test.js', 'require("node:assert/strict").equal(require("./app"), "once")\n' +
-    'require("node:assert/strict").match(require("node:fs").readFileSync("app", "utf8"), /corrected/)\n')
-  repo.commit('test the adjacent label in the same suite', 'red')
-  repo.edit('app', '// hint\nmodule.exports = "once"\n// corrected label\n')
-  const final = repo.commit('fix adjacent label', 'green')
-  repo.call('seal', {...bothResults, regression: 'node app.test.js failed then passed on each pair'}, 0, final)
-  assert.equal(JSON.parse(repo.call('publish')).final, final)
 })
 
 test('A linked branch cannot restart a head spent under the old review counter', () => {
@@ -632,7 +355,6 @@ test('A successful Check on the same commit for a different PR or base cannot co
   for (const mismatch of [{number: 9}, {baseRefOid: 'different'}]) {
     const repo = fixture()
     collect(repo, [])
-    repo.call('plan', {})
     const pr = live(repo)
     const other = workflow({...pr, ...mismatch}, 100)
     assert.match(repo.watch(pr, 3, 'pass', {STUB_CHECK: JSON.stringify(other)}), /unverified Check/)
@@ -641,10 +363,9 @@ test('A successful Check on the same commit for a different PR or base cannot co
 
 test('A successful Harness edit without the reviewed range and test evidence cannot clear a repair', () => {
   const repo = startRepair()
-  regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('show one hint', 'green')
-  repo.call('seal', proofOfRepair, 0, final)
+  const final = repo.commit('show one hint')
+  repo.call('publish')
   const first = repo.watch(live(repo))
   const edited = {...live(repo, 'edited'), body: 'Check passed'}
   assert.match(repo.watch(edited, 3), /missing PR evidence/)
@@ -653,10 +374,9 @@ test('A successful Harness edit without the reviewed range and test evidence can
 
 test('Successful CI can hand off the exact receipt of one tested repair', () => {
   const repo = startRepair()
-  regression(repo)
   repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('show one hint', 'green')
-  repo.call('seal', proofOfRepair, 0, final)
+  const final = repo.commit('show one hint')
+  repo.call('publish')
   const result = repo.watch(live(repo))
   const edited = live(repo, 'edited')
   assert.ok(result.includes(edited.body))
@@ -672,23 +392,9 @@ test('A current combined report cannot include a section from another review', (
   assert.equal(call('combined', report('Combined', combined)), 'Lightweight')
 })
 
-test('Publication requires the original regression receipt after sealing', () => {
-  const repo = startRepair()
-  regression(repo)
-  const red = repo.git('rev-parse', 'HEAD')
-  repo.edit('app', 'module.exports = "once"\n')
-  const final = repo.commit('repair', 'green')
-  repo.call('seal', proofOfRepair, 0, final)
-  const common = repo.git('rev-parse', '--path-format=absolute', '--git-common-dir')
-  const dir = fs.readdirSync(common).find(name => name.startsWith('review-rounds-'))
-  fs.unlinkSync(path.join(common, dir, 'run-' + red))
-  assert.match(repo.call('publish', null, 3), /missing regression run/)
-})
-
 test('Evidence inside a hidden comment cannot clear handoff', () => {
   const repo = fixture()
   collect(repo, [])
-  repo.call('plan', {})
   repo.watch(live(repo))
   const pr = live(repo, 'edited')
   pr.body = '<!--\n' + pr.body + '\n-->'
@@ -698,7 +404,6 @@ test('Evidence inside a hidden comment cannot clear handoff', () => {
 test('Ambiguous Harness timing stops handoff', () => {
   const repo = fixture()
   collect(repo, [])
-  repo.call('plan', {})
   repo.watch(live(repo))
   const pr = live(repo, 'edited')
   const edit = {body: pr.body, lastEditedAt: workflow(pr, 102).created_at}
@@ -728,69 +433,14 @@ test('An independent dev merge preserves a reserved range before publication', (
   repo.commit('independent')
   repo.git('switch', '-q', 'change')
   repo.git('fetch', 'origin', 'dev')
-  repo.call('plan', {})
   repo.call('publish')
   repo.git('update-ref', 'refs/heads/dev', repo.head)
   repo.call('publish', null, 3)
 })
 
-test('Replay a fixture-only correction once against both sides of the original fix', () => {
-  const repo = startRepair()
-  const check = 'require("node:assert/strict").equal(require("./app"), "once")\n'
-  repo.edit('app.test.js', check + 'process.exit(2)\n')
-  repo.commit('regression', 'red')
-  repo.edit('app', 'module.exports = "once"\n')
-  repo.commit('repair')
-  repo.call('test', null, 3, 'green', 'node', 'app.test.js')
-  repo.edit('app.test.js', check)
-  const final = repo.commit('fix fixture teardown')
-  repo.call('fixture', null, 0, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js')
-  repo.call('fixture', null, 3, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js')
-  repo.call('seal', proofOfRepair, 0, final)
-  assert.equal(JSON.parse(repo.call('publish')).final, final)
-})
-
-test('Replay refuses a missing ignored dependency as evidence of the expected regression', () => {
-  const repo = startRepair()
-  repo.edit('.git/info/exclude', 'local.js\n')
-  repo.edit('local.js', 'module.exports = "once"\n')
-  const check = 'require("node:assert/strict").equal(require("./app"), require("./local"))\n'
-  repo.edit('app.test.js', check + 'process.exit(2)\n')
-  repo.commit('regression', 'red')
-  repo.edit('app', 'module.exports = "once"\n')
-  repo.commit('repair')
-  repo.call('test', null, 3, 'green', 'node', 'app.test.js')
-  repo.edit('app.test.js', check)
-  repo.commit('repair teardown')
-  assert.match(repo.call('fixture', null, 3, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js'),
-    /fixture replay failed/)
-  repo.call('publish', null, 3)
-})
-
-test('A fixture replay keeps the next planned regression and its evidence intact', () => {
-  const repo = fixture('Lightweight', 'codex', 'module.exports = "twice"\n// middle\n// wrong label\n')
-  collect(repo, [finding, {...finding, line: 3, description: 'Wrong label.'}])
-  repo.call('plan', {...plan, 'Combined.Issue.2': {...repair, tests: ['label.test.js']}})
-  const check = 'require("node:assert/strict").equal(require("./app"), "once")\n'
-  repo.edit('app.test.js', check + 'process.exit(2)\n')
-  repo.commit('regression', 'red')
-  repo.edit('app', 'module.exports = "once"\n// middle\n// wrong label\n')
-  repo.commit('repair')
-  repo.call('test', null, 3, 'green', 'node', 'app.test.js')
-  repo.edit('app.test.js', check)
-  repo.commit('repair teardown')
-  repo.call('fixture', null, 0, 'broken teardown', 'ERR_ASSERTION', 'node', 'app.test.js')
-  labelTest(repo)
-  repo.edit('app', bothFixed)
-  const final = repo.commit('fix label', 'green', 'label.test.js')
-  repo.call('seal', bothResults, 0, final)
-  assert.equal(JSON.parse(repo.call('publish')).final, final)
-})
-
 test('A failed Harness run permits withdrawing optional documentation once on the same PR', () => {
   const repo = fixture(undefined,undefined,undefined,false,'with-doc')
   collect(repo, [])
-  repo.call('plan', {})
   const pr = live(repo)
   pr.statusCheckRollup[1].conclusion = 'FAILURE'
   repo.watch(pr,3,'fail')
@@ -807,48 +457,11 @@ test('A failed Harness run permits withdrawing optional documentation once on th
   assert.match(repo.watch(live(repo,'edited')),/ready for owner/)
 })
 
-test('Verification retries the same submission once after a local dependency returns', () => {
+test('A diagnosed runner failure can be retried once on the published SHA with fresh CI', () => {
   const repo = startRepair()
-  regression(repo)
   repo.edit('app','module.exports = "once"\n')
-  const final = repo.commit('fix hint','green')
-  // An ignored marker simulates a missing local dependency.
-  const marker = path.join(repo.cwd,'.git','unavailable')
-  fs.writeFileSync(marker,'')
-  repo.call('seal',proofOfRepair,3,final)
-  repo.call('publish',null,3)
-  repo.call('verify',null,3,'dependency still unavailable')
-  fs.unlinkSync(marker)
-  assert.match(repo.call('verify',null,3,'retry exhausted'), /already reserved or consumed/)
-  repo.call('publish',null,3)
-})
-
-test('A verifier failure does not spend the local suite recovery', () => {
-  const repo = startRepair()
-  regression(repo)
-  repo.edit('app','module.exports = "once"\n')
-  const final = repo.commit('fix hint','green')
-  // Simulate temporary loss of access to a receipt in this isolated fixture.
-  const receipt = path.join(repo.cwd,'.git','review-head-' + final)
-  fs.renameSync(receipt,receipt + '.offline')
-  assert.match(repo.call('seal',proofOfRepair,3,final), /ENOENT|missing/)
-  fs.renameSync(receipt + '.offline',receipt)
-  const marker = path.join(repo.cwd,'.git','unavailable')
-  fs.writeFileSync(marker,'')
-  repo.call('verify',null,3,'storage restored')
-  repo.call('publish',null,3)
-  fs.unlinkSync(marker)
-  repo.call('verify',null,0,'local dependency restored')
-  assert.equal(JSON.parse(repo.call('publish')).final,final)
-  repo.call('verify',null,3,'already successful')
-})
-
-test('A diagnosed runner failure can be retried once on the sealed SHA with fresh CI', () => {
-  const repo = startRepair()
-  regression(repo)
-  repo.edit('app','module.exports = "once"\n')
-  const final = repo.commit('repair','green')
-  repo.call('seal',proofOfRepair,0,final)
+  const final = repo.commit('repair')
+  repo.call('publish')
   const pr = live(repo)
   pr.statusCheckRollup[0].conclusion = 'FAILURE'
   repo.watch(pr,3,'fail')
@@ -864,7 +477,6 @@ test('A diagnosed runner failure can be retried once on the sealed SHA with fres
 test('A watcher timeout never becomes a confirmed failure even if a failure appears later', () => {
   const repo = fixture()
   collect(repo, [])
-  repo.call('plan', {})
   const pr = live(repo)
   pr.statusCheckRollup[0].conclusion = 'FAILURE'
   repo.watch(pr,3,'fail',{WAIT_FOR_CHECKS_TIMEOUT_SECONDS:'4', STUB_DELAY:'3'})

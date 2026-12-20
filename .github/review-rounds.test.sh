@@ -48,7 +48,13 @@ git worktree add -q -b another "$work/linked" HEAD
   commit standalone
   head=$(git rev-parse HEAD)
   reject begin
+  reject bash "$script" --begin-round "$head" "$base" origin/main 84 claude Comprehensive author
+  git switch -qc independent
+  bash "$script" --begin-round "$head" "$base" origin/main 85 claude Comprehensive author >/dev/null
   git switch -qc unrelated
+  echo another >> app
+  git add app
+  commit another
   echo local >> app
   bash "$script" --begin-round "$(git rev-parse HEAD)" "$base" origin/main - codex Comprehensive author standalone >/dev/null
   grep -qx local app
