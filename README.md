@@ -13,10 +13,11 @@ For example, suppose you ask Codex to add a CSV export that includes only the ro
 1. [Create an empty GitHub repository](https://github.com/new) and clone it.
 2. Open the cloned folder in Bash and run the command below.
 
-> Coming with the MVP. `vX.Y.Z` is a placeholder until release.
-
 ```bash
-tag=vX.Y.Z
+tag=$(git ls-remote --refs --tags --sort=-v:refname https://github.com/lerejbox/project-harness.git |
+  awk -F/ '$3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $3 != "v0.1.0" {print $3; exit}')
+[ -n "$tag" ] || echo "No compatible Project Harness release found."
+[ -n "$tag" ] &&
 installer=$(mktemp) &&
   curl -fsSL "https://raw.githubusercontent.com/lerejbox/project-harness/$tag/scripts/setup" -o "$installer" &&
   bash "$installer" --release "$tag"
@@ -66,19 +67,20 @@ flowchart TD
     resolve -->|Blocked| pause
     ci -->|Fail| pause
 
-    auto --> release["One PR from dev to main<br/>Optional · /release"]
+    auto --> release["You run /release and confirm the version"]
     manual --> release
-    release --> batch{"Integration CI"}
-    batch -->|Pass| main(["You merge into main"])
+    release --> notes["One PR from dev to main<br/>with patch notes"]
+    notes --> batch{"Integration CI"}
+    batch -->|Pass| main(["Auto-merge to main and tag the release"])
     batch -->|Fail| pause
 
     classDef owner fill:#e0edff,stroke:#4275b4,color:#153760
     classDef blocked fill:#fff1d6,stroke:#b7791f,color:#683c0a
-    class plan,manual,main owner
+    class plan,manual,release owner
     class pause blocked
 ```
 
-**Auto-merge** is on by default for reversible application changes from the same repository. If another PR merges first, yours can still merge without rebasing or rerunning CI. A conflict resolution changes the code, so you review it after fresh checks. Merges in the official Project Harness repository stay manual.
+**Auto-merge to dev** is on by default for reversible application changes from the same repository. If another PR merges first, yours can still merge without rebasing or rerunning CI. A conflict resolution changes the code, so you review it after fresh checks. Development PRs in the official Project Harness repository stay manual.
 
 ## Features
 
@@ -88,7 +90,7 @@ flowchart TD
 | AI reviews | Reviewers check requirements, coding standards, bugs and security.                                         |
 | Automated checks | Project Harness detects Python and TypeScript and sets up the checks you enable, from formatting to tests. |
 | Auto-merge | A two-way door means reverting fully undoes the change. Lasting effects or a project rule make it a one-way door and require your approval. |
-| Releases | CI tests the batch before you merge. Optionally, run `/release` to summarize it and resume after merging to tag the release. |
+| Releases | `/release` approves the current GitHub `dev` commit, including harness edits and one-way doors. Confirm the suggested version or supply your own. Failed CI pauses the release. If `dev` changes, run `/release` again. The tag includes the patch notes. |
 | Git safeguards | Block direct pushes to `main` in the setup clone. Requires GitHub branch protection.                        |
 | Project memory | After a mistake, /retro can suggest a rule for you to approve and keep in this project.                     |
 | Planning and maintenance | Enable Grill to work through a plan or Maintain to check project health on request. |
