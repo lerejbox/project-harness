@@ -53,4 +53,4 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
    For an unchanged, cleared head in a wizard installation, follow the [final handoff](../../../docs/agents/door-review.md#final-handoff). Otherwise leave merging to the user.
 
-   For a confirmed failure check bounded corrections first. Otherwise on failure or uncertainty during verification, including cancellation, timeout, missing results or a failed start, take the blocked path. Include output, run links, attempted fixes and unknowns. Count distinct failed commit SHAs across this PR, including the current one and counting reruns once. The third failed revision, an uncertain count or an unexplained watcher exit 3 independently stops work. Remaining CI attempts never grant a repair or another pass.
+   For a confirmed CI failure, continue with [CI corrections](../../../docs/agents/review-pass.md#ci-corrections) even after the grouped repair. For cancellation, timeout, missing results, a failed start or an unexplained watcher exit, check bounded corrections and otherwise take the blocked path. Include output, run links, attempted fixes and unknowns.

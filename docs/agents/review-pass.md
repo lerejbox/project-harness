@@ -51,7 +51,7 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 
 ## Bounded corrections
 
-Keep the same pass and PR. Describe corrections in a PR comment and link to GitHub Checks for CI results. Keep the PR body intact unless the submitted commit changes. Stop on uncertainty, a failed fix or any need for more product changes.
+Keep the same pass and PR. Describe corrections in a PR comment and link to GitHub Checks for CI results. Keep the PR body intact unless the submitted commit changes. Stop on uncertainty or work outside the approved issue.
 
 - **Older dev snapshot.** GitHub may show the base from before another PR merged. Verify that commit is an ancestor of live dev and both give the same unique reviewed merge base with a clean merge. For an older verifier that stopped solely on this mismatch after all checks passed, keep its record and the PR in draft. Within the original deadline, verify the unchanged PR, original head, body, evidence, jobs and workflow runs once against live dev. Give that evidence to the owner for manual merge only. Never clear the stop automatically, retry CI or repeat a review. Stop on any other discrepancy.
 - **Recording error.** When a complete reply is intact and no result was written, correct a proven transcription or path conversion error once and submit the unchanged assessment. Verify the launch, pass and range against the original records. For a pre-launch refusal use the exact author returned by `assignments` only after proving it identifies the same session. Stop on an identity dispute or changed content.
@@ -61,14 +61,16 @@ Keep the same pass and PR. Describe corrections in a PR comment and link to GitH
   - A recovery consumes the only retry for that assignment. Stop on another failure or incomplete answer. Resume unlaunched roles normally. Continue from the interrupted step of [Finish](../../.agents/skills/implement/SKILL.md#finish).
 - **Network read interrupted.** When the verifier permits resumption, repeat the same wait command once within the original deadline. Keep the PR, commits and evidence unchanged. Stop on a second interruption.
 - **Test setup failed.** Correct a diagnosed fixture or environment problem once. Confirm the intended regression fails before the fix and passes afterwards. Preserve the assertions.
-- **CI failed.** Confirm the failed checks and all failed commit IDs on this PR. Stop on incomplete history, the third distinct failed commit, or an expired deadline. Choose one route.
-  - For a diagnosed infrastructure failure keep the exact commit, including any fixes.
-  - If only Harness rejected an optional README edit alongside harness changes and there was no repair, restore only README.md to the reviewed base in one commit. Confirm the issue is still fully delivered.
 
-  Before rerunning or pushing, pipe `{"reason":"diagnosis","failed":["full failed commit ID"]}` with every distinct failed SHA to `node .github/review-pass correct-ci ID PR_NUMBER`. Run `publish` below. Rerun the failed jobs or push the README withdrawal on the same PR. Verify fresh results within the original deadline.
+## CI corrections
+
+1. On a confirmed failure read the job logs and count all distinct failed commit IDs on this PR. Multiple jobs and reruns on one commit count once. Stop on incomplete history or the third failed commit.
+2. For a code or test failure, reproduce it and fix only its cause within files changed in the original PR. Stop if more files are needed. Preserve required checks and assertions. Inspect every change against the diagnosis, run affected tests and make one issue commit directly on the failed head.
+3. Pipe `{"reason":"failed check and diagnosis","failed":["full failed commit ID"],"files":["path"]}` to `node .github/review-pass correct-ci ID PR_NUMBER`. Include all failed revisions and exactly the changed files. The verifier checks paths and history. You verify relevance. For a diagnosed infrastructure failure only, omit `files` and retry the same commit once within its original deadline.
+4. Run `publish` below. Push the corrected commit and update the PR evidence, or rerun the failed infrastructure jobs. Verify the same PR with the pass ID. Each new commit gets a fresh bounded wait. On another confirmed failure return to step 1. Require green checks on the final commit before handoff.
 
 ## Publish and verify
 
-Run `node .github/review-pass publish ID` immediately before pushing. Use its `reviewed`, optional `tested` and exact `final` head for the [PR](../../.agents/skills/implement/PR.md). The command checks the live base, clean tree and saved review evidence and pins the final commit. The `tested` range identifies follow-up commits. It does not attest to local test execution.
+Run `node .github/review-pass publish ID` immediately before pushing. Use its `reviewed`, optional `tested` (review repair), optional `ci` (CI corrections) and exact `final` head for the [PR](../../.agents/skills/implement/PR.md). The command checks the live base, clean tree and saved review evidence and pins the final commit. Record local tests separately.
 
 Use `bash scripts/wait-for-checks PR_NUMBER ID` once per submission. The command verifies the original PR evidence and the live GitHub results together. Omitting ID only observes checks and cannot clear the submission.

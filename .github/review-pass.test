@@ -61,8 +61,8 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
       STUB_INITIAL: JSON.stringify(workflow(pr, 101)),
       STUB_RUN: JSON.stringify(workflow(pr, 102)),
       STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
-  const correct = (pr, status, failed, history = [pr.headRefOid]) => run(process.execPath,[gate,'correct-ci',id,'7'],
-    JSON.stringify({reason:'Mixed documentation and harness changes',failed}),status,{STUB_PR:JSON.stringify(pr),STUB_HISTORY:JSON.stringify([history.map(sha => ({sha}))])})
+  const correct = (pr, status, failed, history = [pr.headRefOid], files) => run(process.execPath,[gate,'correct-ci',id,'7'],
+    JSON.stringify({reason:'Resolve the confirmed check failure',failed,files}),status,{STUB_PR:JSON.stringify(pr),STUB_HISTORY:JSON.stringify([history.map(sha => ({sha}))])})
   const retry = (axis, status, cause = 'interrupted') => run(process.execPath,
     [gate, ...(axis === 'Bug' ? ['bug', id, head, base, provider] : ['native', id, axis])],
     '', status, {REVIEW_RECOVERY:cause})
@@ -210,7 +210,7 @@ function evidenceBlock(repo) {
   const lines = ['- Reviewed #84 `' + repo.range + '`',
     '- Combined-reader — Issue complete, Standards complete, Bug complete',
     '- Security-reader — Security skipped']
-  if (fs.existsSync(path.join(repo.cwd,'AGENTS.md'))) lines.push('- Withdrew optional README changes at `' + final + '`')
+  if (fs.existsSync(path.join(repo.cwd,'AGENTS.md'))) lines.push('- CI corrections `' + repo.head + '..' + final + '` without another AI review')
   else if (final !== repo.head) lines.push('- Tested repairs `' + repo.head + '..' + final + '` without another AI review')
   return lines.join('\n')
 }
@@ -325,20 +325,29 @@ test('A watcher interruption pins observed jobs and cannot erase a failed check'
   }
 })
 
-test('A confirmed Harness infrastructure correction accepts a fresh job after the edit', () => {
+for (const legacy of [false,true]) test('A confirmed Harness retry accepts a fresh job, legacy='+legacy, () => {
   const repo = fixture()
   collect(repo, [])
   const pr = live(repo)
   pr.statusCheckRollup[1].conclusion = 'FAILURE'
   repo.watch(pr,3,'fail')
   repo.correct(pr,0,[repo.head])
+  if (legacy) {
+    const common = repo.git('rev-parse','--path-format=absolute','--git-common-dir')
+    const dir = fs.readdirSync(common).find(name => name.startsWith('review-rounds-'))
+    const file = path.join(common,dir,'correction')
+    const {id,pr,final,reason,failed,deadline} = JSON.parse(fs.readFileSync(file)).record
+    const record = {id,pr,final,reason,failed,withdrawal:false,deadline}
+    const checksum = require('node:crypto').createHash('sha256').update(JSON.stringify(['correction',record])).digest('hex')
+    fs.writeFileSync(file,JSON.stringify({record,checksum}))
+  }
   const updated = live(repo)
   updated.statusCheckRollup[1].detailsUrl += '1'
   const rerun = {...workflow(updated,101),run_attempt:2}
   assert.match(repo.watch(updated,0,'pass',{STUB_INITIAL:JSON.stringify(rerun)}),/ready for owner/)
 })
 
-test('Failed CI blocks publication and cannot be replayed, repaired or reviewed again', () => {
+test('Unconfirmed CI failure cannot be replayed, repaired or reviewed again', () => {
   const repo = startRepair()
   repo.edit('app', 'module.exports = "once"\n')
   const final = repo.commit('correct the hint')
@@ -526,12 +535,12 @@ test('A failed Harness run permits withdrawing optional documentation once on th
   repo.watch(pr,3,'fail')
   repo.git('rm','README.md')
   const final = repo.commit('withdraw explanation')
-  repo.correct(pr,3,[repo.head,repo.base,final])
-  repo.correct(pr,3,[])
-  repo.correct(pr,3,[repo.head],[repo.base,repo.head])
-  repo.correct(pr,3,[repo.head],[repo.head,repo.base,final])
-  repo.correct(pr,0,[repo.head])
-  repo.correct(pr,3,[repo.head])
+  repo.correct(pr,3,[repo.head,repo.base,final],[repo.head],['README.md'])
+  repo.correct(pr,3,[],[repo.head],['README.md'])
+  repo.correct(pr,3,[repo.head],[repo.base,repo.head],['README.md'])
+  repo.correct(pr,3,[repo.head],[repo.head,repo.base,final],['README.md'])
+  repo.correct(pr,0,[repo.head],[repo.head],['README.md'])
+  repo.correct(pr,3,[repo.head],[repo.head],['README.md'])
   assert.equal(JSON.parse(repo.call('publish')).final,final)
   assert.match(repo.watch(live(repo)),/ready for owner/)
 })
@@ -550,6 +559,97 @@ test('A diagnosed runner failure can be retried once on the published SHA with f
   repo.correct(pr,3,[final])
   assert.equal(JSON.parse(repo.call('publish')).tested,repo.head + '..' + final)
   assert.match(repo.watch(live(repo)),/ready for owner/)
+})
+
+test('CI fixes after a review repair keep the same review and stop on the third failed revision', () => {
+  const repo = startRepair()
+  repo.edit('app','review repair')
+  const repaired = repo.commit('review repair')
+  repo.call('publish')
+  const failed = []
+  for (let n=1; n<=3; n++) {
+    const pr = live(repo)
+    failed.push(pr.headRefOid)
+    pr.statusCheckRollup[0].conclusion = 'FAILURE'
+    repo.watch(pr,3,'fail')
+    repo.edit('app','CI fix '+n)
+    const head = repo.commit('fix CI')
+    repo.call('publish',null,3)
+    repo.correct(pr,3,failed,failed,['other'])
+    if (n===3) {
+      repo.correct(pr,3,failed,failed,['app'])
+      repo.correct(pr,3,[pr.headRefOid],[pr.headRefOid],['app'])
+      repo.call('publish',null,3)
+    } else {
+      repo.correct(pr,0,failed,failed,['app'])
+      const published = JSON.parse(repo.call('publish'))
+      assert.equal(published.final,head)
+      assert.equal(published.tested,repo.head+'..'+repaired)
+      assert.match(published.evidence,new RegExp(repaired+'\\.\\.'+head))
+      repo.call('native',null,3,'Combined')
+    }
+  }
+})
+
+test('A correction after review repair can pass with both ranges intact', () => {
+  const repo = startRepair()
+  repo.edit('app','review repair')
+  const repaired = repo.commit('repair')
+  repo.call('publish')
+  const pr = live(repo)
+  pr.statusCheckRollup[0].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail')
+  repo.edit('app','CI fix')
+  const final = repo.commit('CI')
+  repo.correct(pr,0,[repaired],[repaired],['app'])
+  const receipt = JSON.parse(repo.call('publish'))
+  assert.equal(receipt.tested,repo.head+'..'+repaired)
+  assert.equal(receipt.ci,repaired+'..'+final)
+  assert.match(repo.watch({...live(repo),body:receipt.evidence}),/ready for owner/)
+})
+
+test('Declaring an unrelated file cannot expand the published PR', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  pr.statusCheckRollup[0].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail')
+  repo.edit('other','unrelated')
+  repo.commit('other')
+  repo.correct(pr,3,[repo.head],[repo.head],['other'])
+})
+
+test('Stale jobs after a runner retry cannot authorize another correction', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  pr.statusCheckRollup[0].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail')
+  repo.correct(pr,0,[repo.head])
+  repo.call('publish')
+  repo.watch(pr,3,'fail')
+  repo.edit('app','premature change')
+  repo.commit('premature')
+  repo.correct(pr,3,[repo.head],[repo.head],['app'])
+})
+
+test('A new CI head can pass after an infrastructure retry on the same SHA', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  pr.statusCheckRollup[0].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail')
+  repo.correct(pr,0,[repo.head])
+  repo.call('publish')
+  pr.statusCheckRollup[0].detailsUrl += '1'
+  repo.watch(pr,3,'fail')
+  repo.correct(pr,3,[repo.head])
+  repo.edit('app','fix CI')
+  repo.commit('fix build')
+  repo.correct(pr,0,[repo.head],[repo.head],['app'])
+  const publication = JSON.parse(repo.call('publish'))
+  assert.equal(publication.tested,undefined)
+  assert.match(repo.watch({...live(repo),body:publication.evidence}),/ready for owner/)
 })
 
 test('A watcher timeout never becomes a confirmed failure even if a failure appears later', () => {
