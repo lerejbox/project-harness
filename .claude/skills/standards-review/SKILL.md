@@ -12,7 +12,7 @@ Review the committed diff between a fixed point and `HEAD`. Apply these scope ru
 
 ## Process
 
-**Standalone PR review.** In a project with `.github/harness-choices`, the session coordinator starts [independent door review](../../../docs/agents/door-review.md) before step 1, even for drafts without an issue. Require its handoff check before delivering the review.
+**Standalone PR review.** In a project with `.github/harness-choices`, the session coordinator starts [PR discovery](../../../docs/agents/door-review.md) before step 1, even for drafts without an issue. Require the door handoff check before delivering a review only for PRs on the `review` list.
 
 ### 1. Pin the fixed point
 
