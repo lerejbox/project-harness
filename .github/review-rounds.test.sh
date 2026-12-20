@@ -92,7 +92,9 @@ case "$*" in
   "api repos/{owner}/{repo}/commits/"*"/statuses?"*) echo '[[]]' ;;
   "api repos/{owner}/{repo}/commits/"*) echo '[{"check_runs":[{"conclusion":"failure"}],"total_count":1}]' ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '[{"workflow_runs":[],"total_count":0}]' ;;
-  "api graphql "*) echo "$STUB_EDIT" ;;
+  "api graphql "*)
+    if [[ -n "${STUB_ADVANCE:-}" ]]; then git update-ref refs/heads/dev "$STUB_ADVANCE" || exit 1; fi
+    echo "$STUB_EDIT" ;;
   "api repos/{owner}/{repo}/actions/runs/100") if [ -n "${STUB_DNS:-}" ]; then echo "Could not resolve host: api.github.com" >&2; exit 1; fi; echo "$STUB_CHECK" ;;
   "api repos/{owner}/{repo}/actions/runs/101") echo "$STUB_INITIAL" ;;
   "api repos/{owner}/{repo}/actions/runs/102") echo "$STUB_RUN" ;;
