@@ -1566,7 +1566,7 @@ grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
     clone="skills-$selection"
     new_project "$clone" --agents both --skills "$selection" --required-checks no --dependabot no >"$work/skills-output"
     cd "$work/$clone"
-    expected=(fast-path implement release retro standards-review writing-for-agents)
+    expected=(fast-path implement release retro standards-review update writing-for-agents)
     [ "$selection" = none ] || expected+=(grill maintain)
     for root in .agents/skills .claude/skills; do
       git ls-tree --name-only HEAD:"$root" | diff -u <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort) -
