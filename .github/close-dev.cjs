@@ -32,6 +32,7 @@ function settle(repo,event,api) {
     const issue = api(route)
     if (issue.pull_request || issue.state !== 'open') continue
     // GitHub renders task lists as checkboxes and escapes examples inside code.
+    if (issue.body?.trim() && !issue.body_html?.trim()) throw Error('Missing rendered body for #'+id)
     const tasks = issue.body_html?.match(/<input\s[^>]*>/g)
     if (!tasks?.every(tag => tag.includes('class="task-list-item-checkbox"') && /\schecked(?:=|\s|>)/.test(tag))) {
       console.log('Check unfinished or missing tasks on #'+id)
