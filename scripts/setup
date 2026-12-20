@@ -826,7 +826,7 @@ EOF
 { $ts_tests; } || problem "tests failed above."
 EOF
   printf '%s\n' "$npm_ci_step" | insert_after .github/workflows/check.yml "$ci_marker" || die "Cannot wire CI dependencies."
-  formatter_hook typescript "npx --no -- prettier --write --log-level warn" "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.mts' '*.cts' ':(exclude,glob).github/*.cjs'" |
+  formatter_hook typescript 'git --literal-pathspecs diff --quiet -- "${staged[@]}" || { echo "Cannot safely format staged files. Check for unstaged edits before committing." >&2; exit 1; }; npx --no -- prettier --write --log-level warn' "'*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx' '*.mts' '*.cts' ':(exclude,glob).github/*.cjs'" |
     insert_after .githooks/pre-commit "$hook_marker" || die "Cannot wire the formatter."
   append_missing_lines .gitignore "${typescript_ignores[@]}"
   register_check_settings .prettierrc.json eslint.config.js tsconfig.json
