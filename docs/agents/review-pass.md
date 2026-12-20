@@ -24,7 +24,7 @@ Run `node .github/review-pass assignments ID`. Confirm the range. AGENT at reser
 
 For a caller-requested Codex override require both model and effort in a Codex session. Stop on a conflict with any saved assignment. For inherited assignments set both at launch (`fork_turns="none"`, `model` and `reasoning_effort` with `spawn_agent`, or `--model MODEL --effort EFFORT` before BASE_ID for Bug). Require matching launch evidence for every explicit setting.
 
-On any launch failure or missing required evidence, report the blocked assignment and remedy without raw logs. Preserve completed work. Keep the same reservation and never relaunch or substitute a reviewer. End standalone reviews after aggregation.
+Apply the [launch decisions](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews) for capacity and pre-launch guardrail refusals. For any other launch failure or missing required evidence, stop and report the blocked assignment and remedy without raw logs. Preserve completed work. Keep the same reservation and never relaunch or substitute a reviewer. End standalone reviews after aggregation.
 
 ### Saved choices
 
@@ -36,7 +36,7 @@ The local records check consistency. They rely on you to apply the [decision rul
 
 - Identify each report with `id` (ID), `range` (full merge-base and reviewed head joined by `..`), `axis` and `reviewer` (distinct launch ID for each independent agent).
 - A completed section has `status` equal to `complete`, a nonempty `summary` and a `findings` array. For a permitted skip use `status` equal to `skipped`, the skipped `scope` and verbatim `refusal` in place of the summary. Include retained findings in the array, even on a skip. Use an empty array for none.
-- Only when a guardrail explicitly prevents you from launching Security or a refutation, record that skip with `beforeLaunch` set to `true`, your session ID as `reviewer` and empty `findings`. You cannot provide this skip for Issue, Standards or Bug.
+- For a permitted pre-launch skip, record the refusal with `beforeLaunch` set to `true`, your session ID as `reviewer` and empty `findings`.
 - For each finding preserve the original details in `description`, with the Git path in `file` and a positive `line` in the reviewed tree. Include `endLine` only for an inclusive range named by the reviewer. Include Bug `severity` exactly as returned.
 
 For Lightweight run `node .github/review-pass combined ID` before scheduling any escalation. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive`, `uncertain` or `refused` with the verbatim refusal as the reason), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the resulting level.
