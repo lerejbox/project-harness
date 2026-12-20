@@ -259,6 +259,30 @@ test('An older PR base must be on live dev with the same clean reviewed range', 
   }
 })
 
+for (const timing of ['older','current','during verification']) {
+  test('Reject a conflicting dev commit ' + timing, () => {
+    const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
+    collect(repo, [])
+    repo.call('publish')
+    repo.git('switch', '-q', 'dev')
+    repo.edit('app','conflicting content')
+    const conflict = repo.commit('conflicting PR')
+    if (timing === 'older') {
+      repo.edit('app','base\n')
+      repo.commit('resolve conflict')
+    }
+    repo.git('switch','-q','change')
+    const pr = {...live(repo),baseRefName:'dev',baseRefOid:conflict}
+    const env = {}
+    if (timing === 'during verification') {
+      repo.git('update-ref','refs/heads/dev',repo.base)
+      pr.baseRefOid = repo.base
+      env.STUB_ADVANCE = conflict
+    }
+    repo.watch(pr,3,'pass',env)
+  })
+}
+
 test('dev advancing onto the PR head invalidates the reviewed range', () => {
   const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
   collect(repo, [])

@@ -372,6 +372,7 @@ function verifyDevTip(pass, head, tip) {
     git('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/dev')
   requireThat(git('rev-parse', '--verify', 'refs/remotes/origin/dev') === tip &&
     git('merge-base', '--all', tip, head) === pass.base, 'reviewed dev range changed.')
+  git('merge-tree', '--write-tree', tip, head)
 }
 
 function remoteTip(pass) {
@@ -513,7 +514,7 @@ function snapshot(pass, pr, final) {
     verifyDevTip(pass, final, devTip)
     requireThat(matchesBase({ref:live.baseRefName, sha:live.baseRefOid}, {devTip, final, base:pass.base}),
       'PR base outside the reviewed dev history.')
-    if (devTip !== live.baseRefOid) git('merge-tree', '--write-tree', devTip, final)
+    if (devTip !== live.baseRefOid) git('merge-tree', '--write-tree', live.baseRefOid, final)
     live.devTip = devTip
   }
   return live
