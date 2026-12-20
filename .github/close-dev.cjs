@@ -31,7 +31,9 @@ function settle(repo,event,api) {
     const route = 'issues/'+id
     const issue = api(route)
     if (issue.pull_request || issue.state !== 'open') continue
-    if (!/^\s*[-*+] \[x\]/im.test(issue.body) || /^\s*[-*+] \[ \]/m.test(issue.body)) {
+    // GitHub renders task lists as checkboxes and escapes examples inside code.
+    const tasks = issue.body_html?.match(/<input\s[^>]*>/g)
+    if (!tasks?.every(tag => tag.includes('class="task-list-item-checkbox"') && /\schecked(?:=|\s|>)/.test(tag))) {
       console.log('Check unfinished or missing tasks on #'+id)
       continue
     }
@@ -48,6 +50,7 @@ if (require.main === module) {
   settle(repo,JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')),(path,fields)=>{
     const args = ['api','repos/'+repo+'/'+path]
     if (fields) args.push('--method',fields.state ? 'PATCH' : 'POST','--input','-')
+    else if (/^issues\/\d+$/.test(path)) args.push('-H','Accept: application/vnd.github.full+json')
     else if (path.endsWith('/comments')) args.push('--paginate','--slurp')
     const result = JSON.parse(execFileSync('gh',args,{encoding:'utf8',input:JSON.stringify(fields)}))
     return Array.isArray(result) ? result.flat() : result
