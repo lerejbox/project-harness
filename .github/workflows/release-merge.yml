@@ -1,0 +1,42 @@
+name: Merge approved release
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Release PR number
+        required: true
+        type: string
+      head:
+        description: Approved dev commit
+        required: true
+        type: string
+      version:
+        description: Confirmed version
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+  checks: read
+  statuses: read
+
+concurrency:
+  group: release-merge
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Merge only the approved and tested dev revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/release-merge.cjs

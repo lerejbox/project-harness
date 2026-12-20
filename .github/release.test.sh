@@ -20,3 +20,5 @@ for source in "$REPO topic" "fork/project-harness dev"; do
   SOURCE_REPO=${source% *} SOURCE=${source#* } bash -eu -c "$rule" && exit 1
 done
 echo 'Release source and CI checks passed'
+cmp .agents/skills/release/SKILL.md .claude/skills/release/SKILL.md
+node --test .github/release-merge.test.cjs
