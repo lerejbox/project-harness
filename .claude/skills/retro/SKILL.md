@@ -30,6 +30,8 @@ When the session does not show why, such as reasoning never written down or cont
 - **Information access**: look for opportunities to increase the agent's access to information. Teeing dev server logs, readonly access to third-party services. _Use when_ a crucial piece of information was not available to the agent.
 - **Skills**: did a skill fail to trigger when it should have, or steer the agent wrong? Fix its description or its body. _Use when_ the agent improvised where a skill existed, or followed a skill into a mistake.
 
-5. Present each diagnosis worst first. Give the [rating and reason](../../../docs/agents/issue-tracker.md#what-warrants-work) for every candidate, including rejected ones. Keep report-only suggestions advisory. Seek approval to file only qualifying changes. Require separate approval for each qualifying change based on an inference.
+5. [Rate each candidate](../../../docs/agents/issue-tracker.md#what-warrants-work). Lead with qualifying changes, most serious first. Give each rating, reason and any material uncertainty. If nothing qualifies, briefly explain why. Include rejected alternatives and their reasons only when asked.
+
+   Keep report-only findings advisory. Seek approval to file only qualifying changes. Require separate approval for each qualifying change based on an inference.
 
 6. After approval, follow [the issue guide](../../../docs/agents/issue-tracker.md) to file the accepted candidate only in this repository. Wait for an implementation request before changing the project.
