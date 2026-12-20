@@ -482,3 +482,32 @@ test('A watcher timeout never becomes a confirmed failure even if a failure appe
   repo.watch(pr,3,'fail',{WAIT_FOR_CHECKS_TIMEOUT_SECONDS:'4', STUB_DELAY:'3'})
   repo.correct(pr,3,[repo.head])
 })
+
+test('A native reservation can precede a guardrail refusal without a launch', () => {
+  const repo = fixture()
+  repo.call('combined', repo.report('Combined',combined))
+  repo.call('native',null,0,'Security')
+  const refusal = repo.report('Security',{...skipped,reviewer:'author',beforeLaunch:true})
+  repo.call('collect',{proof,reports:[refusal]})
+  repo.call('native',null,3,'Security')
+})
+
+test('A changed main base blocks publication after collection', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.git('update-ref','refs/heads/main',repo.head)
+  assert.match(repo.call('publish',null,3), /remote base changed/)
+})
+
+test('Interrupted publication can finish on the identical reserved commit', () => {
+  const repo = startRepair()
+  repo.edit('app','module.exports = "once"')
+  const final = repo.commit('correct the hint')
+  const first = repo.call('publish')
+  const common = path.join(repo.cwd,'.git')
+  const dir = fs.readdirSync(common).find(name => name.startsWith('review-rounds-'))
+  // Simulate interruption between the two writes in this isolated fixture.
+  fs.unlinkSync(path.join(common,dir,'publication'))
+  assert.equal(repo.call('publish'),first)
+  rejectSecondLaunch(repo,final,'after-interruption')
+})

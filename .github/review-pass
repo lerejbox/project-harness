@@ -216,13 +216,15 @@ function identify(pass, report, axis, beforeLaunch = false) {
     text(report.reviewer) && report.reviewer === report.reviewer.trim() &&
     (beforeLaunch ? report.reviewer === pass.author : report.reviewer !== pass.author),
     'wrong range, assignment or reviewer for ' + axis)
-  if (beforeLaunch) {
-    requireThat(!fs.existsSync(path.join(pass.dir, axis + '-start')), 'already launched ' + axis)
-  } else if (axis !== 'Bug' && !selection(pass, axis).model) {
-    const launch = read(path.join(pass.dir, axis + '-start'))
+  const slot = path.join(pass.dir, axis + '-start')
+  if (beforeLaunch && !fs.existsSync(slot)) return
+  if (axis !== 'Bug' && !selection(pass, axis).model) {
+    // A native claim reserves the slot before dispatch. It does not prove launch.
+    const launch = read(slot)
     requireThat(launch.native && launch.id === pass.id && launch.range === pass.range &&
       launch.axis === axis, 'wrong native assignment.')
   } else if (axis !== 'Bug') {
+    requireThat(!beforeLaunch, 'already launched ' + axis)
     requireThat(reply(pass, axis, false).reviewer === report.reviewer, 'wrong launch for ' + axis)
   }
 }
@@ -453,7 +455,11 @@ function publication(id, checking = false) {
       requireThat(Object.keys(evidence.findings).length, 'unreviewed edits.')
       requireThat(git('merge-base', '--all', pass.head, final) === pass.head &&
         !git('rev-list','--merges',pass.head + '..' + final), 'expected fixes on the reviewed branch.')
-      write(path.join(pass.common, 'review-head-' + final), {id, head:final})
+      const reservation = path.join(pass.common, 'review-head-' + final)
+      if (fs.existsSync(reservation)) {
+        const prior = read(reservation)
+        requireThat(prior.id === id && prior.head === final, 'commit belongs to a different review.')
+      } else write(reservation, {id, head:final})
     }
     write(file, {id, final})
   }

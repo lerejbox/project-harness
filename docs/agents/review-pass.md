@@ -47,7 +47,7 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 
 ## After review
 
-`collect` returns the findings. Follow [Implement step 3](../../.agents/skills/implement/SKILL.md#finish) immediately. The harness reserves one review per issue across worktrees in this clone. The implementer groups fixes and runs the tests. No separate repair commands are required.
+`collect` returns the findings. Follow [Implement step 3](../../.agents/skills/implement/SKILL.md#finish) immediately. The harness reserves one review per issue across worktrees in this clone. No separate repair commands are required.
 
 ## Bounded corrections
 
