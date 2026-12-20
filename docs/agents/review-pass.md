@@ -53,6 +53,7 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 
 Keep the same pass and PR. Record the cause, correction and fresh results in the PR. Stop on uncertainty, a failed fix or any need for more product changes.
 
+- **Network read interrupted.** When the verifier explicitly offers to resume, repeat the same wait command once within the original deadline. Keep the PR, commits and evidence unchanged. Stop on a second interruption.
 - **Test setup failed.** Correct a diagnosed fixture or environment problem once. Confirm the intended regression fails before the fix and passes afterwards. Preserve the assertions.
 - **CI failed.** Confirm the failed checks and all failed commit IDs on this PR. Stop on incomplete history, the third distinct failed commit, or an expired deadline. Choose one route.
   - For a diagnosed infrastructure failure keep the exact commit, including any fixes.
@@ -64,4 +65,4 @@ Keep the same pass and PR. Record the cause, correction and fresh results in the
 
 Run `node .github/review-pass publish ID` immediately before pushing. Use its `reviewed`, optional `tested` and exact `final` head for the [PR](../../.agents/skills/implement/PR.md). The command checks the live base, clean tree and saved review evidence and pins the final commit. The `tested` range identifies follow-up commits. It does not attest to local test execution.
 
-Use `bash scripts/wait-for-checks PR_NUMBER ID` for each CI step in Finish. Omitting ID only observes checks and cannot clear the submission.
+Use `bash scripts/wait-for-checks PR_NUMBER ID` once per submission. The command verifies the original PR evidence and the live GitHub results together. Omitting ID only observes checks and cannot clear the submission.

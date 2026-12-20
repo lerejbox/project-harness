@@ -183,7 +183,7 @@ test('Publish ordinary fixes without a plan or seal and keep the final head pinn
   repo.edit('app','module.exports = "once"')
   repo.call('publish', null, 3)
   const final = repo.commit('fix and regression')
-  assert.deepEqual(JSON.parse(repo.call('publish')), {reviewed:repo.range,tested:repo.head + '..' + final,final})
+  assert.deepEqual(JSON.parse(repo.call('publish')), {reviewed:repo.range,tested:repo.head + '..' + final,final,evidence:evidenceBlock(repo)})
   repo.edit('app','later')
   repo.commit('another change')
   repo.call('publish',null,3)
@@ -204,8 +204,6 @@ function evidenceBlock(repo) {
     '- Security-reader — Security skipped']
   if (fs.existsSync(path.join(repo.cwd,'AGENTS.md'))) lines.push('- Withdrew optional README changes at `' + final + '`')
   else if (final !== repo.head) lines.push('- Tested repairs `' + repo.head + '..' + final + '` without another AI review')
-  lines.push('- [Check](https://github.com/example/project/actions/runs/100/job/200) and ' +
-    '[Harness](https://github.com/example/project/actions/runs/101/job/201) passed')
   return lines.join('\n')
 }
 
@@ -213,7 +211,7 @@ function live(repo, harness = 'first') {
   const job = (name, run, id) => ({name, workflowName: name, status: 'COMPLETED', conclusion: 'SUCCESS',
     detailsUrl: 'https://github.com/example/project/actions/runs/' + run + '/job/' + id})
   return {number: 7, state: 'OPEN', baseRefName: 'main', headRefName: 'change', isCrossRepository: false,
-    body: harness === 'first' ? 'Pending' : evidenceBlock(repo),
+    body: evidenceBlock(repo),
     baseRefOid: repo.base, headRefOid: repo.git('rev-parse', 'HEAD'),
     statusCheckRollup: [job('Check', 100, 200), job('Harness', harness === 'edited' ? 102 : 101,
       harness === 'first' ? 201 : 202)]}
@@ -224,7 +222,6 @@ test('dev advancing after Check preserves the same reviewed diff and accepts new
   collect(repo, [])
   repo.call('publish')
   const original = {...live(repo), baseRefName:'dev'}
-  assert.match(repo.watch(original), /record results/)
   repo.git('switch', '-q', 'dev')
   repo.edit('other', 'independent change')
   const advanced = repo.commit('other PR')
@@ -242,12 +239,26 @@ test('dev advancing onto the PR head invalidates the reviewed range', () => {
   assert.match(repo.watch(pr, 3), /reviewed dev range changed/)
 })
 
-test('CI verifies the final submission and a fresh Harness run after the evidence edit', () => {
+test('One verification accepts the original PR with its published evidence', () => {
   const repo = fixture()
   collect(repo, [])
-  assert.match(repo.watch(live(repo)), /record results/)
-  assert.match(repo.watch(live(repo, 'edited')), /ready for owner/)
-  repo.watch(live(repo, 'again'), 3)
+  assert.equal(JSON.parse(repo.call('publish')).evidence, evidenceBlock(repo))
+  const pr = live(repo)
+  assert.match(repo.watch(pr, 0, 'pass', {STUB_EDIT:JSON.stringify({body:pr.body,lastEditedAt:null})}), /ready for owner/)
+  repo.watch(live(repo), 3)
+})
+
+test('Only interrupted reads can resume for the same PR and evidence', () => {
+  for (const changed of ['', 'body', 'job']) {
+    const repo = fixture()
+    collect(repo, [])
+    const pr = live(repo)
+    assert.match(repo.watch(pr, 3, 'pass', {STUB_DNS:'1'}), /interrupted/)
+    if (changed === 'job') pr.statusCheckRollup[1].detailsUrl += '1'
+    if (changed === 'body') pr.body += 'revised'
+    assert.match(repo.watch(pr, changed ? 3 : 0), changed ? /changed/ : /ready for owner/)
+    repo.watch(pr,3)
+  }
 })
 
 test('Failed CI blocks publication and cannot be replayed, repaired or reviewed again', () => {
@@ -325,16 +336,15 @@ test('The existing deadline also bounds the initial review and PR checks', () =>
 })
 
 test('An old Harness rerun or a run before the final evidence edit cannot clear the PR', () => {
-  for (const variant of ['rerun', 'before', 'unchanged']) {
+  for (const variant of ['rerun', 'before']) {
     const repo = fixture()
     collect(repo, [])
     const first = live(repo)
-    repo.watch(first)
     const pr = live(repo, variant === 'rerun' ? 'rerun' : 'edited')
-    if (variant === 'unchanged') pr.body = first.body
+    if (variant === 'rerun') pr.statusCheckRollup[1].detailsUrl = first.statusCheckRollup[1].detailsUrl
     const options = variant === 'before' ?
-      {STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:51Z'})} : {}
-    assert.match(repo.watch(pr, 3, 'pass', options), /evidence edit/)
+      {STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:51Z'})} : {STUB_INITIAL:JSON.stringify({...workflow(pr,101),run_attempt:2})}
+    assert.match(repo.watch(pr, 3, 'pass', options), /unverified Harness/)
   }
 })
 
@@ -366,10 +376,8 @@ test('A successful Harness edit without the reviewed range and test evidence can
   repo.edit('app', 'module.exports = "once"\n')
   const final = repo.commit('show one hint')
   repo.call('publish')
-  const first = repo.watch(live(repo))
   const edited = {...live(repo, 'edited'), body: 'Check passed'}
   assert.match(repo.watch(edited, 3), /missing PR evidence/)
-  assert.ok(first.includes(evidenceBlock(repo)))
 })
 
 test('Successful CI can hand off the exact receipt of one tested repair', () => {
@@ -377,10 +385,7 @@ test('Successful CI can hand off the exact receipt of one tested repair', () => 
   repo.edit('app', 'module.exports = "once"\n')
   const final = repo.commit('show one hint')
   repo.call('publish')
-  const result = repo.watch(live(repo))
-  const edited = live(repo, 'edited')
-  assert.ok(result.includes(edited.body))
-  assert.match(repo.watch(edited), /ready for owner/)
+  assert.match(repo.watch(live(repo)), /ready for owner/)
 })
 
 test('A current combined report cannot include a section from another review', () => {
@@ -395,7 +400,6 @@ test('A current combined report cannot include a section from another review', (
 test('Evidence inside a hidden comment cannot clear handoff', () => {
   const repo = fixture()
   collect(repo, [])
-  repo.watch(live(repo))
   const pr = live(repo, 'edited')
   pr.body = '<!--\n' + pr.body + '\n-->'
   assert.match(repo.watch(pr, 3), /missing PR evidence/)
@@ -404,7 +408,6 @@ test('Evidence inside a hidden comment cannot clear handoff', () => {
 test('Ambiguous Harness timing stops handoff', () => {
   const repo = fixture()
   collect(repo, [])
-  repo.watch(live(repo))
   const pr = live(repo, 'edited')
   const edit = {body: pr.body, lastEditedAt: workflow(pr, 102).created_at}
   assert.match(repo.watch(pr, 3, 'pass', {STUB_EDIT: JSON.stringify(edit)}), /unverified Harness/)
@@ -453,8 +456,7 @@ test('A failed Harness run permits withdrawing optional documentation once on th
   repo.correct(pr,0,[repo.head])
   repo.correct(pr,3,[repo.head])
   assert.equal(JSON.parse(repo.call('publish')).final,final)
-  assert.match(repo.watch(live(repo)),/record results/)
-  assert.match(repo.watch(live(repo,'edited')),/ready for owner/)
+  assert.match(repo.watch(live(repo)),/ready for owner/)
 })
 
 test('A diagnosed runner failure can be retried once on the published SHA with fresh CI', () => {
@@ -470,8 +472,7 @@ test('A diagnosed runner failure can be retried once on the published SHA with f
   repo.correct(pr,0,[final])
   repo.correct(pr,3,[final])
   assert.equal(JSON.parse(repo.call('publish')).tested,repo.head + '..' + final)
-  assert.match(repo.watch(live(repo)),/record results/)
-  assert.match(repo.watch(live(repo,'edited')),/ready for owner/)
+  assert.match(repo.watch(live(repo)),/ready for owner/)
 })
 
 test('A watcher timeout never becomes a confirmed failure even if a failure appears later', () => {

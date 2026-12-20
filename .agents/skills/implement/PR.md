@@ -18,7 +18,7 @@ Use this template for writing the PR body:
 - **Reviewed range** — Give the full original base and head from [standards-review step 6](../standards-review/SKILL.md#6-aggregate) and name each reviewer. Keep their reports on that range.
 - **Tested repairs** — If repaired, show the reviewed head through the final head separately. State that the repairs received tests without a second AI review. Summarize the findings addressed and the regression and integration checks that passed.
 - **Reviews skipped:** include each complete [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) skip record for the reviewed range and any retained findings. Use step 6’s separate list for unverified findings.
-- **Check and Harness** — Name the final head. Replace pending with the exact block printed by the first successful CI command, including both job links. Keep it intact so the watcher can verify the edit.
+- **Review evidence** — Name the final head and include the exact visible `evidence` block from `publish` when opening the PR.
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
 - **Decided along the way:** <each unfixed finding with its rating, reason and any related issue, plus each merge conflict and its resolution. Omit only when none apply.>
