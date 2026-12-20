@@ -33,13 +33,14 @@ jobs:
           SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -u
-          if [ "$REPO" = lerejbox/project-harness ] && [ "$BASE" = main ]; then
-            if [ "$SOURCE_REPO" != "$REPO" ] || [ "$SOURCE" != dev ]; then
+          if [ "$BASE" = main ]; then
+            if [ "$SOURCE_REPO" = "$REPO" ] && [ "$SOURCE" = dev ]; then
+              echo "Promotion from dev may combine harness and product changes."
+              exit 0
+            elif [ "$REPO" = lerejbox/project-harness ]; then
               echo "Only this repository's dev branch may target main." >&2
               exit 1
             fi
-            echo "Promotion from dev may combine harness and product changes."
-            exit 0
           fi
           harness=$(bash .github/harness-files.sh "$PR") || { echo "FAIL: could not read the pull request's files." >&2; exit 1; }
           other=$(bash .github/harness-files.sh --other "$PR") || { echo "FAIL: could not read the pull request's files." >&2; exit 1; }
