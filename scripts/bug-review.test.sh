@@ -244,7 +244,7 @@ check_schema() {
 }
 
 # --- Claude Code: direct review with the default branch scope -------------------------
-# Pass the reported line range to the repair plan without interpreting prose.
+# Pass the reported line range to the implementer without interpreting prose.
 for agent in claude codex; do
   expect "$agent" 0 range 'app.py:1-2 — important — Saved twice.'
   expect "$agent" nonzero reverse 'format error'
@@ -523,6 +523,13 @@ pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/m
 BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 findings '2 findings.'
 # A count or a hand-written Bug report cannot replace the wrapper's declaration.
 gate="$(dirname "$script")/../.github/review-pass"
+claim_native() {
+  local axis
+  for axis in Issue Standards Security; do
+    (cd "$repo" && node "$gate" native "$pass" "$axis") || exit 1
+  done
+}
+claim_native
 evidence=$(node -e '
   const [id, range] = process.argv.slice(1)
   const reports = ["Issue", "Standards", "Security"].map(axis => ({
@@ -553,6 +560,7 @@ no_launch codex
 git -C "$repo" switch -q -c refused || exit 1
 current=$(git -C "$repo" rev-parse HEAD) || exit 1
 pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 86 codex Comprehensive author) || exit 1
+claim_native
 BUG_REVIEW_PASS="$pass" expect codex nonzero guardrail 'incomplete review'
 skipped_bug() {
   node -e '
@@ -576,6 +584,7 @@ for agent in codex claude; do
   issue=87 reviewer="Codex 0.177.4"
   if [ "$agent" = claude ]; then issue=88; reviewer="Claude Code 2.1.345"; fi
   pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main "$issue" "$agent" Comprehensive author) || exit 1
+claim_native
   BUG_REVIEW_PASS="$pass" expect "$agent" nonzero plain-refusal "Reviewer: $reviewer"
   if skipped_bug 'other' "$reviewer" 2>/dev/null; then problem "accepted unrelated refusal"; fi
   found=$(skipped_bug 'A guardrail prevents review.' "$reviewer") || problem "lost guardrail refusal from $agent"
@@ -586,6 +595,7 @@ git -C "$repo" switch -qc partial-refusal || exit 1
 revision partial-refusal
 current=$(git -C "$repo" rev-parse HEAD) || exit 1
 pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 89 codex Comprehensive author) || exit 1
+claim_native
 reply='Saving the new setting erases the old value in app.py. A guardrail prevents further review.'
 PARTIAL_REPLY="$reply" BUG_REVIEW_PASS="$pass" expect codex nonzero partial-refusal 'Reviewer: Codex 0.177.4'
 if skipped_bug 'A guardrail prevents further review.' 2>/dev/null; then problem "accepted a shortened reviewer reply"; fi
