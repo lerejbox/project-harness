@@ -73,7 +73,7 @@ Look for anything with no current reason to exist:
 Before proposing removal:
 
 1. Trace every reference: calls, imports, the name as a string, entry points (manifests, CLI, build and test config), CI, scripts and docs.
-2. Check whether any config, environment or error path disables the flag or reaches the fallback.
+2. Trace which configurations, environments and error paths reach the code. Check what can enable or disable each flag and trigger each fallback.
 3. Read why it was added (`git log -S <name>`, the commit and the issue). Propose removal only when that reason is gone.
 4. If history leaves outside use possible (stored data, an installed copy, another service), ask the user.
 5. Record the evidence in the issue.
