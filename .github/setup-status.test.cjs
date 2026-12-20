@@ -33,6 +33,13 @@ function summary(input, mode, agents) {
   return result.stdout
 }
 
+test('wizard settings distinguish disabled from pending auto-merge', () => {
+  for (const state of ['pending','disabled']) {
+    const text = summary(success.replace('auto_merge=unsupported','auto_merge='+state),'new','both')
+    assert.match(text,new RegExp('^'+state+'.*auto-merge','im'))
+  }
+})
+
 test('new setup limits verification to reported facts and keeps Codex supervised', () => {
   const text = summary(success, 'new', 'both')
   assert.match(text, /^Verified.*installation.*first Check.*pre-commit configuration.*required checks.*Dependabot/im)

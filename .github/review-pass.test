@@ -14,7 +14,7 @@ assert.equal(process.env.GH_TOKEN, 'dummy')
 const resolved = spawnSync(bash, ['-c', 'test "$(command -v gh)" = "$PWD/bin/gh"'])
 assert.equal(resolved.status, 0, 'expected the offline gh stub in the child shell')
 
-function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exports = "twice"\n', standalone = false, file = 'app') {
+function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exports = "twice"\n', standalone = false, file = 'app', target = 'main') {
   const cwd = fs.mkdtempSync(path.join(root, 'case-'))
   function run(command, args, input, status = 0, env = {}) {
     const result = spawnSync(command, args, {cwd, encoding: 'utf8', input, env: {...process.env, ...env}})
@@ -30,17 +30,17 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
     if (stage) call('test', null, 0, stage, 'node', testFile)
     return git('rev-parse', 'HEAD')
   }
-  git('init', '-q', '-b', 'main')
+  git('init', '-q', '-b', target)
   fs.mkdirSync(path.join(cwd, 'scripts'))
   edit('scripts/check', 'set -eu\nfor test in *.test.js; do node "$test"; done\nnode -e \'require("node:assert/strict").equal(require("./app"), "once")\'\n')
   edit('app', 'base\n')
   const base = commit('base')
   git('remote', 'add', 'origin', cwd)
-  git('fetch', '-q', 'origin', 'main')
+  git('fetch', '-q', 'origin', target)
   git('switch', '-qc', 'change')
   edit(file, source)
   const head = commit('change')
-  const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/main', standalone ? '-' : '84',
+  const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/'+target, standalone ? '-' : '84',
     provider, level, 'author', ...(standalone ? ['standalone'] : [])])
   const range = base + '..' + head
   const call = (command, data, status, ...args) =>
@@ -290,7 +290,7 @@ function workflow(pr, id) {
   return {id, event: id === 100 ? 'pull_request' : 'pull_request_target', run_attempt: 1,
     path: '.github/workflows/' + (id === 100 ? 'check' : 'harness') + '.yml',
     head_sha: pr.headRefOid, created_at: '2026-12-19T07:22:49Z',
-    pull_requests: [{number: pr.number, head: {sha: pr.headRefOid}, base: {sha: pr.baseRefOid}}],
+    pull_requests: [{number: pr.number, head: {sha: pr.headRefOid}, base: {sha: pr.baseRefOid, ref: pr.baseRefName}}],
     status: 'completed', conclusion: 'success'}
 }
 
@@ -314,6 +314,31 @@ function live(repo, harness = 'first') {
     statusCheckRollup: [job('Check', 100, 200), job('Harness', harness === 'edited' ? 102 : 101,
       harness === 'first' ? 201 : 202)]}
 }
+
+test('dev advancing after Check preserves the same reviewed diff and accepts new Harness evidence', () => {
+  const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
+  collect(repo, [])
+  repo.call('plan', {})
+  repo.call('publish')
+  const original = {...live(repo), baseRefName:'dev'}
+  assert.match(repo.watch(original), /record results/)
+  repo.git('switch', '-q', 'dev')
+  repo.edit('other', 'independent change')
+  const advanced = repo.commit('other PR')
+  repo.git('switch', '-q', 'change')
+  const edited = {...live(repo, 'edited'), baseRefName:'dev', baseRefOid:advanced}
+  assert.match(repo.watch(edited, 0, 'pass', {STUB_CHECK:JSON.stringify(workflow(original, 100))}), /ready for owner/)
+})
+
+test('dev advancing onto the PR head invalidates the reviewed range', () => {
+  const repo = fixture(undefined, undefined, undefined, false, 'app', 'dev')
+  collect(repo, [])
+  repo.call('plan', {})
+  repo.call('publish')
+  repo.git('update-ref', 'refs/heads/dev', repo.head)
+  const pr = {...live(repo), baseRefName:'dev', baseRefOid:repo.head}
+  assert.match(repo.watch(pr, 3), /reviewed dev range changed/)
+})
 
 test('CI verifies the final submission and a fresh Harness run after the evidence edit', () => {
   const repo = fixture()

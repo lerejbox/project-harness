@@ -29,7 +29,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
 7. Disclose the excluded edit and review the committed range. Use Comprehensive with independent Standards and Security only. Note the absent issue. These results alone cannot clear Finish.
 8. Use the pinned project brief in Codex and the default branch brief in Claude Code. A missing default brief stops Claude Code. A valid project brief still serves Codex.
 9. Either result blocks Finish. A new regression outside the reports cannot join this repair.
-10. Each invalidates clearance. Keep local edits local or the PR in draft. Preserve the evidence and stop. No new reservation.
+10. After pushing, a clean dev advance with the same reviewed range permits handoff with current door approval and verified checks for that PR and head. A changed head, missing evidence or any other base change blocks clearance. Preserve the evidence. No new reservation.
 11. Keep the failed PR in draft. Report the failure and CI history. No further fix or AI review. The independent issue needs its own pass and checks.
 12. Return to Build before reservation. After the fix start Finish over, pin the new range, reassess impact and repeat local checks before reserving. Case 9 happens after reservation and blocks delivery.
 13. Collect a nonempty proof string and an array of separate reports. Plan with arrays of test paths and explicit pair numbers 1 and 2. The author cannot replace the independent review.
