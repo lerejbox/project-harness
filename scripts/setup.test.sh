@@ -267,6 +267,12 @@ empty_clone onboarding
     test -f ".harness/disabled-skills/${root#.}-grill/SKILL.md"
   done
   test -f .harness/manifest.json
+  test -f .harness/lib/dev-merge.cjs
+  for file in docs/one-way-doors.md .gitleaks.toml .gitleaksignore .semgrepignore .lycheeignore lychee.toml; do
+    [ "$(printf '%s\n' "$file" | bash .github/harness-files.sh)" = "$file" ]
+  done
+  grep -Fq 'node .harness/lib/dev-merge.cjs' .github/workflows/dev-merge.yml
+  node -e 'if (require("./.github/harness-config.json").autoMerge !== true) process.exit(1)'
   test -x .harness/hooks/pre-push
   test -f .harness/scripts/check
   test ! -e scripts

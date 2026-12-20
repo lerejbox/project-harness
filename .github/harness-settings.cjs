@@ -7,7 +7,7 @@ function defaults(protection) {
   return {
     version:1, skills:{grill:false, maintain:false},
     checks:{format:true, lint:true, types:true, tests:true},
-    commitHook:true, protectMain:['existing','available'].includes(protection), dependabot:false,
+    commitHook:true, protectMain:['existing','available'].includes(protection), dependabot:false, autoMerge:true,
     reviewers:Object.fromEntries(roles.map(role => [role,null]))
   }
 }
@@ -16,6 +16,7 @@ const providers = ['agents','claude']
 const skills = ['grill','maintain']
 function validate(cfg) {
   if (cfg?.version !== 1 ||
+      ('autoMerge' in cfg && typeof cfg.autoMerge !== 'boolean') ||
       !['commitHook','dependabot','protectMain'].every(k=>typeof cfg[k] === 'boolean') ||
       !skills.every(k=>typeof cfg.skills?.[k] === 'boolean') ||
       !['format','lint','types','tests'].every(k=>typeof cfg.checks?.[k] === 'boolean')) {

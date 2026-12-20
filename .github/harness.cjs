@@ -110,6 +110,7 @@ async function features(cfg, setup, fromMenu, protection) {
     option(cfg.checks,'lint',()=> 'Lint               Flag common mistakes '+local()),
     option(cfg.checks,'types','Types              Check types in PR CI only'),
     option(cfg.checks,'tests','Full test suite    Run project tests in PR CI only'),
+    option(cfg,'autoMerge','Auto-merge         Merge reviewed, reversible changes to dev after checks pass'),
     '', accent('  Others'),
     locked('Create dev branch  Push and check out dev. Keep main as default.'),
     ...(setup ? [
@@ -197,7 +198,7 @@ const behavior = choice => choice ? [choice.provider,choice.model,choice.effort]
 function summary(cfg,old) {
   const rows = []
   for (const [group,keys] of [['skills',['grill','maintain']],['checks',['format','lint','types','tests']],
-      ['', ['commitHook','protectMain','dependabot']],['reviewers',roles]]) {
+      ['', ['commitHook','protectMain','dependabot','autoMerge']],['reviewers',roles]]) {
     for (const key of keys) {
       const label = settings => {
         const value = group ? settings[group][key] : settings[key]
@@ -309,6 +310,12 @@ function doctor(cfg) {
   else {
     const report = cfg.protectMain ? problem : line
     report('Protect main '+(status === 'available' ? 'absent' : 'unverified')+'. Check GitHub rules. CI alone cannot block pushes.')
+  }
+  if (cfg.autoMerge) {
+    const workflow = run('gh','api','repos/{owner}/{repo}/actions/workflows/dev-merge.yml','--jq','.state')
+    if (!fs.existsSync('.github/workflows/dev-merge.yml') || workflow.status!==0 || workflow.stdout.trim()!=='active') {
+      problem('Auto-merge unverified. Check that dev-merge.yml is enabled on GitHub and installed locally.')
+    } else line('  Auto-merge workflow active. Merge permissions unverified until the first eligible PR.')
   }
   if (cfg.dependabot) {
     for (const endpoint of ['vulnerability-alerts','automated-security-fixes']) {

@@ -8,7 +8,7 @@ const fields = {
   protected_files: ['pending', 'unsupported'],
   required_checks: ['pending', 'verified', 'disabled'],
   dependabot: ['pending', 'verified', 'disabled'],
-  auto_merge: ['unsupported'],
+  auto_merge: ['unsupported', 'pending', 'disabled'],
   required_checks_observed: ['on', 'unknown'],
   dependabot_observed: ['on', 'alerts', 'off', 'unknown'],
   result: ['success', 'failed']

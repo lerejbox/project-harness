@@ -46,7 +46,7 @@ test('setup emits only approved defaults to installer after confirmation', t => 
   assert.equal(result.status,0,result.stderr)
   assert.deepEqual(JSON.parse(result.stdout),{
     version:1, skills:{grill:false,maintain:false}, checks:{format:true,lint:true,types:true,tests:true},
-    commitHook:true, protectMain:true, dependabot:false,
+    commitHook:true, protectMain:true, dependabot:false, autoMerge:true,
     reviewers:{standards:null,issue:null,bug:null,security:null}
   })
   assert.match(result.stderr,/owner\/app.*Private.*main/)
@@ -91,6 +91,23 @@ test('changes need confirmation and optional skill edits survive both transition
   }
 })
 
+test('auto-merge is optional during setup and config, and old projects stay manual', t => {
+  const fresh = project(t)
+  const {run,read,settings} = installed(t)
+  const index = output => output.stderr.match(/(\d+) +\[.\] Auto-merge/)[1]
+  const off = fresh.run('setup',index(fresh.run('setup','\n',setup))+'\n\n',setup)
+  assert.equal(JSON.parse(off.stdout).autoMerge,false)
+  const toggle = () => run('config',index(run('config','no\n'))+'\n\nyes\n')
+  assert.equal(toggle().status,0)
+  assert.equal(read().autoMerge,false)
+  const legacy = read()
+  delete legacy.autoMerge
+  fs.writeFileSync(settings,JSON.stringify(legacy))
+  assert.match(run('config show').stderr,/autoMerge +off/)
+  assert.equal(toggle().status,0)
+  assert.equal(read().autoMerge,true)
+})
+
 function fakeCodex(cwd) {
   const bin = path.join(cwd,'bin')
   fs.mkdirSync(bin)
@@ -121,7 +138,7 @@ test('configure two roles, reload and reset without changing the others', t => {
 
 test('menu opens setup only on request and offers Back before installation', t => {
   const {run} = project(t)
-  const result = run('','\n12\n\n1\n\n',setup)
+  const result = run('','\nback\n\n1\n\n',setup)
   assert.equal(result.status,0,result.stderr)
   assert.match(result.stderr,/harness setup.*Continue to install.*Back to commands.*harness setup/s)
   assert.equal(JSON.parse(result.stdout).skills.grill,true)
@@ -137,6 +154,7 @@ test('doctor reports missing features and sign-in without echoing secrets or rep
   const result = run('doctor','',env)
   assert.notEqual(result.status,0)
   assert.match(result.stderr,/push guard/i)
+  assert.match(result.stderr,/Auto-merge.*unverified/)
   assert.match(result.stderr,/Claude Code.*missing/i)
   assert.match(result.stderr,/unverified/i)
   assert.doesNotMatch(result.stderr,/SECRET/)

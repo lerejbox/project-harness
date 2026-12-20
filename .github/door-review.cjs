@@ -20,14 +20,21 @@ function runReview([action, target, ...ids], read, load) {
   if (action === 'start' && /^[1-9][0-9]*$/.test(target) && ids.length) {
     return begin(read(Number(target), ids))
   }
-  if (action !== 'finish' || !target || ids.length !== 1) throw Error('invalid arguments')
+  if (!['finish','handoff'].includes(action) || !target || ids.length !== 1) throw Error('invalid arguments')
   const ticket = load(target)
   const report = load(0)
   if (!ids[0] || report?.reviewer !== ids[0]) {
     return { status: 'blocked', reason: 'reviewer mismatch', eligible: false, action: 'owner' }
   }
   const { pr, implementers } = ticket.request.scope
-  return complete(ticket, report, read(pr, implementers))
+  const current = read(pr, implementers)
+  const result = complete(ticket, report, current)
+  if (action === 'handoff' && result.status === 'current') {
+    const {requestMerge} = require('./dev-merge.cjs')
+    result.merge = requestMerge({ticket,report},current,require('./harness-settings.cjs').load().cfg.autoMerge,run)
+    if (result.merge === 'requested') result.action = 'verify'
+  }
+  return result
 }
 
 async function watch(run, notify, pause) {
@@ -49,15 +56,15 @@ async function main(argv) {
     (pr, ids) => snapshot(pr, ids, run),
     file => JSON.parse(readFileSync(file, 'utf8')))
   console.log(JSON.stringify(result))
-  if (argv[0] === 'finish' && result.status !== 'current') process.exitCode = 1
+  if (['finish','handoff'].includes(argv[0]) && result.status !== 'current') process.exitCode = 1
 }
 
 if (require.main === module) {
   main(process.argv.slice(2)).catch(() => {
     console.error('Risk review blocked. Check the open PR, local commits, GitHub access and reviewer report.')
-    console.error('Use watch, start PR WORKER... or finish TICKET REVIEWER < report.json from the trusted base checkout.')
+    console.error('Verify the trusted base checkout. For handoff, check Actions access and the dev-merge workflow before retrying.')
     process.exitCode = 1
   })
 }
 
-module.exports = { runReview, watch }
+module.exports = { runReview, watch, run }
