@@ -435,12 +435,18 @@ function verifyFailures(pr, head, failed) {
   }
 }
 
+const ciWindowMs = 20 * 60 * 1000
+
 // Each correction starts a new receipt pair. Keep original names on existing passes.
 function ciPhase(dir) {
   let attempt = 'initial', failure = 'failed-ci', next = 'correction'
   let correction
   for (let n = 1; fs.existsSync(path.join(dir,next)); n++) {
     correction = read(path.join(dir,next))
+    if (correction.withdrawal === false) {
+      correction.retry = true
+      correction.links = read(path.join(dir,failure)).links
+    }
     const prefix = n === 1 ? 'corrected-' : 'corrected-' + n + '-'
     attempt = prefix + 'initial'
     failure = prefix + 'failed-ci'
@@ -471,15 +477,26 @@ function correctCI(id, pr, {reason, failed, files}) {
       'runner retry spent or expired.')
     publication(id,true)
   } else {
-    const changed = git(...diff,'--name-only','-z',initial.final,final).split('\0').slice(0,-1)
+    const paths = (from,to) => git(...diff,'--name-only','-z',from,to).split('\0').slice(0,-1)
+    const scope = new Set(paths(pass.range.split('..')[0],read(path.join(pass.dir,'publication')).final))
+    const changed = paths(initial.final,final)
     requireThat(follows(pass, final, initial.final) && Array.isArray(files) && files.length &&
-      files.every(text) && JSON.stringify(files.sort()) === JSON.stringify(changed.sort()) &&
+      files.every(file => scope.has(file)) && JSON.stringify(files.sort()) === JSON.stringify(changed.sort()) &&
       git(...diff,'--name-only',pass.base,final), 'expected one issue commit matching the diagnosed CI files.')
   }
   verifyFailures(pr,initial.final,failed)
   if (!retry) write(path.join(pass.common,'review-head-' + final), {id,head:final})
-  const deadline = retry ? initial.deadline : Date.now() + 1200000
+  const deadline = retry ? initial.deadline : Date.now() + ciWindowMs
   write(phase.next, {id,pr,final,reason,failed,files,retry,links:failure.links,deadline})
+}
+
+function ranges(pass, final) {
+  const original = read(path.join(pass.dir,'publication'))
+  requireThat(original.id === pass.id, 'different review publication.')
+  const result = {reviewed:pass.range, final}
+  if (original.final !== pass.head) result.tested = pass.head + '..' + original.final
+  if (original.final !== final) result.ci = original.final + '..' + final
+  return result
 }
 
 function publication(id, checking = false) {
@@ -490,12 +507,7 @@ function publication(id, checking = false) {
   if (saved) {
     requireThat(saved.id === id && saved.final === final && (checking || Date.now() < saved.deadline) &&
       (checking || !fs.existsSync(attempt)), 'different or spent correction.')
-    const original = read(path.join(pass.dir,'publication'))
-    requireThat(original.id === id, 'different review publication.')
-    const result = {reviewed:pass.range, final}
-    if (original.final !== pass.head) result.tested = pass.head + '..' + original.final
-    if (original.final !== final) result.ci = original.final + '..' + final
-    return result
+    return ranges(pass,final)
   } else requireThat(checking || !fs.existsSync(path.join(pass.dir, 'initial')), 'already submitted to CI.')
   // Bind publication to a single snapshot. The implementer owns the fixes and tests.
   const file = path.join(pass.dir, 'publication')
@@ -515,8 +527,7 @@ function publication(id, checking = false) {
     }
     write(file, {id, final})
   }
-  return final === pass.head ? {reviewed:pass.range, final}
-    : {reviewed:pass.range, tested:pass.head + '..' + final, final}
+  return ranges(pass,final)
 }
 
 function github(query, argument) {
@@ -590,9 +601,9 @@ function evidenceBlock(pass, final) {
   if (decision) record(decision.reviewer, axes.map(axis => axis + ' ' + decision.sections[axis].status).join(', '))
   for (const entry of reports) record(entry.reviewer, entry.axis + ' ' + entry.status)
   if (bug?.status === 'complete') record(bug.reviewer, 'Bug complete')
-  const original = read(path.join(pass.dir,'publication')).final
-  if (original !== pass.head) lines.push('- Tested repairs `' + pass.head + '..' + original + '` without another AI review')
-  if (original !== final) lines.push('- CI corrections `' + original + '..' + final + '` without another AI review')
+  const {tested,ci} = ranges(pass,final)
+  if (tested) lines.push('- Tested repairs `' + tested + '` without another AI review')
+  if (ci) lines.push('- CI corrections `' + ci + '` without another AI review')
   return lines.join('\n')
 }
 
@@ -612,7 +623,7 @@ function checkPR(id, pr, work, expires) {
   const pass = reservation(id, final, true)
   const phase = ciPhase(pass.dir)
   const file = phase.attempt
-  const deadline = Math.min(Number(expires) * 1000, Date.now() + 1200000)
+  const deadline = Math.min(Number(expires) * 1000, Date.now() + ciWindowMs)
   if (phase.correction) {
     const correction = phase.correction
     requireThat(correction.pr === pr && deadline <= correction.deadline, 'different PR or CI deadline reset.')
@@ -661,7 +672,8 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved) {
     saved.failed = true
     const jobs = snapshot(pass,pr,final).statusCheckRollup.filter(job => job.conclusion !== 'SUCCESS')
     requireThat(jobs.length && jobs.every(job => job.status === 'COMPLETED' && job.conclusion === 'FAILURE' &&
-      text(job.detailsUrl)) && Date.now() < deadline, 'unconfirmed CI failure.')
+      text(job.detailsUrl) && !(phase.correction?.retry && phase.correction.links.includes(job.detailsUrl))) &&
+      Date.now() < deadline, 'unconfirmed CI failure.')
     write(phase.failure, {id,pr,final,links:jobs.map(job => job.detailsUrl).sort()})
   }
   requireThat(wait.status === 0, 'CI did not pass.')

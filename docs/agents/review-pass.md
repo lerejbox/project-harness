@@ -65,7 +65,7 @@ Keep the same pass and PR. Describe corrections in a PR comment and link to GitH
 ## CI corrections
 
 1. On a confirmed failure read the job logs and count all distinct failed commit IDs on this PR. Multiple jobs and reruns on one commit count once. Stop on incomplete history or the third failed commit.
-2. For a code or test failure, reproduce it and fix only its cause within the issue. Preserve required checks and assertions. Inspect every changed path against the diagnosis, run affected tests and make one issue commit directly on the failed head. Never reopen review findings or launch another review.
+2. For a code or test failure, reproduce it and fix only its cause within files changed in the original PR. Stop if more files are needed. Preserve required checks and assertions. Inspect every change against the diagnosis, run affected tests and make one issue commit directly on the failed head.
 3. Pipe `{"reason":"failed check and diagnosis","failed":["full failed commit ID"],"files":["path"]}` to `node .github/review-pass correct-ci ID PR_NUMBER`. Include all failed revisions and exactly the changed files. The verifier checks paths and history. You verify relevance. For a diagnosed infrastructure failure only, omit `files` and retry the same commit once within its original deadline.
 4. Run `publish` below. Push the corrected commit and update the PR evidence, or rerun the failed infrastructure jobs. Verify the same PR with the pass ID. Each new commit gets a fresh bounded wait. On another confirmed failure return to step 1. Require green checks on the final commit before handoff.
 

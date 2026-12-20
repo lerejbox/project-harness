@@ -53,4 +53,4 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
    For an unchanged, cleared head in a wizard installation, follow the [final handoff](../../../docs/agents/door-review.md#final-handoff). Otherwise leave merging to the user.
 
-   For a confirmed CI failure, continue with [CI corrections](../../../docs/agents/review-pass.md#ci-corrections) even after the grouped repair. Keep the review closed. For cancellation, timeout, missing results, a failed start or an unexplained watcher exit, check bounded corrections and otherwise take the blocked path. Include output, run links, attempted fixes and unknowns.
+   For a confirmed CI failure, continue with [CI corrections](../../../docs/agents/review-pass.md#ci-corrections) even after the grouped repair. For cancellation, timeout, missing results, a failed start or an unexplained watcher exit, check bounded corrections and otherwise take the blocked path. Include output, run links, attempted fixes and unknowns.
