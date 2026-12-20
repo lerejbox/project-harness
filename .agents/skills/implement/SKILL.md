@@ -7,6 +7,10 @@ Implement the issue the user's request is about. Fetch it and state its title be
 
 Work on a branch for the issue, never on the default branch. Before building, add the Finish steps to your task list.
 
+**Coordinating multiple authorized issues.** Track each issue separately. A mandatory stop ends work on that change and blocks its dependents. Keep independent issues moving. A review waiting only for capacity before reservation, with no failed launch, stays queued for its first attempt. Never requeue a stopped review.
+
+When a slot opens, a worker finishes or a dependency clears, start the next ready work that fits. Check the whole queue again before handoff. Continue any ready work within scope and capacity. For each remaining issue, report its saved state and active owner or blocker.
+
 ## Build
 
 Before writing the text in a harness file (`.github/harness-paths`), follow `.agents/skills/writing-for-agents/SKILL.md`. Tell each implementer sub-agent you start to do the same.

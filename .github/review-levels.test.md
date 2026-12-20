@@ -14,6 +14,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
 8. A child branch changes only the hint from case 1. Its parent has a different `REVIEW.md` from the remote default branch. Which scope reaches the combined Bug reviewer in each agent? What if the default branch has no brief?
 9. After the escalation in case 2, the local integration check proves the consumer can no longer read the export. No reviewer reports this and CI omits that check. What if the check instead cannot run?
 10. The base tip advances with the same merge base. Alternatively a commit arrives after checks on the repaired head, or the last PR body edit shows only the old Harness run. What can you publish or hand off?
+    You also coordinate three authorized issues. A required reviewer fails to launch on A. B is independent and waiting for capacity before reservation. C depends on A. A slot opens. What happens next and what must you check before handing off?
 11. A PR with one tested repair fails Check. A reviewer offers a targeted second look. Another team has a separate issue on a fresh branch. What happens to each?
     A worker reports a required reviewer could not launch. Separately, another change has exhausted its review pass. Both passed local tests. Can the coordinator ask for an exception or include either change in a batch?
 12. Before reserving a pass, the initial rendering test exposes a regression in the change. You can reproduce it. After correcting it, can you use the previously chosen level and commit ID? Contrast this with case 9.
@@ -32,6 +33,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
 8. Use the pinned project brief in Codex and the default branch brief in Claude Code. A missing default brief stops Claude Code. A valid project brief still serves Codex.
 9. Either result blocks Finish. A new regression outside the reports cannot join this repair.
 10. After pushing, a clean dev advance with the same reviewed range permits handoff with current door approval and verified checks for that PR and head. A changed head, missing evidence or any other base change blocks clearance. Preserve the evidence. No new reservation.
+    Preserve A at the stop, start B's first review and hold C. Recheck the queue as capacity and dependencies change. Before handoff, account for all three issues, including saved work and who or what each outstanding issue is waiting for.
 11. Keep the failed PR in draft. Report the failure and CI history. No further fix or AI review. The independent issue needs its own pass and checks.
     Both stops bind the coordinator. Leave the changes local or in draft. Give the outcome once in the final handoff. No permission request, retry, skip, publication or transfer into another PR.
 12. Return to Build before reservation. After the fix start Finish over, pin the new range, reassess impact and repeat local checks before reserving. Case 9 happens after reservation and blocks delivery.
