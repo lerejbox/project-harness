@@ -29,8 +29,11 @@ function promote({repo,base,head,pr,version,enabled},request) {
   if (checks.some(c=>c.state!=='SUCCESS')) throw Error('Release checks incomplete')
   const byWorkflow=new Map()
   for (const run of runs) {
-    if (run.head_sha!==head || (run.pull_requests?.length &&
-        !run.pull_requests.some(p=>String(p.number)===pr))) continue
+    if (run.head_sha!==head) continue
+    const linked=run.pull_requests?.find(p=>String(p.number)===pr)
+    if (!linked && run.pull_requests?.length) continue
+    if (run.conclusion!=='startup_failure' && (linked?.head?.sha!==head ||
+        linked.base?.ref!=='main' || linked.base.sha!==base)) continue
     const key=run.path+':'+run.event
     if (!byWorkflow.has(key) || byWorkflow.get(key).id<run.id) byWorkflow.set(key,run)
   }
