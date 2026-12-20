@@ -25,5 +25,5 @@ for ext in mts cts; do
   (fail=0; source ../hook; exit "$fail")
   test "$(git show ":app.$ext" | tail -1)" = formatted
   git diff --quiet
-  git rm -q "app.$ext"
+  git rm --cached -q "app.$ext"
 done
