@@ -38,6 +38,20 @@ test('one pinned promotion after integrated checks including an external check',
   assert.deepEqual(s.writes,[['api','repos/example/app/pulls/12/merge','--method','PUT',
     '-f','sha='+'a'.repeat(40),'-f','merge_method=merge']])
 })
+for (const [reason,change] of Object.entries({
+  disabled:s=>s.input.enabled=false, moved:s=>s.moved=true, fork:s=>s.pull.head.repo.full_name='fork/app',
+  changed:s=>s.pull.head.sha='d'.repeat(40),retarget:s=>s.pull.base.ref='dev',
+  stale:s=>s.runs[0].pull_requests[0].base={ref:'main',sha:'d'.repeat(40)},
+  pending:s=>s.checks[2].state='PENDING', failed:s=>s.runs[0].conclusion='failure',
+  missing:s=>s.runs.pop(),unprotected:s=>s.rules=[],version:s=>s.input.version='v1.2.0',
+  unlinked:s=>s.runs.push({...failedBuild(s),pull_requests:[]}),
+  notes:s=>s.pull.body='',blocked:s=>s.pull.mergeable_state='blocked',
+  rerun:s=>s.runs.push({...s.runs[0],id:4,status:'in_progress'})
+})) test('no merge when '+reason,()=>{
+  const s=scenario(change)
+  assert.throws(s.run)
+  assert.deepEqual(s.writes,[])
+})
 function failedBuild(s) {
   return {...s.runs[0],path:'.github/workflows/build.yml',id:3,conclusion:'startup_failure'}
 }
@@ -53,18 +67,4 @@ for (const [reason,change] of Object.entries({
 })) test('allow promotion with startup failure for '+reason,()=>{
   const s=scenario(change)
   assert.equal(s.run(),'c'.repeat(40))
-})
-for (const [reason,change] of Object.entries({
-  unlinked:s=>s.runs.push({...failedBuild(s),pull_requests:[]}),
-  disabled:s=>s.input.enabled=false, moved:s=>s.moved=true, fork:s=>s.pull.head.repo.full_name='fork/app',
-  changed:s=>s.pull.head.sha='d'.repeat(40),retarget:s=>s.pull.base.ref='dev',
-  stale:s=>s.runs[0].pull_requests[0].base={ref:'main',sha:'d'.repeat(40)},
-  pending:s=>s.checks[2].state='PENDING', failed:s=>s.runs[0].conclusion='failure',
-  missing:s=>s.runs.pop(),unprotected:s=>s.rules=[],version:s=>s.input.version='v1.2.0',
-  notes:s=>s.pull.body='',blocked:s=>s.pull.mergeable_state='blocked',
-  rerun:s=>s.runs.push({...s.runs[0],id:4,status:'in_progress'})
-})) test('no merge when '+reason,()=>{
-  const s=scenario(change)
-  assert.throws(s.run)
-  assert.deepEqual(s.writes,[])
 })
