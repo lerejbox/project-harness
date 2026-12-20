@@ -23,3 +23,4 @@ check_settlement() {
 }
 
 check_settlement .agents/skills/maintain/SKILL.md
+check_settlement .claude/skills/maintain/SKILL.md
