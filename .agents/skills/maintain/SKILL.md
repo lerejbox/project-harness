@@ -52,7 +52,7 @@ Follow `.agents/skills/writing-for-agents/SKILL.md`, then apply its Precision an
 
 ### Issue hygiene
 
-Only when authorized to settle in step 3 may you change existing issues. To assess completion, verify each task against the delivered work, regardless of checkbox state. If delivery is uncertain, report the missing evidence and leave the issue unchanged.
+Only when authorized to settle in step 3 may you change existing issues. To assess completion, verify each task against the delivered work, regardless of checkbox state. If delivery of any task is uncertain, report the missing evidence and leave the entire issue unchanged, including its checkboxes. Apply the following steps only after resolving that uncertainty.
 
 - **Verified tasks**. Even on closed issues, record proof in each completed task's Details and tick it. Keep delivered issues closed.
 - **Closed as completed**. Reopen only when evidence proves work is unfinished. Comment first with what remains and the evidence.
