@@ -301,7 +301,7 @@ empty_clone onboarding
   [ "$(git rev-list --count HEAD)" = 1 ]
   mkdir -p docs/memory docs/adr
   echo 'Project lesson' >> AGENTS.md
-  echo 'Project convention' >> CODING_STANDARDS.md
+  sed -i '1s/.*/# Project convention/' CODING_STANDARDS.md
   echo remember > docs/memory/example.md
   echo decision > docs/adr/example.md
   node -e 'const s=require("./.harness/lib/harness-settings.cjs");const {original,cfg}=s.load();cfg.skills.grill=true;s.save(original,cfg)'
@@ -309,12 +309,34 @@ empty_clone onboarding
   git -C "$template" checkout -q --detach v9.8.7
   echo '# Updated' >> "$template/scripts/check"
   echo 'Never import this' >> "$template/AGENTS.md"
-  echo 'Never import this' >> "$template/CODING_STANDARDS.md"
+  sed -i '1s/.*/# Official convention/' "$template/CODING_STANDARDS.md"
   echo 'new support' > "$template/docs/agents/new-guide.md"
   git -C "$template" add -A && git -C "$template" commit -qm release
-  git -C "$template" tag v9.8.8
+  git -C "$template" tag -a v9.8.8 -m 'New support'
+  echo '# No template changes' >> "$template/scripts/check"
+  git -C "$template" commit -qam 'Keep both templates'
+  git -C "$template" tag v9.8.9
   git -C "$template" checkout -q main
-  node .github/harness.cjs update --check | grep -F 'v9.8.8'
+  node .github/harness.cjs update --check | grep -F 'v9.8.9'
+  node .github/harness.cjs update v9.8.8 --preview > "$work/preview.json"
+  node - "$work/preview.json" <<'NODE'
+const assert = require('node:assert/strict')
+const {instructions,notes,commit} = require(process.argv[2])
+assert.match(notes,/New support/)
+assert.match(commit,/^[a-f0-9]{40}$/)
+assert.deepEqual(Object.keys(instructions),['AGENTS.md','CODING_STANDARDS.md'])
+const agents=instructions['AGENTS.md'], standards=instructions['CODING_STANDARDS.md']
+assert.equal(agents.after,agents.before+'Never import this\n')
+assert.doesNotMatch(agents.before,/Project lesson/)
+assert.match(agents.before,/\.harness\/guides\//)
+assert.match(standards.before,/^# Coding standards\n/)
+assert.match(standards.after,/^# Official convention\n/)
+assert.match(require('node:fs').readFileSync('CODING_STANDARDS.md','utf8'),/^# Project convention/)
+NODE
+  for root in .agents .claude; do
+    grep -Fxq 'disable-model-invocation: true' "$root/skills/update/SKILL.md"
+    grep -Fq 'allow_implicit_invocation: false' "$root/skills/update/agents/openai.yaml"
+  done
   [ -z "$(git status --porcelain)" ]
   git checkout -qb 1-update
   echo edit >> .harness/scripts/check
@@ -333,6 +355,9 @@ empty_clone onboarding
   grep -q '^# Updated' .harness/scripts/check
   node .harness/package.cjs verify
   git commit -qm 'Update harness'
+  node .github/harness.cjs update v9.8.9 --preview > "$work/unchanged.json"
+  node -e 'require("node:assert/strict").deepEqual(require(process.argv[1]).instructions,{})' "$work/unchanged.json"
+  [ -z "$(git status --porcelain)" ]
   bash .harness/scripts/setup --verify
   mv .harness/manifest.json "$work/manifest"
   if node .github/harness.cjs update --check; then exit 1; fi
