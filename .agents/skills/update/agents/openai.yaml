@@ -1,0 +1,7 @@
+interface:
+  display_name: "Update Project Harness"
+  short_description: "Upgrade the harness and preserve local rules"
+  default_prompt: "Use $update to prepare a Project Harness upgrade."
+
+policy:
+  allow_implicit_invocation: false
