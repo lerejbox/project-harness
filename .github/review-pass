@@ -116,7 +116,7 @@ function read(file) {
   return saved.record
 }
 
-function reservation(id, head) {
+function reservation(id, head, checking = false) {
   const {common, branch, dir} = location()
   const pass = read(path.join(dir, 'reservation'))
   requireThat(id === pass.id && pass.branch === branch, 'different branch or pass.')
@@ -125,7 +125,9 @@ function reservation(id, head) {
     requireThat(JSON.stringify(original) === JSON.stringify(pass), 'issue reservation mismatch.')
   }
   requireThat(read(path.join(common, 'review-head-' + pass.head)).id === id, 'missing original reservation.')
-  const start = pin(head ?? pass.head, pass.base, pass.ref)
+  // During CI the reviewed commit remains fixed even if another PR lands.
+  const trackingDev = checking && pass.ref === 'origin/dev'
+  const start = pin(head ?? pass.head, pass.base, trackingDev ? pass.base : pass.ref)
   requireThat(pass.range === start + '..' + pass.head, 'different merge base.')
   return {...pass, common, dir}
 }
@@ -373,11 +375,24 @@ function plan(pass, decisions) {
   console.log(fixes.length ? 'repair' : 'reviewed')
 }
 
-function current(id, head) {
-  const pass = reservation(id, head)
+function verifyDevTip(pass, head, tip) {
+  requireThat(typeof tip === 'string' && /^[0-9a-f]{40}$/.test(tip), 'missing dev commit.')
+  if (tip === pass.base) return
+  if (git('rev-parse', '--verify', 'refs/remotes/origin/dev') !== tip)
+    git('fetch', '--quiet', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/dev')
+  requireThat(git('rev-parse', '--verify', 'refs/remotes/origin/dev') === tip &&
+    git('merge-base', '--all', tip, head) === pass.base, 'reviewed dev range changed.')
+}
+
+function current(id, head, checking = false) {
+  const pass = reservation(id, head, checking)
   requireThat(!pass.standalone, 'standalone review cannot clear Finish.')
   const ref = 'refs/heads/' + pass.ref.slice('origin/'.length)
-  requireThat(git('ls-remote', '--exit-code', 'origin', ref) === pass.base + '\t' + ref, 'remote base changed.')
+  const remote = git('ls-remote', '--exit-code', 'origin', ref)
+  const [tip, name] = remote.split('\t')
+  requireThat(name === ref, 'remote base changed.')
+  if (checking && pass.ref === 'origin/dev') verifyDevTip(pass, head, tip)
+  else requireThat(tip === pass.base, 'remote base changed.')
   clean()
   return pass
 }
@@ -552,7 +567,7 @@ function seal(id, final, proof) {
 
 function publication(id, checking = false) {
   const final = git('rev-parse', 'HEAD')
-  const pass = current(id, final)
+  const pass = current(id, final, checking)
   requireThat(checking || !fs.existsSync(path.join(pass.dir, 'initial')), 'already submitted to CI.')
   const plan = loadPlan(pass)
   if (plan.fixes.length) {
@@ -575,8 +590,9 @@ function github(query, argument) {
 function snapshot(pass, pr, final) {
   const live = github('gh pr view "$1" --json number,state,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,body,statusCheckRollup', pr)
   requireThat(String(live.number) === pr && live.state === 'OPEN' && live.isCrossRepository === false &&
-    'origin/' + live.baseRefName === pass.ref && live.baseRefOid === pass.base &&
+    'origin/' + live.baseRefName === pass.ref && (pass.ref === 'origin/dev' || live.baseRefOid === pass.base) &&
     'refs/heads/' + live.headRefName === pass.branch && live.headRefOid === final, 'PR scope changed.')
+  if (pass.ref === 'origin/dev') verifyDevTip(pass, final, live.baseRefOid)
   return live
 }
 
@@ -593,20 +609,27 @@ function runId(link) {
   return match[1]
 }
 
+function matchesBase(base, expected) {
+  if (!expected.devTip) return base.sha === expected.base
+  return base.ref === 'dev' && typeof base.sha === 'string' && /^[a-f0-9]{40}$/.test(base.sha) &&
+    git('merge-base', '--all', expected.devTip, base.sha) === base.sha &&
+    git('merge-base', '--all', expected.final, base.sha) === expected.base
+}
+
 function verifyRun(id, name, expected) {
   const run = github('gh api "repos/{owner}/{repo}/actions/runs/$1"', id)
   const event = name === 'Check' ? 'pull_request' : 'pull_request_target'
   requireThat(String(run.id) === id && run.path === '.github/workflows/' + name.toLowerCase() + '.yml' &&
     run.event === event && run.status === 'completed' && run.conclusion === 'success' &&
     run.head_sha === expected.final && run.pull_requests.some(pr => String(pr.number) === expected.pr &&
-      pr.head.sha === expected.final && pr.base.sha === expected.base), 'unverified ' + name + ' range.')
+      pr.head.sha === expected.final && matchesBase(pr.base, expected)), 'unverified ' + name + ' range.')
   return run
 }
 
-function verifyEdit(first, body, harness) {
+function verifyEdit(first, body, harness, devTip) {
   const fresh = harness.filter(run => !first.harness.includes(run))
   requireThat(body !== first.body && fresh.length === 1, 'expected one new Harness run for the evidence edit.')
-  const run = verifyRun(fresh[0], 'Harness', first)
+  const run = verifyRun(fresh[0], 'Harness', {...first, devTip})
   const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
     -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
     --jq '.data.repository.pullRequest'`, first.pr)
@@ -632,7 +655,7 @@ function evidenceBlock(pass, final, check, harness) {
 function checkPR(id, pr, work) {
   requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
   const final = git('rev-parse', 'HEAD')
-  const pass = reservation(id, final)
+  const pass = reservation(id, final, true)
   const results = path.join(pass.dir, 'checks')
   const first = fs.existsSync(results) && read(results)
   const phase = first ? 'edited' : 'initial'
@@ -645,19 +668,20 @@ function checkPR(id, pr, work) {
     {stdio: 'inherit'})
   const live = snapshot(pass, pr, final)
   const check = passed(live.statusCheckRollup, 'Check')
-  for (const link of check) verifyRun(runId(link), 'Check', {pr, final, base: pass.base})
+  const devTip = pass.ref === 'origin/dev' ? live.baseRefOid : undefined
+  for (const link of check) verifyRun(runId(link), 'Check', {pr, final, base: pass.base, devTip})
   const links = passed(live.statusCheckRollup, 'Harness')
   const harness = links.map(runId)
   requireThat(text(live.body), 'missing PR evidence.')
   const body = checksum('body', live.body)
   const result = {id, pr, base: pass.base, final, check, harness, body}
   if (first) {
-    verifyEdit(first, body, harness)
+    verifyEdit(first, body, harness, devTip)
     const visible = live.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
     requireThat(check.includes(first.check[0]) && visible.includes(first.evidence),
       'missing PR evidence or changed Check result.')
   } else {
-    verifyRun(harness[0], 'Harness', result)
+    verifyRun(harness[0], 'Harness', {...result, devTip})
     result.evidence = evidenceBlock(pass, final, check[0], links[0])
   }
   requireThat(publication(id, true).final === final, 'head changed during CI.')

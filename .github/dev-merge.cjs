@@ -7,7 +7,7 @@ function eligible({ticket,report}, current) {
   if (typeof ticket.request.id!=='string' || !ticket.request.id.trim()) return false
   const result = complete(ticket,report,current)
   return result.status === 'current' && result.door === 'two-way-door' &&
-    current.base === 'dev' && current.mergeBase === current.tip &&
+    current.base === 'dev' && current.mergeBase !== current.head &&
     !current.draft && current.scope === 'application'
 }
 
@@ -22,14 +22,21 @@ function requestMerge(evidence,current,enabled,run) {
   return 'requested'
 }
 
-function requireGreen({repo,pr,head,tip},run) {
+function requireGreen({repo,pr,head,tip,mergeBase},run) {
+  // An earlier dev commit is usable only if the PR diff is identical.
+  function checkedBase(sha) {
+    if (sha===tip) return true
+    if (!/^[a-f0-9]{40}$/.test(sha) || typeof sha!=='string') return false
+    const common = other => run('git',['--no-replace-objects','merge-base','--all',other,sha]).trim()
+    return common(tip)===sha && common(head)===mergeBase
+  }
   const checks = JSON.parse(run('gh',['pr','checks',String(pr),'--repo',repo,'--json','name,state,link']))
   if (!Array.isArray(checks) || checks.some(c=>c.state !== 'SUCCESS')) throw Error('Checks incomplete')
   const pages = JSON.parse(run('gh',['api','repos/'+repo+'/actions/runs?head_sha='+head+'&per_page=100',
     '--paginate','--slurp']))
   const runs = pages.flatMap(page=>page.workflow_runs)
   const forPR = run => run.pull_requests?.some(p=>p.number===pr && p.head.sha===head &&
-    p.base.ref==='dev' && p.base.sha===tip)
+    p.base.ref==='dev' && checkedBase(p.base.sha))
   const byWorkflow = new Map()
   for (const run of runs) {
     if (run.pull_requests?.length && !forPR(run)) continue
@@ -52,8 +59,7 @@ function requireGreen({repo,pr,head,tip},run) {
       .sort((a,b)=>b.id-a.id)[0]
     const matches = checks.filter(c=>c.name===name)
     if (!Number.isSafeInteger(latest?.id) || latest.head_sha!==head || latest.status!=='completed' ||
-        latest.conclusion!=='success' || !latest.pull_requests.some(p=>p.number===pr && p.head.sha===head &&
-          p.base.ref==='dev' && p.base.sha===tip) ||
+        latest.conclusion!=='success' || !forPR(latest) ||
         matches.length!==1 || !matches[0].link.startsWith('https://github.com/'+repo+'/actions/runs/'+latest.id+'/job/')) {
       throw Error('Missing current '+name+' result')
     }

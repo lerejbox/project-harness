@@ -23,7 +23,10 @@ function fixture(change={}) {
     if (cmd==='git' && args[0]==='rev-parse') return tip
     if (cmd==='git' && args[0]==='status') return ''
     if (cmd==='git' && args.includes('--is-shallow-repository')) return 'false'
-    if (cmd==='git' && args.includes('merge-base')) return tip
+    if (cmd==='git' && args.includes('merge-base')) {
+      if (args.at(-1)===head || args.at(-2)===head) return s.mergeBase
+      return args.at(-1)===s.mergeBase ? s.mergeBase : 'd'.repeat(40)
+    }
     if (cmd==='git' && args.includes('ls-tree')) return ''
     if (cmd==='git' && args.includes('diff')) return s.scope==='harness'?'AGENTS.md\0':'app.js\0'
     if (cmd==='bash') return input==='AGENTS.md\n'?input:''
@@ -53,6 +56,17 @@ test('only an enabled final handoff dispatches the current independent decision'
   }
 })
 
+test('a clean PR keeps its checks after an unrelated dev merge',()=>{
+  const previous='c'.repeat(40)
+  const f=fixture({mergeBase:previous})
+  f.runs[0].pull_requests=[{...f.pull,base:{ref:'dev',sha:previous}}]
+  assert.equal(requestMerge(f,f.s,true,f.run),'requested')
+  f.calls.pop()
+  merge(f,{repo,tip,enabled:true},f.run)
+  assert.equal(f.calls.length,1)
+  assert.ok(f.calls[0].includes('sha='+head))
+})
+
 test('dispatch to dev merges once, pinned to the reviewed head',()=>{
   const {s,ticket,report,run,calls}=fixture()
   requestMerge({ticket,report},s,true,run)
@@ -69,7 +83,7 @@ test('uncertain or changed evidence always leaves the PR open',()=>{
     f=>f.report.reviewer='worker', f=>f.report.independent=false, f=>f.report.reversible=false,
     f=>{delete f.ticket.request.id;delete f.report.id},
     f=>f.runs.push({id:45,path:'other.yml',conclusion:'startup_failure'}),
-    f=>f.pull.head.ref='main',
+    f=>f.pull.head.ref='main', f=>f.pull.mergeable=false, f=>f.pull.mergeable=null,
     f=>f.s.generation='changed', f=>f.pull.labels.push({name:'one-way-door'}), f=>f.s.scope='harness',
     f=>f.pull.head.repo.full_name='fork/app', f=>f.pull.draft=true, f=>f.pull.mergeable_state='blocked',
     f=>f.pull.base.ref='main', f=>f.pull.base.sha=head, f=>f.pull.head.sha=tip,
