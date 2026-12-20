@@ -33,7 +33,7 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
 **Before reservation**, if a local test exposes a reproducible regression in this change, return to Build. After fixing it start Finish at step 1 with a fresh range, impact assessment and local checks.
 
-**Execution errors.** Before declaring a stop, check [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections). Keep the same pass, branch, grouped repair and PR. Never repeat an AI review.
+**Execution errors.** Before declaring a stop, check [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections). Keep the same pass, branch, grouped repair and PR. Never repeat a completed review. Resolve verified interruptions and recording errors under those rules, then continue directly through the remaining Finish steps.
 
 **Blocked path.** Outside those cases stop on any failed step, uncertain coverage, work beyond the issue or a required finding left after the grouped fix. Apply the [strict stop](../standards-review/SKILL.md#4-run-the-independent-reviews) to this change, including prior CI and review stops. Keep unpublished edits local and keep or convert an existing PR to draft. Report-only findings alone permit delivery.
 

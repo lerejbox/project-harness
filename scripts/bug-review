@@ -231,6 +231,8 @@ if [ "$axis" != Bug ]; then
   cat > "$work/diff" && grep -q '[^[:space:]]' "$work/diff" || stop "supply a review brief on stdin."
   printf '\n' >> "$work/diff"
 fi
+# Include nearby fixture definitions when the reviewer could not read them.
+if [[ $axis == Bug && ${REVIEW_RECOVERY:-} == read-failure ]]; then diff_flags+=(-U80); fi
 git diff "${diff_flags[@]}" "$range" -- >> "$work/diff" || stop "could not read the diff from $base."
 [ -s "$work/diff" ] || stop "no changes since $base."
 if [ "$axis" = Bug ]; then

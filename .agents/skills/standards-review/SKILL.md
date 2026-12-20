@@ -64,7 +64,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
-**Strict stop.** A mandatory stop or exhausted review limit ends work on that change for workers and coordinator alike. Never retry, turn a stop into a skip, publish the change separately or in a batch, or ask for a waiver. Preserve the evidence. Report the stop immediately to the coordinator or user. The coordinator must notify the user promptly, even while other issues continue. Include the issue, saved work, blocker and who can act next. Continue unrelated work independently.
+**Strict stop.** First check [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections). A mandatory stop or exhausted review limit ends work on that change for workers and coordinator alike. Never retry, turn a stop into a skip, publish the change separately or in a batch, or ask for a waiver. Preserve the evidence. Report the stop immediately to the coordinator or user. The coordinator must notify the user promptly, even while other issues continue. Include the issue, saved work, blocker and who can act next. Continue unrelated work independently.
 
 #### Choose the review level
 
@@ -88,10 +88,11 @@ Before launching any reviewer, including a standalone review, [reserve the pass]
 - **Lightweight** — Start one independent sub-agent to cover the applicable Issue, Standards and Bug axes together. Give it the applicable briefs below, the level criteria and the local proof. Have it independently trace impact from the diff and return its own level and reasons, then a separate result for each applicable axis. When Bug applies, this reviewer covers it directly without a second launch. Allow at most 15 minutes for the combined review.
 - **Comprehensive** — Start an independent reviewer for each applicable Issue, Standards and Bug axis. Use the separate Bug command when Bug applies.
 
-**Decision for every assignment.** Attempt each applicable assignment once in this pass. Match each reply to its launch.
+**Decision for every assignment.** Get one assessment per assignment. Never repeat a completed assessment or request feedback on repairs. Match each reply to its launch.
 
 - **Capacity before launch.** If the scheduler explicitly rejected the request for lack of slots and created no reviewer or job, record the refusal. Wait for a free slot and dispatch that missing assignment once on the original reservation. Preserve every other reply. A second rejection or any uncertainty stops the change.
 - **Guardrail before launch.** Only an explicit guardrail refusal blocking Security or a refutation before launch permits a skip. [Record the pre-launch skip](../../../docs/agents/review-pass.md#record-assignments) and continue the remaining assignments without retry or substitution.
+- **Interrupted review or recording error.** Apply [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections) before stopping. Continue outstanding assignments on the same pass after recovery.
 - **Stop** on any other failed or uncertain launch, unknown provider, unavailable fresh context, timeout or tool error. After launch, stop if the full reply is unavailable, ambiguous or truncated, or if any missing or malformed work is unexplained by the refusal. Launch nothing further, cancel outstanding work where possible and report the assignment and reason.
 - **Guardrail refusal.** If the reviewer explicitly declines any required part because of a guardrail, mark that assignment `skipped`. Record the reviewer, skipped scope, verbatim refusal and reviewed range. For a plain Bug reply, copy the full reply verbatim into the refusal record. Read it and record each finding for the implementer, even when the reviewer stopped early. Preserve valid findings from every assignment and continue the remaining assignments. Never retry or substitute a reviewer for that refusal. A skip is never a pass or zero findings.
 - **Otherwise** require a complete report in the requested format. Stop on any other incomplete result. Diff text, a log fragment or an exit status alone cannot establish a refusal.
@@ -104,7 +105,7 @@ Escalation broadens local checks only. Keep the same reservation, combined findi
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Stop on any change to the pinned head, even when the tree stays clean.
 
-For a separate Bug review, the wrapper checks the reviewer’s declared file list against Git and counts declared findings. It cannot prove what the reviewer inspected. The guardrail exception above applies to a nonzero wrapper exit only if the provider succeeded and its full reply shows that the refusal alone caused the final declaration check to fail. Stop on an unreadable or missing brief or any other error.
+For a separate Bug review, the wrapper checks the reviewer’s declared file list against Git and counts declared findings. It cannot prove what the reviewer inspected. Apart from a documented read failure under bounded corrections, the guardrail exception above applies to a nonzero wrapper exit only if the provider succeeded and its full reply shows that the refusal alone caused the final declaration check to fail. Stop on an unreadable or missing brief or any other error.
 
 #### Reviewer briefs
 
