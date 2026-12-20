@@ -19,6 +19,8 @@ AGENTS.md
 REVIEW.md
 CLAUDE.md
 CODING_STANDARDS.md
+MEMORY.md
+docs/memory/
 docs/agents/
 scripts/*.test.sh
 scripts/bug-review

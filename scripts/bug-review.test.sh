@@ -208,6 +208,9 @@ expect() {
   status=$?
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
+  if [ "$stub" = error ] && grep -Eq 'Output interrupted|Review unavailable|API error' <<< "$out"; then
+    problem "printed raw provider diagnostics"
+  fi
   if [ "$want" = nonzero ] && grep -Eq '^bug-review: (Codex|Claude Code) .+, (no|[0-9]+) findings?\.$' <<< "$out"; then
     problem "unexpected receipt for $stub: $out"
   fi
@@ -241,7 +244,7 @@ check_schema() {
 }
 
 # --- Claude Code: direct review with the default branch scope -------------------------
-# Pass the reported line range to the repair plan without interpreting prose.
+# Pass the reported line range to the implementer without interpreting prose.
 for agent in claude codex; do
   expect "$agent" 0 range 'app.py:1-2 — important — Saved twice.'
   expect "$agent" nonzero reverse 'format error'
@@ -271,7 +274,7 @@ expect claude nonzero edit 'changed files'
 expect claude nonzero commit 'changed files or HEAD'
 git -C "$repo" reset -q --keep HEAD~1
 expect claude nonzero error 'claude exited 1'
-expect claude nonzero error '{"type":"result","is_error":true,"result":"Review unavailable"}'
+expect claude nonzero error 'Check account access'
 
 base=$(git -C "$repo" rev-parse main) || exit 1
 expect claude 0 none 'no findings'
@@ -282,7 +285,7 @@ node -e '
   const args = require("node:fs").readFileSync(0, "utf8").split("\0")
   const prompt = args[1], schema = args[11]
   assert.deepEqual(args, ["-p", prompt, "--permission-mode", "default", "--strict-mcp-config",
-    "--no-session-persistence", "--tools", "", "--output-format", "json", "--json-schema", schema, ""])
+    "--no-session-persistence", "--tools", "Read,Glob,Grep", "--output-format", "json", "--json-schema", schema, ""])
   for (const part of [process.argv[1], "CLAUDE-SCOPE-FROM-DEFAULT", "reviewed_files"]) {
     assert.ok(prompt.includes(part), "Claude Code brief lacks " + part)
   }
@@ -310,7 +313,7 @@ expect codex nonzero cutoff 'format error'
 expect codex nonzero cutoff '"findings":[{"file":'
 expect codex nonzero edit 'changed files'
 expect codex nonzero error 'codex exited 1'
-expect codex nonzero error '{"status":"incomplete","reason":"Output interrupted'
+expect codex nonzero error 'sign in'
 
 # A fresh, read-only session with no user config, connectors, sub-agents, memories or browser, and nothing asked.
 rm -f "$work/args.codex"
@@ -338,6 +341,11 @@ in_app_browser
 --disable
 computer_use
 -o'
+if [[ $OSTYPE == msys* ]]; then
+  want="${want%-o}-c
+windows.sandbox=elevated
+-o"
+fi
 check_codex_args() {
   local actual
   actual=$(sed -n '1,/^-o$/p' "$work/args.codex")
@@ -520,6 +528,13 @@ pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/m
 BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 findings '2 findings.'
 # A count or a hand-written Bug report cannot replace the wrapper's declaration.
 gate="$(dirname "$script")/../.github/review-pass"
+claim_native() {
+  local axis
+  for axis in Issue Standards Security; do
+    (cd "$repo" && node "$gate" native "$pass" "$axis") || exit 1
+  done
+}
+claim_native
 evidence=$(node -e '
   const [id, range] = process.argv.slice(1)
   const reports = ["Issue", "Standards", "Security"].map(axis => ({
@@ -550,6 +565,7 @@ no_launch codex
 git -C "$repo" switch -q -c refused || exit 1
 current=$(git -C "$repo" rev-parse HEAD) || exit 1
 pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 86 codex Comprehensive author) || exit 1
+claim_native
 BUG_REVIEW_PASS="$pass" expect codex nonzero guardrail 'incomplete review'
 skipped_bug() {
   node -e '
@@ -573,6 +589,7 @@ for agent in codex claude; do
   issue=87 reviewer="Codex 0.177.4"
   if [ "$agent" = claude ]; then issue=88; reviewer="Claude Code 2.1.345"; fi
   pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main "$issue" "$agent" Comprehensive author) || exit 1
+claim_native
   BUG_REVIEW_PASS="$pass" expect "$agent" nonzero plain-refusal "Reviewer: $reviewer"
   if skipped_bug 'other' "$reviewer" 2>/dev/null; then problem "accepted unrelated refusal"; fi
   found=$(skipped_bug 'A guardrail prevents review.' "$reviewer") || problem "lost guardrail refusal from $agent"
@@ -583,6 +600,7 @@ git -C "$repo" switch -qc partial-refusal || exit 1
 revision partial-refusal
 current=$(git -C "$repo" rev-parse HEAD) || exit 1
 pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 89 codex Comprehensive author) || exit 1
+claim_native
 reply='Saving the new setting erases the old value in app.py. A guardrail prevents further review.'
 PARTIAL_REPLY="$reply" BUG_REVIEW_PASS="$pass" expect codex nonzero partial-refusal 'Reviewer: Codex 0.177.4'
 if skipped_bug 'A guardrail prevents further review.' 2>/dev/null; then problem "accepted a shortened reviewer reply"; fi

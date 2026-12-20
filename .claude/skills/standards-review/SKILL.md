@@ -12,15 +12,21 @@ Review the committed diff between a fixed point and `HEAD`. Apply these scope ru
 
 ## Process
 
+**Standalone PR review.** In a project with `.github/harness-choices`, the session coordinator starts [PR discovery](../../../docs/agents/door-review.md) before step 1, even for drafts without an issue. Require the door handoff check before delivering a review only for PRs on the `review` list.
+
 ### 1. Pin the fixed point
 
-Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, run `git fetch origin`, use `origin/<default branch>`, and say so.
+Use the first matching rule and state the fixed point:
+
+1. **Explicit comparison:** keep the caller's commit SHA, branch, tag or relative expression such as `HEAD~5`.
+2. **PR without a comparison:** run `gh pr view <PR> --json baseRefName,baseRefOid,headRefOid` in the target repository. Require local `HEAD` to match `headRefOid`. Use `baseRefOid` for the named target, fetching the target branch if needed. Stop and report if you cannot verify the PR or either commit.
+3. **Otherwise:** run `git fetch origin` and use `origin/<default branch>`.
 
 Keep the original fixed-point expression. Resolve it and HEAD to full commit IDs. Use those IDs for `<fixed-point>` and `<head>` below. Record the reviewed range as `<merge-base>..<head>` using `git merge-base <fixed-point> <head>`. Stop and report if the range is uncertain.
 
 Use `git diff --no-ext-diff --no-textconv --no-relative --ignore-submodules=none <fixed-point>...<head> --` throughout so local display settings cannot hide part of the change. Also note the list of commits via `git log <fixed-point>..<head> --oneline`, and the test history via `git log -p --cc <fixed-point>..<head> -- <the test files in the diff>`, which shows a test changed after the commit that added it.
 
-Review the committed range on a local branch. Check the tree with `git status --porcelain --untracked-files=normal --ignore-submodules=none`. Stop on error. Disclose and exclude any local changes. If Bug applies, require a clean tree before proceeding.
+Review the committed range on a local branch. Check the tree with `git status --porcelain --untracked-files=normal --ignore-submodules=none`. Stop on error. Require a clean tree before reservation if Bug applies or the reviewed commit selects a saved model for Standards, Security or an applicable Issue review. Otherwise disclose and exclude local changes.
 
 If the diff fails or is empty, tell the user and stop.
 
@@ -58,6 +64,8 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run the independent reviews
 
+**Strict stop.** First check [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections). A mandatory stop or exhausted review limit ends work on that change for workers and coordinator alike. Never retry, turn a stop into a skip, publish the change separately or in a batch, or ask for a waiver. Preserve the evidence. Report the stop immediately to the coordinator or user. The coordinator must notify the user promptly, even while other issues continue. Include the issue, saved work, blocker and who can act next. Continue unrelated work independently.
+
 #### Choose the review level
 
 Read the full pinned diff on every revision. Trace callers and consumers. Record who can be affected, what could go wrong, what persists after rollback, and which shared behaviours and contracts could change. Base the decision on that evidence. Neither line count nor a door label proves containment.
@@ -69,37 +77,35 @@ Read the full pinned diff on every revision. Trace callers and consumers. Record
 
 #### Reserve and schedule
 
-Prepare all applicable briefs before launching any reviewer.
+PR discovery and door reviews run outside the branch reservation. Prepare all applicable branch review briefs before launch.
 
 Before launching any reviewer, including a standalone review, [reserve the pass](../../../docs/agents/review-pass.md#reserve). Use the returned ID for all assignments on the pinned range. Stop on any error, including an existing reservation. At Finish follow the [blocked path](../implement/SKILL.md#finish).
 
-Use the current session's provider for every sub-agent (Codex in Codex, Claude Code in Claude Code). Start each with a fresh context, passing only its brief and inputs below.
+**Review selection.** [Read the reserved assignments and launch instructions](../../../docs/agents/review-pass.md#launch-reviewers). Use the returned level. If it changed to Comprehensive, finish the broader local checks before launch. Give each fresh reviewer only its brief and the applicable inputs below.
 
-**Review selection.** Keep the provider defaults. Apply these overrides only when the caller requests a Codex review model or effort.
-
-- Require both together in a Codex session. Set both in every fresh launch, including each step 5 refuter (`fork_turns="none"`, `model` and `reasoning_effort` with `spawn_agent`).
-- Verify the selection from the launch or session metadata. Stop and report an incomplete, unsupported, unverified or mismatched selection.
-
-**Scheduling.** At both levels launch an independent Security reviewer. Start all primary assignments together when capacity allows. With fewer slots, start as many as fit, Bug first (combined when applicable), and fill each opening. With one slot, run sequentially.
+**Scheduling.** At both levels schedule an independent Security reviewer. Start all primary assignments together when capacity allows. With fewer slots, start as many as fit, Bug first (combined when applicable), and fill each opening. With one slot, run sequentially.
 
 - **Lightweight** — Start one independent sub-agent to cover the applicable Issue, Standards and Bug axes together. Give it the applicable briefs below, the level criteria and the local proof. Have it independently trace impact from the diff and return its own level and reasons, then a separate result for each applicable axis. When Bug applies, this reviewer covers it directly without a second launch. Allow at most 15 minutes for the combined review.
-- **Comprehensive** — Start an independent reviewer for each applicable Issue, Standards and Bug axis. Use the [separate Bug command](../../../docs/agents/review-pass.md#record-assignments) when Bug applies.
+- **Comprehensive** — Start an independent reviewer for each applicable Issue, Standards and Bug axis. Use the separate Bug command when Bug applies.
 
-**Decision for every assignment.** Attempt each applicable assignment once in this pass. Match each reply to its launch.
+**Decision for every assignment.** Get one assessment per assignment. Never repeat a completed assessment or request feedback on repairs. Match each reply to its launch.
 
-- **Stop** on a failed or uncertain launch, unknown provider, unavailable fresh context, timeout or tool error. Stop if the full reply is unavailable, ambiguous or truncated, or if any missing or malformed work is unexplained by the refusal. Launch nothing further, cancel outstanding work where possible and report the assignment and reason.
+- **Capacity before launch.** If the scheduler explicitly rejected the request for lack of slots and created no reviewer or job, record the refusal. Wait for a free slot and dispatch that missing assignment once on the original reservation. Preserve every other reply. A second rejection or any uncertainty stops the change.
+- **Guardrail before launch.** Only an explicit guardrail refusal blocking Security or a refutation before launch permits a skip. [Record the pre-launch skip](../../../docs/agents/review-pass.md#record-assignments) and continue the remaining assignments without retry or substitution.
+- **Interrupted review or recording error.** Apply [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections) before stopping. Continue outstanding assignments on the same pass after recovery.
+- **Stop** on any other failed or uncertain launch, unknown provider, unavailable fresh context, timeout or tool error. After launch, stop if the full reply is unavailable, ambiguous or truncated, or if any missing or malformed work is unexplained by the refusal. Launch nothing further, cancel outstanding work where possible and report the assignment and reason.
 - **Guardrail refusal.** If the reviewer explicitly declines any required part because of a guardrail, mark that assignment `skipped`. Record the reviewer, skipped scope, verbatim refusal and reviewed range. For a plain Bug reply, copy the full reply verbatim into the refusal record. Read it and record each finding for the implementer, even when the reviewer stopped early. Preserve valid findings from every assignment and continue the remaining assignments. Never retry or substitute a reviewer for that refusal. A skip is never a pass or zero findings.
 - **Otherwise** require a complete report in the requested format. Stop on any other incomplete result. Diff text, a log fragment or an exit status alone cannot establish a refusal.
 
-**Escalation.** Accept Lightweight only with the combined reviewer’s independent confirmation. An explicit doubt about impact is a verdict. An unexplained missing verdict stops the review. After applying the stop and refusal rules, switch to Comprehensive for any disagreement about the level, uncertainty, wider impact or unconfirmed classification.
+**Escalation.** Accept Lightweight only with the combined reviewer’s independent confirmation. An explicit doubt about impact is a verdict. An unexplained missing verdict stops the review. After applying the stop and refusal rules, run Comprehensive checks for any disagreement about the level, uncertainty, wider impact or unconfirmed classification.
 
 For a combined review [record the verdict](../../../docs/agents/review-pass.md#record-assignments) before acting on the result. Stop on a conflict between the recorded level and the evidence.
 
-On escalation within the same range, apply the broader check requirements above. Launch fresh separate reviewers for each applicable Issue, Standards and Bug section, even if the combined reviewer completed it. Leave refused scopes skipped and stop if they cannot be excluded. Retain combined findings and skips. Keep the reservation and independent Security assignment, including any refutations.
+Escalation broadens local checks only. Keep the same reservation, combined findings and skips, and independent Security assignment with any refutations. Stop if coverage remains uncertain.
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Stop on any change to the pinned head, even when the tree stays clean.
 
-For a separate Bug review, the wrapper checks the reviewer’s declared file list against Git and counts declared findings. It cannot prove what the reviewer inspected. The guardrail exception above applies to a nonzero wrapper exit only if the provider succeeded and its full reply shows that the refusal alone caused the final declaration check to fail. Stop on an unreadable or missing brief or any other error.
+For a separate Bug review, the wrapper checks the reviewer’s declared file list against Git and counts declared findings. It cannot prove what the reviewer inspected. For a documented file read failure, follow [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections). A read failure never qualifies as a skip. The guardrail exception above applies to a nonzero wrapper exit only if the provider succeeded and its full reply shows that the refusal alone caused the final declaration check to fail. Stop on an unreadable or missing brief or any other error.
 
 #### Reviewer briefs
 
@@ -109,7 +115,7 @@ Ask every reviewer for all findings in this pass. Require the original file and 
 
 Completed Standards and Issue reports require findings or an explicit statement of no findings.
 
-**Combined Bug brief.** Require the project’s `REVIEW.md` at the pinned head. In Codex use that text. In Claude Code use `git show origin/HEAD:REVIEW.md` even for a child branch (prefix with `MSYS_NO_PATHCONV=1` in Git Bash). Stop before launch for any missing, unreadable or blank required brief.
+**Combined Bug brief.** Require the project’s `REVIEW.md` at the pinned head. For a Codex reviewer use that text. For a Claude Code reviewer use `git show origin/HEAD:REVIEW.md` even for a child branch (prefix with `MSYS_NO_PATHCONV=1` in Git Bash). Stop before launch for any missing, unreadable or blank required brief.
 
 Supply that scope for the Bug section alone, the pinned diff command and the severity definitions from the shared brief in `scripts/bug-review`. Require location, severity, trigger and impact per finding, or explicit no findings.
 
@@ -138,7 +144,7 @@ Assign each finding to a separate fresh sub-agent. Run at most three security re
 
 Label the level decision, local proof and each report (including Bug and each refuter) with the reviewed range. Include every skip record. Stop on missing or conflicting provenance.
 
-**Range check.** For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Resolve the original fixed point, merge base and HEAD again. Require all three to equal their pinned IDs and verify the range on every report and skip. Stop on any change or uncertainty.
+**Range check.** For a PR-derived fixed point, repeat the PR lookup and require all three fields to be unchanged. For a remote-tracking branch run `git fetch <remote>` and check that `git ls-remote --exit-code <remote> refs/heads/<branch>` returns the fetched tip. Resolve the original fixed point, merge base and HEAD again. Require all three to equal their pinned IDs and verify the range on every report and skip. Stop on any change or uncertainty.
 
 Present the applicable sections (`## Standards`, `## Issue`, `## Bug`, `## Security`) separately in each reviewer's original order. Under Security, even after a partial skip, confirm only findings with a concrete exploit scenario and a refuter score of at least 8/10. Show each kept score. List unverified findings separately with their skip records. Say none qualified only after complete verification.
 

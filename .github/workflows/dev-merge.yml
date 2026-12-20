@@ -1,0 +1,40 @@
+name: Merge reviewed dev change
+on:
+  workflow_dispatch:
+    inputs:
+      review:
+        description: Current independent door review from the handoff
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+  checks: read
+  statuses: read
+
+concurrency:
+  group: reviewed-dev-merge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: github.ref == 'refs/heads/dev' && github.repository != 'lerejbox/project-harness'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify current review, files and checks before merging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/dev-merge.cjs
+      - name: Close completed issues delivered to dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/close-dev.cjs

@@ -23,7 +23,7 @@ jobs:
         with:
           sparse-checkout: .github
 
-      - name: Harness files change only in their own pull request
+      - name: Identify changes for owner review
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -33,18 +33,30 @@ jobs:
           SOURCE_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
           set -u
-          if [ "$REPO" = lerejbox/project-harness ] && [ "$BASE" = main ]; then
-            if [ "$SOURCE_REPO" != "$REPO" ] || [ "$SOURCE" != dev ]; then
+          if [ "$BASE" = main ]; then
+            if [ "$SOURCE_REPO" = "$REPO" ] && [ "$SOURCE" = dev ]; then
+              echo "Promotion from dev may combine harness and product changes."
+              exit 0
+            elif [ "$REPO" = lerejbox/project-harness ]; then
               echo "Only this repository's dev branch may target main." >&2
               exit 1
             fi
-            echo "Promotion from dev may combine harness and product changes."
+          fi
+          if [ "$REPO" = lerejbox/project-harness ]; then
+            gh api "repos/$REPO/issues/$PR/labels" -f 'labels[]=harness' >/dev/null || exit 1
+            echo "The owner reviews and merges every development PR in Project Harness."
             exit 0
           fi
           harness=$(bash .github/harness-files.sh "$PR") || { echo "FAIL: could not read the pull request's files." >&2; exit 1; }
           other=$(bash .github/harness-files.sh --other "$PR") || { echo "FAIL: could not read the pull request's files." >&2; exit 1; }
           if [ -z "$harness" ]; then
-            gh api -X DELETE "repos/$REPO/issues/$PR/labels/harness" >/dev/null 2>&1 || true
+            if ! gh api -X DELETE "repos/$REPO/issues/$PR/labels/harness" >/dev/null 2>&1; then
+              # Deleting an absent label also fails. Confirm the final state.
+              if ! absent=$(gh api "repos/$REPO/issues/$PR" --jq '[.labels[].name | ascii_downcase] | index("harness") == null') || [ "$absent" != true ]; then
+                echo "FAIL: could not confirm removal of the harness label. Check label permissions and rerun Harness." >&2
+                exit 1
+              fi
+            fi
             echo "No harness files changed."
             exit 0
           fi

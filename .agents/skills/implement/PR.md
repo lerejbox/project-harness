@@ -5,7 +5,9 @@ Use this template for writing the PR body:
 ```markdown
 ## Summary
 
-<closing line> <diagram, diff-sketch, or tree>
+<closing lines>
+
+<diagram, diff-sketch, or tree>
 
 ## Evidence
 
@@ -14,9 +16,9 @@ Use this template for writing the PR body:
 - **Review level** — Give the level, impact and rollback reasoning, local checks and results. Include the combined reviewer’s verdict and reason when applicable. Explain any escalation.
 - **Bug review** — List each completed Bug result separately. For a complete Bug section in a combined report, give the reviewer and finding count even if another section was skipped. For a completed separate review, copy the last line of `scripts/bug-review`. Put wholly or partly refused Bug results under Reviews skipped.
 - **Reviewed range** — Give the full original base and head from [standards-review step 6](../standards-review/SKILL.md#6-aggregate) and name each reviewer. Keep their reports on that range.
-- **Tested repairs** — If repaired, show the reviewed head through the final head separately. State that the repairs received tests without a second AI review. Map each finding to its reproduction, test and fix commits, regression and integration results and mechanical checks.
+- **Tested repairs and CI corrections** — Keep the ranges from `publish` separate. Summarize review findings fixed before the first push and failed checks addressed afterwards. State which tests passed and that these commits received no second AI review.
 - **Reviews skipped:** include each complete [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) skip record for the reviewed range and any retained findings. Use step 6’s separate list for unverified findings.
-- **Check and Harness** — Name the final head. Replace pending with the exact block printed by the first successful CI command, including both job links. Keep it intact so the watcher can verify the edit.
+- **Review evidence** — Name the final head and include the exact visible `evidence` block from `publish` when opening the PR.
 - **Not checked:** <what, and where it needs checking>
 - **Kept on purpose:** <optional: each fallback or old path the change keeps, and who depends on it>
 - **Decided along the way:** <each unfixed finding with its rating, reason and any related issue, plus each merge conflict and its resolution. Omit only when none apply.>
@@ -60,7 +62,7 @@ Start with the closing line `docs/agents/issue-tracker.md` asks for. When the pu
 
 Place each visual next to the short text it supports. Keep only the calls, files, props, states and boundaries the reviewer needs. Use one, sometimes several, rarely all.
 
-A pull request that changes harness files (`.github/harness-paths`) uses a list in place of a visual: each rule or check it changes, what it said or did before, what it says or does now, and why.
+For a [harness issue](../../../docs/agents/issue-tracker.md#units-of-work), list what changed, the previous behavior and why the change matters. For Retro, explain the mistake, the lesson and how each proposed rule would prevent a repeat. Verify the `harness` label and hand the PR to the owner for review and manual merge.
 
 ### Evidence
 

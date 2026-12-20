@@ -25,9 +25,46 @@ const enforcement = [
   '.codex/hooks.json', '.codex/config.toml', '.githooks/**',
   '.gitleaks.toml', '.gitleaksignore', '.semgrepignore', '.lycheeignore', 'lychee.toml'
 ]
+// The package builder stamps this flag in the shipped hook. Older setup
+// paths install native denies. Neither relies on a removable manifest.
+const installed = false
+const locked = installed || settings.permissions.deny.includes('Edit(**/.github/guardrail)')
+const markers = ['.harness', '.github/harness-version', '.github/harness-choices', '.github/harness-config.json']
+const sources = ['.github/distribution.cjs', 'scripts/setup']
+const sourceRoots = new Map()
+
+function commonDir(dir) {
+  return fs.realpathSync(gitState(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']))
+}
+
+function officialSource(dir) {
+  if (sourceRoots.has(dir)) return sourceRoots.get(dir)
+  sourceRoots.set(dir, false)
+  if (markers.some(file => fs.existsSync(path.join(dir, file)))) return false
+  const origin = gitState(dir, ['remote', 'get-url', 'origin'])
+  if (!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)lerejbox\/project-harness(?:\.git)?\/?$/i.test(origin)) return false
+  if (commonDir(dir) !== commonDir(root)) return false
+  if (gitState(dir, ['ls-tree', '-r', '--name-only', 'HEAD', '--', ...markers, ...sources]) !== sources.join('\n')) return false
+  if (gitState(dir, ['ls-files', '--', ...markers])) return false
+  sourceRoots.set(dir, true)
+  return true
+}
+
+// A session at the shared checkout can work in a linked issue worktree.
+// A different repository under that checkout stays protected.
+function sourceEdit(target) {
+  if (locked || !target.startsWith(root + path.sep)) return false
+  try {
+    let dir = path.dirname(target)
+    while (dir !== root && !fs.existsSync(path.join(dir, '.git'))) dir = path.dirname(dir)
+    if (dir !== root && !/^\.claude\/worktrees\/[^/]+$/.test(path.relative(root, dir).split(path.sep).join('/'))) return false
+    return officialSource(root) && officialSource(dir)
+  } catch { return false }
+}
+
 const parents = new Set()
 const rules = enforcement.map(file => {
-  if (!settings.permissions.deny.includes('Edit(**/' + file + ')'))
+  if (locked && !settings.permissions.deny.includes('Edit(**/' + file + ')'))
     throw Error('Missing enforcement rule for ' + file)
   const parts = file.split('/')
   while (parts.length > 1) {
@@ -47,7 +84,8 @@ function checkPath(file, dir, tree = false) {
   const resolved = path.resolve(fs.realpathSync(ancestor), path.relative(ancestor, absolute))
   for (const target of new Set([absolute, resolved])) {
     const name = target.replaceAll('\\', '/')
-    if (rules.some(rule => rule.test(name))) block('enforcement file ' + file)
+    if (rules.some(rule => rule.test(name)) && !(absolute === resolved && sourceEdit(target)))
+      block('enforcement file ' + file)
     if (tree && (target === root || [...parents].some(parent => name.toLowerCase().endsWith(parent))))
       block('enforcement directory ' + file)
   }

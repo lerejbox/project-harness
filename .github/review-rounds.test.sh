@@ -48,7 +48,13 @@ git worktree add -q -b another "$work/linked" HEAD
   commit standalone
   head=$(git rev-parse HEAD)
   reject begin
+  reject bash "$script" --begin-round "$head" "$base" origin/main 84 claude Comprehensive author
+  git switch -qc independent
+  bash "$script" --begin-round "$head" "$base" origin/main 85 claude Comprehensive author >/dev/null
   git switch -qc unrelated
+  echo another >> app
+  git add app
+  commit another
   echo local >> app
   bash "$script" --begin-round "$(git rev-parse HEAD)" "$base" origin/main - codex Comprehensive author standalone >/dev/null
   grep -qx local app
@@ -77,12 +83,19 @@ mkdir bin
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  "pr view 7 --json headRefOid --jq .headRefOid") echo "$STUB_HEAD" ;;
+  "pr view 7 --json headRefOid --jq .headRefOid") if [ -n "${STUB_WATCH_DNS:-}" ]; then echo "Could not resolve host: github.com" >&2; exit 1; fi; echo "$STUB_HEAD" ;;
   "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
   "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
-  "api repos/{owner}/{repo}/actions/runs?head_sha=$STUB_HEAD"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
-  "api graphql "*) echo "$STUB_EDIT" ;;
-  "api repos/{owner}/{repo}/actions/runs/100") echo "$STUB_CHECK" ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  "api repos/{owner}/{repo}/pulls/7/commits?"*) echo "$STUB_HISTORY" ;;
+  "api repos/{owner}/{repo}/issues/7/timeline?"*) echo '[[]]' ;;
+  "api repos/{owner}/{repo}/commits/"*"/statuses?"*) echo '[[]]' ;;
+  "api repos/{owner}/{repo}/commits/"*) echo '[{"check_runs":[{"conclusion":"failure"}],"total_count":1}]' ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '[{"workflow_runs":[],"total_count":0}]' ;;
+  "api graphql "*)
+    if [[ -n "${STUB_ADVANCE:-}" ]]; then git update-ref refs/heads/dev "$STUB_ADVANCE" || exit 1; fi
+    echo "$STUB_EDIT" ;;
+  "api repos/{owner}/{repo}/actions/runs/100") if [ -n "${STUB_DNS:-}" ]; then echo "Could not resolve host: api.github.com" >&2; exit 1; fi; echo "$STUB_CHECK" ;;
   "api repos/{owner}/{repo}/actions/runs/101") echo "$STUB_INITIAL" ;;
   "api repos/{owner}/{repo}/actions/runs/102") echo "$STUB_RUN" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;

@@ -7,6 +7,39 @@ fail=0
 
 problem() { echo "FAIL: $*" >&2; fail=1; }
 
+# --- Repo checks: links in Markdown ----------------------------------------
+
+# Missing tools block CI. Local runs say which check was skipped.
+have_tool() {
+  command -v "$1" >/dev/null 2>&1 && return 0
+  if [ -n "${CI:-}" ]; then
+    problem "$1 is not installed in CI. Check the install step in .github/workflows/check.yml."
+  else
+    echo "note: $1 is not installed here, so $2. CI runs this check." >&2
+  fi
+  return 1
+}
+
+check_links() {
+  have_tool lychee "links were not checked" || return 1
+  # Only the repo's own files: installed dependencies (.venv, node_modules) carry Markdown with broken links.
+  git ls-files -z --cached --others --exclude-standard -- '*.md' |
+    while IFS= read -r -d '' file; do
+      [ -f "$file" ] || continue
+      printf '%s\0' "$file" || exit 1
+    done |
+    xargs -0 lychee --offline --include-fragments --no-progress
+  links=("${PIPESTATUS[@]}")
+  (( links[0] == 0 )) || problem "Cannot verify Markdown links. Resolve the git ls-files failure and rerun scripts/check."
+  (( links[1] == 0 )) || problem "Could not send the Markdown files to lychee."
+  (( links[2] == 0 )) || problem "broken links above. Fix the path or heading they point to."
+}
+
+if [ "${1:-}" = --links-only ]; then
+  check_links || exit 1
+  exit "$fail"
+fi
+
 # --- Repo checks: size ceilings for text agents load -----------------------
 
 # AGENTS.md is loaded into every session (Anthropic's guidance: under 200 lines).
@@ -17,8 +50,26 @@ fi
 
 # Reserve these names for the harness. Each agent can have other skills of its own.
 for name in fast-path grill implement maintain release retro standards-review writing-for-agents; do
+  if [ -f .github/harness-choices ] && [ ! -f .github/harness-config.json ]; then
+    case "$name" in
+      grill|maintain)
+        skills=$(sed -n 's/^skills=//p' .github/harness-choices)
+        if [[ ",$skills," != *",$name,"* ]] && [ ! -e ".agents/skills/$name" ] && [ ! -e ".claude/skills/$name" ]; then
+          continue
+        fi ;;
+    esac
+  fi
   source_dir=".agents/skills/$name"
   copy_dir=".claude/skills/$name"
+  if [ -f .github/harness-config.json ] && [[ "$name" = grill || "$name" = maintain ]]; then
+    enabled=$(node -p "require('./.github/harness-settings.cjs').load().cfg.skills.$name") ||
+      problem "Restore valid harness settings."
+    if [ "$enabled" = false ]; then
+      [ ! -e "$source_dir" ] && [ ! -e "$copy_dir" ] || problem "$name is disabled but still discoverable."
+      source_dir=".github/disabled-skills/agents-$name"
+      copy_dir=".github/disabled-skills/claude-$name"
+    fi
+  fi
   if [ ! -f "$source_dir/SKILL.md" ]; then
     problem "Restore $source_dir/SKILL.md before refreshing skills."
     continue
@@ -39,35 +90,24 @@ for skill in .agents/skills/*/SKILL.md; do
   [ "$chars" -le 1024 ] || problem "$skill description has $chars characters (limit 1024). Keep what the skill is and when to use it; cut the rest."
 done
 
-# --- Repo checks: links in Markdown ----------------------------------------
-
-# Missing tools block CI. Local runs say which check was skipped.
-have_tool() {
-  command -v "$1" >/dev/null 2>&1 && return 0
-  if [ -n "${CI:-}" ]; then
-    problem "$1 is not installed in CI. Check the install step in .github/workflows/check.yml."
-  else
-    echo "note: $1 is not installed here, so $2. CI runs this check." >&2
-  fi
-  return 1
-}
-
-if have_tool lychee "links were not checked"; then
-  # Only the repo's own files: installed dependencies (.venv, node_modules) carry Markdown with broken links.
-  git ls-files -z --cached --others --exclude-standard -- '*.md' |
-    while IFS= read -r -d '' file; do [ -f "$file" ] && printf '%s\0' "$file"; done |
-    xargs -0 lychee --offline --include-fragments --no-progress || problem "broken links above. Fix the path or heading they point to."
-fi
+check_links
 
 # --- Repo checks: Claude Code loads AGENTS.md ----------------------------------
 
 # Claude Code loads a CLAUDE.md in place of the AGENTS.md in its folder. A CLAUDE.md holding only the line @AGENTS.md imports that AGENTS.md instead.
 [ -f CLAUDE.md ] || problem "Restore the root CLAUDE.md with the single line @AGENTS.md."
-while IFS= read -r -d '' file; do
-  [ -f "$file" ] || continue
-  [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
-  problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete the extra text so $file contains only @AGENTS.md."
-done < <(git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md')
+git ls-files -z --cached --others --exclude-standard -- CLAUDE.md '*/CLAUDE.md' | (
+  fail=0
+  while IFS= read -r -d '' file; do
+    [ -f "$file" ] || continue
+    [ "$(sed 's/[[:space:]]*$//' "$file" | grep -v '^$')" = "@AGENTS.md" ] && continue
+    problem "$file stops Claude Code from loading AGENTS.md. Move its rules into the AGENTS.md in its folder (create one if there is none), then delete the extra text so $file contains only @AGENTS.md."
+  done
+  exit "$fail"
+)
+instructions=("${PIPESTATUS[@]}")
+(( instructions[0] == 0 )) || problem "Cannot verify CLAUDE.md files. Resolve the git ls-files failure and rerun scripts/check."
+(( instructions[1] == 0 )) || fail=1
 
 # --- Repo checks: no secret in the branch's commits --------------------------
 
@@ -84,17 +124,32 @@ fi
 # --- Repo checks: commit hooks are on ---------------------------------------
 
 if [ -z "${CI:-}" ] && [ "$(git config --get core.hooksPath)" != ".githooks" ]; then
-  problem "the commit hooks are off in this clone. Turn them on: git config core.hooksPath .githooks"
+  if [ ! -f .github/harness-version ] || [ ! -f .github/harness-choices ] ||
+     [ "$(sed -n 's/^pre_commit=//p' .github/harness-choices)" != no ]; then
+    problem "the commit hooks are off in this clone. Turn them on: git config core.hooksPath .githooks"
+  fi
 fi
 
 # --- Repo checks: the harness's own tests -------------------------------------
 
 for test_file in .claude/hooks/*.test.sh .github/*.test.sh scripts/*.test.sh; do
   [ -f "$test_file" ] || continue
+  # Setup fixtures repeat the template's suites. Keep new or changed project tests.
+  if [[ ${HARNESS_SETUP_TESTING:-} == 1 && -n ${HARNESS_TEMPLATE_DIR:-} ]] &&
+     cmp -s "$HARNESS_TEMPLATE_DIR/$test_file" "$test_file"; then
+    continue
+  fi
   bash "$test_file" || problem "$test_file failed. The cases above say what the script should have done."
 done
 
 # --- Project checks ---------------------------------------------------------
+if [ -f .github/harness-config.json ]; then
+  if [ -n "${CI:-}" ]; then
+    node .github/auto-checks.cjs ci || problem "Project checks failed."
+  fi
+elif [ -f .github/harness-choices ] && ! grep -q '^skills=' .github/harness-choices; then
+  problem "Restore .github/harness-config.json."
+fi
 # Add the project's own checks here: formatter (check only), linter,
 # type checker, module boundaries, dead code, security scan, and the full test suite.
 

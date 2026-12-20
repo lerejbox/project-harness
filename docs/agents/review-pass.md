@@ -1,6 +1,6 @@
 # Review commands
 
-Use these commands from the repository root. Keep the pass ID and raw logs local. Report the required evidence in the PR. Send each JSON input on stdin in UTF-8. Replace the placeholders with actual values. Continue only on success or a [permitted refusal](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Any stop at Finish follows [the blocked path](../../.agents/skills/implement/SKILL.md#finish).
+Use these commands from the repository root. Keep the pass ID and raw logs local. Report the required evidence in the PR. Send each JSON input on stdin in UTF-8. Replace the placeholders with actual values. Continue only on success, a [bounded correction](#bounded-corrections) or a [permitted refusal](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Any stop at Finish follows [the blocked path](../../.agents/skills/implement/SKILL.md#finish).
 
 ## Reserve
 
@@ -8,9 +8,27 @@ Use these commands from the repository root. Keep the pass ID and raw logs local
 bash scripts/bug-review --begin-round HEAD_ID BASE_ID REF ISSUE AGENT LEVEL IMPLEMENTER
 ```
 
-Use full commit IDs for the reviewed head and fixed point, the original fixed-point expression for REF (`origin/<base>` at Finish), the issue number, `codex` or `claude`, `Lightweight` or `Comprehensive`, and your session ID. Save stdout as ID. The reservation covers one independent pass across providers and linked worktrees in this clone. The branch and issue are spent even after a stop. Existing round histories stay spent. Never reset the records or move the same work to another branch, issue or clone to start over. A separate issue needs its own branch and pass.
+Unless the caller requests a Codex override, when the session exposes its model and effort, prefix the command with `REVIEW_SESSION_MODEL=MODEL REVIEW_SESSION_EFFORT=EFFORT` for the separate Bug CLI. Omit effort for a model without effort controls.
+
+Use full commit IDs for the reviewed head and fixed point, the original fixed-point expression for REF (`origin/<base>` at Finish), the issue number, `codex` or `claude`, `Lightweight` or `Comprehensive`, and your session ID. Save stdout as ID. The reservation covers one independent pass across providers and linked worktrees in this clone. The branch and issue are spent even after a stop. Existing round histories stay spent. Bounded corrections use the original reservation. Never reset the records or move the same work to another branch, issue or clone to start over. A separate issue needs its own branch and pass.
 
 For a standalone review append `standalone`. Use `-` for a confirmed absence of an issue. Standalone reviews cannot clear Finish. A direct Bug launch without ID consumes the branch as a standalone review.
+
+## Launch reviewers
+
+Run `node .github/review-pass assignments ID`. Confirm the range. AGENT at reservation identifies the current session. Explicit choices come from the reviewed commit. Other roles inherit the current session. Different choices within a combined review require Comprehensive. Combined uses Standards settings. Each refuter uses Security settings.
+
+- **Separate Bug.** Run `BUG_REVIEW_PASS=ID BUG_REVIEW_HEAD=HEAD_ID bash scripts/bug-review --agent PROVIDER BASE_ID` with the returned Bug provider. The wrapper applies saved settings and stores the declaration. Without saved or session settings this headless review uses the provider's CLI defaults. Report any unverified model and effort.
+- **Other assignments with a model.** From a clean tree run `bash scripts/bug-review --assignment ID AXIS < BRIEF` with `Combined`, `Issue`, `Standards`, `Security` or `Refute.N` (finding number starting at 1). Include the fetched issue and any required supporting files or history in the brief as applicable. The command supplies the pinned diff. Claude Code can inspect context with Read, Glob and Grep only. Use the printed reviewer ID. Recover an existing reply with `node .github/review-pass reply ID AXIS`. A stored reply still requires inspection.
+- **Other assignments without a model.** Immediately before dispatch run `node .github/review-pass native ID AXIS` once for each scheduled assignment. Use the same axes as above. Keep that claim if a confirmed capacity rejection delays dispatch. Use fresh native sub-agents inheriting the coding session. Verify independent launch IDs and compare provider, model and effort with available session metadata. Report unverifiable inherited fields. Stop on conflicts.
+
+For a caller-requested Codex override require both model and effort in a Codex session. Stop on a conflict with any saved assignment. For inherited assignments set both at launch (`fork_turns="none"`, `model` and `reasoning_effort` with `spawn_agent`, or `--model MODEL --effort EFFORT` before BASE_ID for Bug). Require matching launch evidence for every explicit setting.
+
+For every launch outcome, including capacity and pre-launch guardrail refusals, follow the [decision rules](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Stop on missing required evidence. At a stop, report the blocked assignment and remedy without raw logs. Preserve completed work. Keep the same reservation and never relaunch or substitute a reviewer. End standalone reviews after aggregation.
+
+### Saved choices
+
+Use `harness config reviewers` before the next pass. Legacy `.github/reviewer-settings` only affects Standards and Issue. With both providers configured, use the active provider's row. A sole explicit choice follows the project across sessions. A session choice inherits the current session. On conflicting or damaged settings, reconcile the choices with the owner before committing a correction.
 
 ## Record assignments
 
@@ -18,41 +36,41 @@ The local records check consistency. They rely on you to apply the [decision rul
 
 - Identify each report with `id` (ID), `range` (full merge-base and reviewed head joined by `..`), `axis` and `reviewer` (distinct launch ID for each independent agent).
 - A completed section has `status` equal to `complete`, a nonempty `summary` and a `findings` array. For a permitted skip use `status` equal to `skipped`, the skipped `scope` and verbatim `refusal` in place of the summary. Include retained findings in the array, even on a skip. Use an empty array for none.
-- Only when a guardrail explicitly prevents you from launching Security or a refutation, record that skip with `beforeLaunch` set to `true`, your session ID as `reviewer` and empty `findings`. You cannot provide this skip for Issue, Standards or Bug.
+- For a permitted pre-launch skip, record the refusal with `beforeLaunch` set to `true`, your session ID as `reviewer` and empty `findings`.
 - For each finding preserve the original details in `description`, with the Git path in `file` and a positive `line` in the reviewed tree. Include `endLine` only for an inclusive range named by the reviewer. Include Bug `severity` exactly as returned.
 
-For Lightweight run `node .github/review-pass combined ID` before scheduling any escalation. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive`, `uncertain` or `refused` with the verbatim refusal as the reason), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the resulting level.
-
-For a separate Bug launch use `BUG_REVIEW_PASS=ID BUG_REVIEW_HEAD=HEAD_ID bash scripts/bug-review --agent AGENT BASE_ID`. When the caller chose both Codex settings insert `--model MODEL --effort EFFORT` before BASE_ID. The wrapper stores the declaration. End standalone reviews after aggregation.
+For Lightweight run `node .github/review-pass combined ID` before acting on the verdict. Use axis `Combined` with the reviewer's `level` (`Lightweight`, `Comprehensive`, `uncertain` or `refused` with the verbatim refusal as the reason), `reason` and `sections` keyed by applicable axis. Put identity fields only on the combined report. The command prints the level for local checks.
 
 At Finish run `node .github/review-pass collect ID` with a JSON object. Use a nonempty string `proof` describing impact, checks and outcomes, and an array `reports` containing one object per separate report with its identity and section fields together. Use axes `Security`, `Issue`, `Standards` as assigned and `Refute.1`, `Refute.2`, … in original finding order. Each completed verification includes integer `score`, its reasoning in the summary and empty findings. Omit stored reports.
 
 For a permitted separate Bug refusal after launch, add a `Bug` skip with the wrapper’s printed `Reviewer` value. With an incomplete declaration, copy `reason` to `refusal` and leave `findings` empty. The command retains the declared findings. For a plain reply, follow the [guardrail refusal instructions](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews) to fill in the local refusal record and findings. For the refusal field in the [public skip record](../../.agents/skills/implement/PR.md#evidence), quote just the refusal verbatim.
 
-## Decide before editing
+## After review
 
-`collect` returns findings keyed by assignment and ordinal. Run `node .github/review-pass plan ID` with one decision per returned key, or `{}` for no findings. Every decision needs the [rating](issue-tracker.md#what-warrants-work) in `rating` and its `reason`.
+`collect` returns the findings. Follow [Implement step 3](../../.agents/skills/implement/SKILL.md#finish) immediately. The harness reserves one review per issue across worktrees in this clone. No separate repair commands are required.
 
-- For `Report only` give just those fields.
-- For a qualifying `pre_existing` finding add the related issue number as `related`.
-- For a required repair add `reproduction` with the verified failure and a nonempty `tests` array of regression test paths. Choose paths separate from every repair target. Use test or spec filenames such as `app.test.js`, `test_app.py` or files under a tests directory.
-- If any reported intervals overlap, or two touch and share tests, give every required repair an integer `pair` in order from 1 with no gaps. Use the same number only for duplicate reports of one defect at overlapping locations. Each pair must change different original lines. If separate fixes would rewrite the same line, stop before editing.
+## Bounded corrections
 
-The result is `reviewed` for unchanged delivery or `repair` for one grouped submission. A PR label cannot grant either result.
+Keep the same pass and PR. Describe corrections in a PR comment and link to GitHub Checks for CI results. Keep the PR body intact unless the submitted commit changes. Stop on uncertainty or work outside the approved issue.
 
-## Submit a repair
+- **Older dev snapshot.** GitHub may show the base from before another PR merged. Verify that commit is an ancestor of live dev and both give the same unique reviewed merge base with a clean merge. For an older verifier that stopped solely on this mismatch after all checks passed, keep its record and the PR in draft. Within the original deadline, verify the unchanged PR, original head, body, evidence, jobs and workflow runs once against live dev. Give that evidence to the owner for manual merge only. Never clear the stop automatically, retry CI or repeat a review. Stop on any other discrepancy.
+- **Recording error.** When a complete reply is intact and no result was written, correct a proven transcription or path conversion error once and submit the unchanged assessment. Verify the launch, pass and range against the original records. For a pre-launch refusal use the exact author returned by `assignments` only after proving it identifies the same session. Stop on an identity dispute or changed content.
+- **Interrupted assignment.** At Finish, verify the original process ended, diagnose and address the cause, and preserve every completed result. Only recover an assignment with no usable verdict or findings. Never retry a refusal, missing coverage of unknown cause or a completed role. Keep the original pass, clean head, range, brief and reviewer settings. Record the cause and remedy in the PR.
+  - For a confirmed cancellation or technical interruption before any reply, prefix the original native claim or configured assignment command with `REVIEW_RECOVERY=interrupted`. After a successful native claim dispatch only that missing assignment once. Check the actual session history first. The local records cannot see an unsubmitted native reply.
+  - For separate Bug require a structured incomplete declaration documenting a file read failure with no findings. Prefix its original wrapper command with `REVIEW_RECOVERY=read-failure`. The same diff includes more surrounding lines for context. Keep the original declaration.
+  - A recovery consumes the only retry for that assignment. Stop on another failure or incomplete answer. Resume unlaunched roles normally. Continue from the interrupted step of [Finish](../../.agents/skills/implement/SKILL.md#finish).
+- **Network read interrupted.** When the verifier permits resumption, repeat the same wait command once within the original deadline. Keep the PR, commits and evidence unchanged. Stop on a second interruption.
+- **Test setup failed.** Correct a diagnosed fixture or environment problem once. Confirm the intended regression fails before the fix and passes afterwards. Preserve the assertions.
 
-After `repair`, keep a linear history with one [test and fix pair](../../.agents/skills/implement/TDD.md) per distinct repair. Use the reserved [issue in each commit subject](issue-tracker.md#commits-and-closing). Keep file modes.
+## CI corrections
 
-1. Add lines only in the planned regression files. On the clean test commit record the red run with `node .github/review-pass test ID red node app.test.js`.
-2. Change only the reported location in the original changed file. Replacements must stay inside it and insertions must touch it. Leave earlier fixes intact. On the clean fix commit record the green run with `node .github/review-pass test ID green node app.test.js`.
-
-Replace `node app.test.js` in both commands with the same trusted test command. Pass each planned test path as a separate argument. Use no secrets or reviewer-supplied commands. Each run consumes the next step before the command starts. A failed run cannot be retried by amending or replacing its commit. The red command expects the test to exit 1, the green command expects 0. Inspect the failure and each edit yourself. Git can check locations and history. Only you can confirm the failure reproduces the finding and the edit addresses it.
-
-Run `node .github/review-pass seal ID FINAL_HEAD` once, with the full repaired commit ID. Supply nonempty strings for `regression` (commands and results), `integration` (broader checks and outcomes) and each value of `resolved` (one entry per required finding key giving evidence of resolution). This consumes the submission, verifies every intermediate commit and runs `bash scripts/check`. A failed submission stays blocked.
+1. On a confirmed failure read the job logs and count all distinct failed commit IDs on this PR. Multiple jobs and reruns on one commit count once. Stop on incomplete history or the third failed commit.
+2. For a code or test failure, reproduce it and fix only its cause within files changed in the original PR. Stop if more files are needed. Preserve required checks and assertions. Inspect every change against the diagnosis, run affected tests and make one issue commit directly on the failed head.
+3. Pipe `{"reason":"failed check and diagnosis","failed":["full failed commit ID"],"files":["path"]}` to `node .github/review-pass correct-ci ID PR_NUMBER`. Include all failed revisions and exactly the changed files. The verifier checks paths and history. You verify relevance. For a diagnosed infrastructure failure only, omit `files` and retry the same commit once within its original deadline.
+4. Run `publish` below. Push the corrected commit and update the PR evidence, or rerun the failed infrastructure jobs. Verify the same PR with the pass ID. Each new commit gets a fresh bounded wait. On another confirmed failure return to step 1. Require green checks on the final commit before handoff.
 
 ## Publish and verify
 
-Run `node .github/review-pass publish ID` immediately before pushing. Use its `reviewed`, optional `tested` and exact `final` head for the [PR](../../.agents/skills/implement/PR.md). The command checks the live base, clean tree and saved evidence.
+Run `node .github/review-pass publish ID` immediately before pushing. Use its `reviewed`, optional `tested` (review repair), optional `ci` (CI corrections) and exact `final` head for the [PR](../../.agents/skills/implement/PR.md). The command checks the live base, clean tree and saved review evidence and pins the final commit. Record local tests separately.
 
-Use `bash scripts/wait-for-checks PR_NUMBER ID` for each CI step in Finish. Omitting ID only observes checks and cannot clear the submission.
+Use `bash scripts/wait-for-checks PR_NUMBER ID` once per submission. The command verifies the original PR evidence and the live GitHub results together. Omitting ID only observes checks and cannot clear the submission.

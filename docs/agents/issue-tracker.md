@@ -42,7 +42,8 @@ If the lock directory `issue-drafts.lock` beside the catalog exists, wait for th
 - **To-do:** a checkpoint inside an issue, ticked when its outcome is checked.
 - **Sub-issue:** a piece of the issue that a sub-agent can build on its own. It merges into the issue's branch, with no pull request of its own.
 - **Related issue:** a different problem that turned up. It gets its own session and pull request.
-- **Harness issue:** a change to a harness file, one listed in `.github/harness-paths`. It is a related issue even when the work at hand turned it up. Its pull request changes only harness files (the Harness check fails one that doesn't).
+- **Harness issue:** in `lerejbox/project-harness`, every development change is harness work, including its README. Keep related documentation and code together. In installed projects, use `.github/harness-paths`. Separate harness changes from product work in their own issue and PR. Keep approved agent lessons in `AGENTS.md`, `CODING_STANDARDS.md`, `MEMORY.md`, `docs/memory/` or project-owned skills. Only the updater changes locked files.
+- **Handoff:** verify the `harness` label on every harness development PR. Tell the owner what changed and leave review and merge to them, even for reversible changes. In installed projects, only eligible two-way application changes may auto-merge. Release promotion follows the human-invoked release skill.
 
 Choosing between a to-do, a sub-issue and a related issue is your call. A small problem needs no sub-issues. A related issue gets its own session unless the user says to work it here.
 
@@ -67,8 +68,11 @@ For **Always** and **Normal use**, act subject to the required approvals and che
 
 ## Commits and closing
 
+- In projects with `.github/harness-choices`, follow [PR discovery](door-review.md) for every pull request to determine whether it needs door review or release handling.
 - Every commit on an issue's branch ends with the number of the issue or sub-issue it serves, such as `(#12)`.
-- The pull request names every issue and sub-issue it closes (`Closes #12`), so GitHub closes them on merge. A pull request into another branch closes nothing; GitHub closes its issues when the chain reaches the default branch. An issue with no pull request, such as research, is closed by hand once its to-dos are ticked.
+- **Development PRs** Start the Summary with one standalone `Closes #12` line per delivered issue or sub-issue. Keep the lines together, then leave a blank line. For stacked PRs, repeat the delivered issues on the final PR into dev.
+- **On merge into dev** Both manual and automated same-repository merges comment with the PR and commit, then close issues with a completed checklist. If automation fails, verify delivery and remaining tasks before closing by hand. Check fork PRs manually. Close research without a PR once its tasks are complete.
+- **Release** Reference completed issues in the patch notes. Delivery to dev settles the issue even when main ships later.
 
 ## Traps
 

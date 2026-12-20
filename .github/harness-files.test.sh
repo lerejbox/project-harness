@@ -36,6 +36,9 @@ expect() {
 
 expect harness 'AGENTS.md'
 expect harness 'CODING_STANDARDS.md'
+expect harness 'docs/memory/checkout.md'
+expect harness 'MEMORY.md'
+expect other 'docs/usage.md'
 expect harness 'scripts/check'
 # scripts/check discovers new shell suites before anyone lists them by name.
 expect harness 'scripts/new.test.sh'
@@ -45,6 +48,9 @@ expect other 'scripts/fixtures/example.test.sh'
 expect other 'tests/example.test.sh'
 expect harness '.claude/settings.json'
 expect harness '.claude/skills/implement/SKILL.md'
+# Skills' one source, which Codex reads, and Codex's project settings.
+expect harness '.agents/skills/implement/SKILL.md'
+expect harness '.codex/config.toml'
 expect harness '.githooks/pre-commit'
 expect harness '.github/workflows/check.yml'
 expect harness 'docs/agents/issue-tracker.md'
