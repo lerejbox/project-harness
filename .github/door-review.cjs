@@ -41,15 +41,20 @@ async function watch(run, notify, pause) {
   let previous
   do {
     const open = openPulls(run)
-    const changed = [...open.keys()].filter(pr => previous?.get(pr) !== open.get(pr))
-    if (!previous || changed.length) notify(changed)
+    const review = [], release = []
+    for (const [pr, current] of open) {
+      if (previous?.get(pr)?.version === current.version) continue
+      if (current.release) release.push(pr)
+      else review.push(pr)
+    }
+    if (!previous || review.length || release.length) notify(review, release)
     previous = open
   } while (await pause(previous.size))
 }
 
 async function main(argv) {
   if (argv.length === 1 && argv[0] === 'watch') {
-    return watch(run, review => console.log(JSON.stringify({ review })),
+    return watch(run, (review, release) => console.log(JSON.stringify({ review, release })),
       count => require('node:timers/promises').setTimeout(Math.max(60000, count * 3000), true))
   }
   const result = runReview(argv,

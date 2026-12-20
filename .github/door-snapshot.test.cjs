@@ -49,6 +49,23 @@ test('the active session sees every open PR, including unlinked drafts beyond pa
   assert.deepEqual(notices, [[5, 7]])
 })
 
+test('discovery separates release candidates and returns retargeted PRs to door review', async () => {
+  const dev = { sha: head, ref: 'dev', repo: { full_name: repo } }
+  const candidate = { ...pull, head: dev }
+  const notices = []
+  let tick = 0
+  const pages = () => [[
+    { ...pull, number: 1, head: { ...pull.head, ref: 'dev' } },
+    { ...pull, number: 2, head: { ...dev, ref: 'topic' } },
+    { ...pull, number: 3, head: { ...dev, repo: null } }
+  ], [tick === 2 ? { ...candidate, base: { ...pull.base, ref: 'other' } } : candidate]]
+  await watch(github(pages), (review, release) => notices.push({ review, release }), async () => ++tick < 3)
+  assert.deepEqual(notices, [
+    { review: [1, 2, 3], release: [7] },
+    { review: [7], release: [] }
+  ])
+})
+
 test('two polls of twenty unchanged PRs need no full event histories', async () => {
   const page = Array.from({ length: 20 }, (_, i) => ({ ...pull, number: i + 1 }))
   const requests = { histories: 0, batches: 0 }

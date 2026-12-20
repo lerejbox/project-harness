@@ -2,7 +2,10 @@
 
 The session coordinator owns discovery and handoff for every PR in a project with `.github/harness-choices`, including drafts, human contributions and PRs without an issue. Assigned reviewers work only on their briefs.
 
-At the start of a PR session, run `node .github/door-review.cjs watch` in a separate process from a trusted checkout. Reuse that watcher throughout the session. Read each `review` list as PR numbers needing the steps below. The first list covers all open PRs. Later lists flag new PRs and changes to the head, base, draft status, labels or latest label event. A repeated number requires a fresh assessment even if the labels look unchanged. An empty list gives no clearance.
+At the start of a PR session, run `node .github/door-review.cjs watch` in a separate process from a trusted checkout. Reuse that watcher throughout the session. The first notification covers all open PRs. Later notifications flag new PRs and changes to the source repository, branches, commits, draft status, labels or latest label event. Reassess repeated numbers even if labels look unchanged.
+
+- `release` lists only this repository’s dev → main PRs. Report each candidate to the human. Only a human invoking the release skill authorizes promotion of the exact remote dev commit. If dev moves, require a fresh invocation. Discovery grants no approval. Follow the release skill for these PRs and skip the door review steps below.
+- `review` lists all other PRs, including forks and other branches targeting main. Run the steps below for each number.
 
 The command only reads GitHub while it runs. Stop it when the session ends. If it fails, report the gap and treat earlier results as stale until checked again. Restart discovery once access is restored.
 
@@ -19,6 +22,6 @@ The command only reads GitHub while it runs. Stop it when the session ends. If i
 
 Only at the end of Implement, after all required reviews and CI pass, run `node .github/door-review.cjs handoff TICKET REVIEWER < REPLY` from the clean, trusted base checkout if the project has `.github/harness-config.json`. Use the same current ticket and independent review as above. Keep secrets and source code out of the reason. The review goes to GitHub Actions under the coordinator's write access.
 
-New wizard installations enable auto-merge by default. Change it in `harness config` and commit the setting to dev. Missing settings leave existing installations manual. Only conflict-free, reversible application changes from this repository into dev qualify. If dev advances, refresh the ticket and decision on the new dev checkout. Checks for the same PR and head can still count when their dev commit is an ancestor of the current tip and the diff is unchanged. The workflow checks the current review, labels, files and checks again. Leave main and all ineligible PRs to the owner.
+New wizard installations enable auto-merge by default. Change it in `harness config` and commit the setting to dev. Missing settings leave existing installations manual. Only conflict-free, reversible application changes from this repository into dev qualify. If dev advances, refresh the ticket and decision on the new dev checkout. Checks for the same PR and head can still count when their dev commit is an ancestor of the current tip and the diff is unchanged. The workflow checks the current review, labels, files and checks again. Leave ineligible door-reviewed PRs to the owner.
 
 For `requested`, verify the workflow result and that GitHub reports the reviewed head merged into dev. Report pending or blocked merges to the owner. Never merge directly or fall back to a different method.
