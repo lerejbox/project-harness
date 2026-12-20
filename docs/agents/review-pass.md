@@ -24,7 +24,7 @@ Run `node .github/review-pass assignments ID`. Confirm the range. AGENT at reser
 
 For a caller-requested Codex override require both model and effort in a Codex session. Stop on a conflict with any saved assignment. For inherited assignments set both at launch (`fork_turns="none"`, `model` and `reasoning_effort` with `spawn_agent`, or `--model MODEL --effort EFFORT` before BASE_ID for Bug). Require matching launch evidence for every explicit setting.
 
-Apply the [launch decisions](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews) for capacity and pre-launch guardrail refusals. For any other launch failure or missing required evidence, stop and report the blocked assignment and remedy without raw logs. Preserve completed work. Keep the same reservation and never relaunch or substitute a reviewer. End standalone reviews after aggregation.
+For every launch outcome, including capacity and pre-launch guardrail refusals, follow the [decision rules](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Stop on missing required evidence. At a stop, report the blocked assignment and remedy without raw logs. Preserve completed work. Keep the same reservation and never relaunch or substitute a reviewer. End standalone reviews after aggregation.
 
 ### Saved choices
 
