@@ -68,7 +68,7 @@ For **Always** and **Normal use**, act subject to the required approvals and che
 
 ## Commits and closing
 
-- For any pull request in a project with `.github/harness-choices`, follow the [independent door review](door-review.md).
+- In projects with `.github/harness-choices`, follow [PR discovery](door-review.md) for every pull request to determine whether it needs door review or release handling.
 - Every commit on an issue's branch ends with the number of the issue or sub-issue it serves, such as `(#12)`.
 - **Development PRs** Start the Summary with one standalone `Closes #12` line per delivered issue or sub-issue. Keep the lines together, then leave a blank line. For stacked PRs, repeat the delivered issues on the final PR into dev.
 - **On merge into dev** Both manual and automated same-repository merges comment with the PR and commit, then close issues with a completed checklist. If automation fails, verify delivery and remaining tasks before closing by hand. Check fork PRs manually. Close research without a PR once its tasks are complete.

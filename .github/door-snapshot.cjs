@@ -140,8 +140,11 @@ function openPulls(run) {
       const nodes = entry?.timelineItems?.nodes
       if (open.has(pr) || entry?.number !== pr || entry.state !== 'OPEN' || !Array.isArray(nodes) ||
           nodes.length > 1 || (nodes.length && !nodes[0]?.id?.trim())) throw Error('invalid PR timeline')
-      const { head, base, tip, labels, author, draft } = pullIdentity(pull, repo, pr)
-      open.set(pr, JSON.stringify([repo, author, head, base, tip, draft, labels, nodes[0]?.id]))
+      const identity = pullIdentity(pull, repo, pr)
+      open.set(pr, {
+        release: identity.headRepo === repo && identity.headRef === 'dev' && identity.base === 'main',
+        version: JSON.stringify([repo, identity, nodes[0]?.id])
+      })
     }
   }
   return open
