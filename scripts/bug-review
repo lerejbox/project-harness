@@ -16,7 +16,13 @@ usage() {
 state() { git rev-parse HEAD && git status --porcelain --untracked-files=normal --ignore-submodules=none; }
 if [ "${1:-}" = --begin-round ]; then
   shift
-  exec node "$(dirname "$0")/../.github/review-pass" begin "$@"
+  gate="$(dirname "$0")/../.github/review-pass"
+  if [[ $OSTYPE == msys* ]]; then
+    # Only the script is a path. Keep IDs such as /root/links literal.
+    gate=$(cygpath -m "$gate") || exit 1
+    export MSYS_NO_PATHCONV=1
+  fi
+  exec node "$gate" begin "$@"
 fi
 checks=$(cd "$(dirname "$0")/../.github" && pwd) || exit 1
 axis=Bug
