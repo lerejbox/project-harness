@@ -52,10 +52,10 @@ Follow `.agents/skills/writing-for-agents/SKILL.md`, then apply its Precision an
 
 ### Issue hygiene
 
-- **Open but finished** (every to-do ticked, or the work merged): close it, linking the evidence.
+- **Open but finished** (all tasks verified and any required PR merged into dev): close it, linking the evidence. Check unticked tasks against the delivered work first and record proof for each completed task. Leave unfinished work open.
 - **Closed but unfinished** (closed as done with unticked to-dos): reopen it.
 - **Duplicates**: close the newer one, linking the other.
-- **Parent open with every sub-issue closed**: close it.
+- **Parent open with every sub-issue closed and all parent tasks verified**: close it.
 - **Several problems in one issue**: split it.
 - **Plan buried in comments**: fold the current plan into the body.
 - **Thin or off template** (no to-dos, no Not included): fill in what you can find out.

@@ -5,7 +5,9 @@ Use this template for writing the PR body:
 ```markdown
 ## Summary
 
-<closing line> <diagram, diff-sketch, or tree>
+<closing lines>
+
+<diagram, diff-sketch, or tree>
 
 ## Evidence
 

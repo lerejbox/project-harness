@@ -10,7 +10,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  issues: read
+  issues: write
   actions: read
   checks: read
   statuses: read
@@ -34,3 +34,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/dev-merge.cjs
+      - name: Close completed issues delivered to dev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/close-dev.cjs
