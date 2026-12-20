@@ -411,7 +411,7 @@ function correctCI(id, pr, {reason, failed}) {
   const initial = read(path.join(pass.dir,'initial'))
   const failure = read(path.join(pass.dir,'failed-ci'))
   requireThat(initial.id === id && initial.pr === pr && failure.id === id &&
-    failure.pr === pr && failure.final === initial.final && !fs.existsSync(path.join(pass.dir,'checks')) &&
+    failure.pr === pr && failure.final === initial.final && !fs.existsSync(path.join(pass.dir,'ready')) &&
     !fs.existsSync(path.join(pass.dir,'correction')) && text(reason) && Array.isArray(failed) &&
     failed.includes(initial.final) && failed.every(sha => /^[a-f0-9]{40}$/.test(sha)) && new Set(failed).size < 3,
     'need the original failed PR and complete failed revision history.')
@@ -512,19 +512,18 @@ function verifyRun(id, name, expected) {
   return run
 }
 
-function verifyEdit(first, body, harness, devTip) {
-  const fresh = harness.filter(run => !first.harness.includes(run))
-  requireThat(body !== first.body && fresh.length === 1, 'expected one new Harness run for the evidence edit.')
-  const run = verifyRun(fresh[0], 'Harness', {...first, devTip})
+function verifyHarness(result, devTip, correctedRuns) {
+  const runs = result.harness.map(id => verifyRun(id, 'Harness', {...result, devTip}))
   const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
     -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
-    --jq '.data.repository.pullRequest'`, first.pr)
-  requireThat(run.run_attempt === 1 &&
-    checksum('body', edit.body) === body && Date.parse(run.created_at) > Date.parse(edit.lastEditedAt),
-    'unverified Harness run for the evidence edit.')
+    --jq '.data.repository.pullRequest'`, result.pr)
+  requireThat(checksum('body', edit.body) === result.body &&
+    (edit.lastEditedAt === null || runs.some(run =>
+      (run.run_attempt === 1 || correctedRuns.includes(String(run.id))) && Date.parse(run.created_at) > Date.parse(edit.lastEditedAt))),
+    'unverified Harness run for the PR body.')
 }
 
-function evidenceBlock(pass, final, check, harness) {
+function evidenceBlock(pass, final) {
   const {decision, reports, bug} = reviewEvidence(pass)
   const lines = ['- Reviewed #' + pass.issue + ' `' + pass.range + '`']
   function record(reviewer, result) {
@@ -535,14 +534,14 @@ function evidenceBlock(pass, final, check, harness) {
   if (bug?.status === 'complete') record(bug.reviewer, 'Bug complete')
   if (final !== pass.head && read(path.join(pass.dir,'publication')).final === pass.head) lines.push('- Withdrew optional README changes at `' + final + '`')
   else if (final !== pass.head) lines.push('- Tested repairs `' + pass.head + '..' + final + '` without another AI review')
-  lines.push('- [Check](' + check + ') and [Harness](' + harness + ') passed')
   return lines.join('\n')
 }
 
 function remainingCI(id, limit) {
   const {dir} = location()
-  const file = path.join(dir,'correction')
-  if (!fs.existsSync(file) || fs.existsSync(path.join(dir,'checks'))) return limit
+  const correction = path.join(dir,'correction')
+  const file = fs.existsSync(correction) ? correction : path.join(dir,'initial')
+  if (!fs.existsSync(file)) return limit
   const saved = read(file)
   const remaining = Math.floor((saved.deadline - Date.now()) / 1000)
   requireThat(saved.id === id && remaining >= 3, 'CI deadline expired.')
@@ -553,22 +552,56 @@ function checkPR(id, pr, work, expires) {
   requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
   const final = git('rev-parse', 'HEAD')
   const pass = reservation(id, final, true)
-  const results = path.join(pass.dir, 'checks')
-  const first = fs.existsSync(results) && read(results)
-  const corrected = path.join(pass.dir,'correction')
-  if (fs.existsSync(corrected)) requireThat(read(corrected).pr === pr, 'different PR.')
-  const phase = first ? 'edited' : fs.existsSync(corrected) ? 'corrected-initial' : 'initial'
+  const corrected = path.join(pass.dir, 'correction')
+  const phase = fs.existsSync(corrected) ? 'corrected-initial' : 'initial'
+  const file = path.join(pass.dir, phase)
   const deadline = Math.min(Number(expires) * 1000, Date.now() + 1200000)
-  requireThat(Date.now() < deadline && (phase !== 'corrected-initial' ||
-    deadline <= read(corrected).deadline), 'CI deadline expired or reset.')
-  write(path.join(pass.dir, phase), {id, pr, final, deadline})
-  if (first) requireThat(first.id === id && first.pr === pr && first.final === final, 'different PR.')
+  if (phase === 'corrected-initial') {
+    const correction = read(corrected)
+    requireThat(correction.pr === pr && deadline <= correction.deadline, 'different PR or CI deadline reset.')
+  }
+  const resume = fs.existsSync(file)
+  const attempt = {id, pr, final, deadline}
+  if (resume) {
+    const previous = read(file)
+    requireThat(previous.id === id && previous.pr === pr && previous.final === final &&
+      deadline <= previous.deadline && fs.existsSync(file + '-interrupted'), 'no matching interrupted read.')
+    write(file + '-resumed', attempt)
+  } else write(file, attempt)
+  requireThat(Date.now() < deadline, 'CI deadline expired.')
+  const saved = resume ? read(file + '-interrupted') : {}
+  try {
+    verifyChecks(pass, attempt, phase, work, saved)
+  } catch (error) {
+    if (!saved.failed && !resume && Date.now() < deadline &&
+        /could not resolve host|no such host|connection reset by peer|i\/o timeout/i.test(String(error.stderr))) {
+      write(file + '-interrupted', saved)
+      throw Error('Network read interrupted. Resume permitted under bounded corrections.')
+    }
+    throw error
+  }
+}
+
+function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved) {
   requireThat(publication(id, true).final === final, 'head changed before CI.')
-  snapshot(pass, pr, final)
+  const before = snapshot(pass, pr, final)
+  const body = checksum('body', before.body)
+  requireThat(!saved.body || (saved.body === body && saved.base === before.baseRefOid), 'PR changed since interruption.')
+  saved.body = body
+  saved.base = before.baseRefOid
+  const observed = live => live.statusCheckRollup
+    .filter(job => ['Check','Harness'].includes(job.name) && job.name === job.workflowName && job.detailsUrl)
+    .map(job => job.detailsUrl).sort()
+  const initial = observed(before)
+  requireThat(!saved.jobs || saved.jobs.every(link => initial.includes(link)), 'Check identities changed.')
+  saved.jobs = initial
+  saved.failed = before.statusCheckRollup.some(job => ['FAILURE','CANCELLED'].includes(job.conclusion))
   const watcher = path.join(__dirname, '../scripts/wait-for-checks')
   const wait = spawnSync(bash, ['-c', 'source "$2" "$1" && work="$3" && wait_for_checks', 'check', pr, watcher, work],
     {stdio: 'inherit'})
+  if (wait.status === 5) throw Object.assign(Error('Watcher read failed.'), {stderr:fs.readFileSync(path.join(work, 'check-error'), 'utf8')})
   if (phase === 'initial' && wait.status === 4) {
+    saved.failed = true
     const jobs = snapshot(pass,pr,final).statusCheckRollup.filter(job => job.conclusion !== 'SUCCESS')
     requireThat(jobs.length && jobs.every(job => job.status === 'COMPLETED' && job.conclusion === 'FAILURE' &&
       text(job.detailsUrl)) && Date.now() < deadline, 'unconfirmed CI failure.')
@@ -578,26 +611,25 @@ function checkPR(id, pr, work, expires) {
   const live = snapshot(pass, pr, final)
   const check = passed(live.statusCheckRollup, 'Check')
   const devTip = pass.ref === 'origin/dev' ? live.baseRefOid : undefined
-  for (const link of check) verifyRun(runId(link), 'Check', {pr, final, base: pass.base, devTip})
   const links = passed(live.statusCheckRollup, 'Harness')
   const harness = links.map(runId)
-  requireThat(text(live.body), 'missing PR evidence.')
-  const body = checksum('body', live.body)
+  const jobs = observed(live)
+  requireThat(body === checksum('body', live.body) && initial.every(link => jobs.includes(link)),
+    'PR body or check identities changed.')
+  const visible = live.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
+  requireThat(visible.includes(evidenceBlock(pass, final)), 'missing PR evidence.')
+  saved.jobs = jobs
+  saved.base = live.baseRefOid
   const result = {id, pr, base: pass.base, final, check, harness, body}
-  if (first) {
-    verifyEdit(first, body, harness, devTip)
-    const visible = live.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
-    requireThat(check.includes(first.check[0]) && visible.includes(first.evidence),
-      'missing PR evidence or changed Check result.')
-  } else {
-    verifyRun(harness[0], 'Harness', {...result, devTip})
-    result.evidence = evidenceBlock(pass, final, check[0], links[0])
-  }
+  for (const link of check) verifyRun(runId(link), 'Check', {...result, devTip})
+  const correctedRuns = phase === 'corrected-initial'
+    ? read(path.join(pass.dir,'failed-ci')).links.flatMap(link => link.match(/\/actions\/runs\/(\d+)\//)?.[1] ?? [])
+    : []
+  verifyHarness(result, devTip, correctedRuns)
   requireThat(publication(id, true).final === final, 'head changed during CI.')
   requireThat(Date.now() < deadline, 'CI deadline expired.')
-  write(first ? path.join(pass.dir, 'ready') : results, result)
-  console.log(first ? 'Checks passed, ready for owner.' :
-    'Checks passed, record results and verify the edit. Include these lines in Evidence.\n' + result.evidence)
+  write(path.join(pass.dir, 'ready'), result)
+  console.log('Checks passed, ready for owner.')
 }
 
 function run([command, ...args]) {
@@ -615,7 +647,11 @@ function run([command, ...args]) {
   if (command === 'bug' && [4, 6].includes(args.length)) return console.log(launchBug(...args))
   if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
-  if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
+  if (command === 'publish' && args.length === 1) {
+    const result = publication(args[0])
+    result.evidence = evidenceBlock(reservation(args[0], result.final, true), result.final)
+    return console.log(JSON.stringify(result))
+  }
   if (command === 'correct-ci' && args.length === 2) return correctCI(...args,input())
   if (command === 'remaining-ci' && args.length === 2) return console.log(remainingCI(...args))
   if (command === 'ci' && args.length === 4) return checkPR(...args)

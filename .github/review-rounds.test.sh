@@ -83,7 +83,7 @@ mkdir bin
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  "pr view 7 --json headRefOid --jq .headRefOid") echo "$STUB_HEAD" ;;
+  "pr view 7 --json headRefOid --jq .headRefOid") if [ -n "${STUB_WATCH_DNS:-}" ]; then echo "Could not resolve host: github.com" >&2; exit 1; fi; echo "$STUB_HEAD" ;;
   "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
   "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
@@ -93,7 +93,7 @@ case "$*" in
   "api repos/{owner}/{repo}/commits/"*) echo '[{"check_runs":[{"conclusion":"failure"}],"total_count":1}]' ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha="*) echo '[{"workflow_runs":[],"total_count":0}]' ;;
   "api graphql "*) echo "$STUB_EDIT" ;;
-  "api repos/{owner}/{repo}/actions/runs/100") echo "$STUB_CHECK" ;;
+  "api repos/{owner}/{repo}/actions/runs/100") if [ -n "${STUB_DNS:-}" ]; then echo "Could not resolve host: api.github.com" >&2; exit 1; fi; echo "$STUB_CHECK" ;;
   "api repos/{owner}/{repo}/actions/runs/101") echo "$STUB_INITIAL" ;;
   "api repos/{owner}/{repo}/actions/runs/102") echo "$STUB_RUN" ;;
   *) echo "unexpected gh call: $*" >&2; exit 1 ;;
