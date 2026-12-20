@@ -78,7 +78,7 @@ Before proposing removal:
 4. If history leaves outside use possible (stored data, an installed copy, another service), ask the user.
 5. Record the evidence in the issue.
 
-When the user approves removal, put each removal in its own commit.
+For removals authorized under step 3, put each removal in its own commit.
 
 ### Cold-start test
 
