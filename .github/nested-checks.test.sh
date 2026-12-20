@@ -50,6 +50,25 @@ dispatch() {
   printf '%s\n' "$@" | diff -u - ran
 }
 dispatch .claude/hooks .github custom scripts
+: > ran
+bash scripts/check --links-only
+test ! -s ran
+cat > "$work/bin/lychee" <<'EOF'
+#!/usr/bin/env bash
+for file; do
+  [ "$file" != 'docs/broken link.md' ] || exit 1
+done
+EOF
+mkdir docs
+echo '[missing](missing.md)' > 'docs/broken link.md'
+for mode in --links-only ''; do
+  if bash scripts/check $mode > log 2>&1; then
+    echo "FAIL: accepted a broken link in an untracked Markdown file" >&2
+    exit 1
+  fi
+  grep -q '^FAIL: broken links above' log
+done
+rm 'docs/broken link.md'
 export HARNESS_SETUP_TESTING=1
 dispatch .claude/hooks .github custom scripts
 export HARNESS_TEMPLATE_DIR="$work/template" HARNESS_SETUP_NO_INSTALL=1

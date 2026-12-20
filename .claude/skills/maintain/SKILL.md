@@ -36,7 +36,7 @@ A deepening changes structure, not behaviour: its issue's to-dos name what calle
 
 ### Drift
 
-Read `AGENTS.md`, `CLAUDE.md`, the README, skills, docs `AGENTS.md` points to, ADRs, then remaining docs. Check every claim (command, path, link, name, rule, "X does Y") against config, files, code and every other doc covering the same case. Verify every link and path in every doc. Run `bash scripts/check` for local Markdown links and headings. Check anything it skips or misses directly.
+Read `AGENTS.md`, `CLAUDE.md`, the README, skills, docs `AGENTS.md` points to, ADRs, then remaining docs. Check every claim (command, path, link, name, rule, "X does Y") against config, files, code and every other doc covering the same case. Verify every link and path in every doc. Run `bash scripts/check --links-only` for local Markdown links and headings. Check anything it skips or misses directly.
 
 Comments, docstrings and tests make claims too. Flag conflicting actions for the same case, comments that contradict code and tests that cannot fail or check removed behaviour.
 
