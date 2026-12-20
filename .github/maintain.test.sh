@@ -14,3 +14,12 @@ check_reachability() {
 
 check_reachability .agents/skills/maintain/SKILL.md
 check_reachability .claude/skills/maintain/SKILL.md
+
+check_settlement() {
+  grep -Ei 'step 3.*each removal.*own commit' "$1" >/dev/null || {
+    echo "$1: use step 3 to authorize removals and commit each separately." >&2
+    exit 1
+  }
+}
+
+check_settlement .agents/skills/maintain/SKILL.md
