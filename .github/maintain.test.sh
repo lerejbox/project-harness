@@ -50,3 +50,8 @@ check_closure() {
 
 check_closure .agents/skills/maintain/SKILL.md
 check_closure .claude/skills/maintain/SKILL.md
+
+# A mixed checklist cannot be edited while delivery remains uncertain.
+for guide in .agents/skills/maintain/SKILL.md .claude/skills/maintain/SKILL.md; do
+  grep -Ei 'any task.*uncertain.*report.*unchanged.*checkboxes' "$guide" >/dev/null || exit 1
+done
