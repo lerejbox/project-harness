@@ -435,47 +435,67 @@ function verifyFailures(pr, head, failed) {
   }
 }
 
-function correctCI(id, pr, {reason, failed}) {
+// Each correction starts a new receipt pair. Keep original names on existing passes.
+function ciPhase(dir) {
+  let attempt = 'initial', failure = 'failed-ci', next = 'correction'
+  let correction
+  for (let n = 1; fs.existsSync(path.join(dir,next)); n++) {
+    correction = read(path.join(dir,next))
+    const prefix = n === 1 ? 'corrected-' : 'corrected-' + n + '-'
+    attempt = prefix + 'initial'
+    failure = prefix + 'failed-ci'
+    next = 'correction-' + (n + 1)
+  }
+  return {attempt:path.join(dir,attempt), failure:path.join(dir,failure), next:path.join(dir,next), correction}
+}
+
+function correctCI(id, pr, {reason, failed, files}) {
   const final = git('rev-parse','HEAD')
   const pass = current(id,final)
-  const initial = read(path.join(pass.dir,'initial'))
-  const failure = read(path.join(pass.dir,'failed-ci'))
+  const phase = ciPhase(pass.dir)
+  const initial = read(phase.attempt)
+  const failure = read(phase.failure)
   requireThat(initial.id === id && initial.pr === pr && failure.id === id &&
     failure.pr === pr && failure.final === initial.final && !fs.existsSync(path.join(pass.dir,'ready')) &&
-    !fs.existsSync(path.join(pass.dir,'correction')) && text(reason) && Array.isArray(failed) &&
+    text(reason) && Array.isArray(failed) &&
+    (phase.correction?.failed ?? []).every(sha => failed.includes(sha)) &&
     failed.includes(initial.final) && failed.every(sha => /^[a-f0-9]{40}$/.test(sha)) && new Set(failed).size < 3,
     'need the original failed PR and complete failed revision history.')
   const live = snapshot(pass,pr,initial.final)
   const jobs = live.statusCheckRollup.filter(job => job.conclusion !== 'SUCCESS')
   requireThat(jobs.length && jobs.every(job => job.status === 'COMPLETED' && job.conclusion === 'FAILURE') &&
     JSON.stringify(jobs.map(job => job.detailsUrl).sort()) === JSON.stringify(failure.links), 'different failed checks.')
-  const withdrawal = final !== initial.final
-  if (withdrawal) {
-    requireThat(initial.final === pass.head &&
-      follows(pass, final, initial.final) &&
-      git(...diff,'--name-only',initial.final,final) === 'README.md' &&
-      !git(...diff,'--name-only',pass.base,final,'--','README.md') &&
-      git(...diff,'--name-only',pass.base,final), 'expected withdrawal of optional README changes only.')
-    requireThat(jobs.length === 1 && jobs[0].workflowName === 'Harness' && jobs[0].name === 'Harness',
-      'expected only a Harness failure.')
-    passed(live.statusCheckRollup,'Check')
-  } else publication(id,true)
+  const retry = final === initial.final
+  if (retry) {
+    requireThat(!phase.correction?.retry && !files && Date.now() < initial.deadline,
+      'runner retry spent or expired.')
+    publication(id,true)
+  } else {
+    const changed = git(...diff,'--name-only','-z',initial.final,final).split('\0').slice(0,-1)
+    requireThat(follows(pass, final, initial.final) && Array.isArray(files) && files.length &&
+      files.every(text) && JSON.stringify(files.sort()) === JSON.stringify(changed.sort()) &&
+      git(...diff,'--name-only',pass.base,final), 'expected one issue commit matching the diagnosed CI files.')
+  }
   verifyFailures(pr,initial.final,failed)
-  requireThat(Date.now() < initial.deadline, 'CI deadline expired.')
-  if (withdrawal) write(path.join(pass.common,'review-head-' + final), {id,head:final})
-  write(path.join(pass.dir,'correction'), {id,pr,final,reason,failed,withdrawal,deadline:initial.deadline})
+  if (!retry) write(path.join(pass.common,'review-head-' + final), {id,head:final})
+  const deadline = retry ? initial.deadline : Date.now() + 1200000
+  write(phase.next, {id,pr,final,reason,failed,files,retry,links:failure.links,deadline})
 }
 
 function publication(id, checking = false) {
   const final = git('rev-parse', 'HEAD')
   const pass = current(id, final, checking)
   const evidence = reviewEvidence(pass)
-  const corrected = path.join(pass.dir,'correction')
-  if (fs.existsSync(corrected)) {
-    const saved = read(corrected)
+  const {attempt, correction:saved} = ciPhase(pass.dir)
+  if (saved) {
     requireThat(saved.id === id && saved.final === final && (checking || Date.now() < saved.deadline) &&
-      (checking || !fs.existsSync(path.join(pass.dir,'corrected-initial'))), 'different or spent correction.')
-    if (saved.withdrawal) return {reviewed:pass.range, final}
+      (checking || !fs.existsSync(attempt)), 'different or spent correction.')
+    const original = read(path.join(pass.dir,'publication'))
+    requireThat(original.id === id, 'different review publication.')
+    const result = {reviewed:pass.range, final}
+    if (original.final !== pass.head) result.tested = pass.head + '..' + original.final
+    if (original.final !== final) result.ci = original.final + '..' + final
+    return result
   } else requireThat(checking || !fs.existsSync(path.join(pass.dir, 'initial')), 'already submitted to CI.')
   // Bind publication to a single snapshot. The implementer owns the fixes and tests.
   const file = path.join(pass.dir, 'publication')
@@ -570,17 +590,17 @@ function evidenceBlock(pass, final) {
   if (decision) record(decision.reviewer, axes.map(axis => axis + ' ' + decision.sections[axis].status).join(', '))
   for (const entry of reports) record(entry.reviewer, entry.axis + ' ' + entry.status)
   if (bug?.status === 'complete') record(bug.reviewer, 'Bug complete')
-  if (final !== pass.head && read(path.join(pass.dir,'publication')).final === pass.head) lines.push('- Withdrew optional README changes at `' + final + '`')
-  else if (final !== pass.head) lines.push('- Tested repairs `' + pass.head + '..' + final + '` without another AI review')
+  const original = read(path.join(pass.dir,'publication')).final
+  if (original !== pass.head) lines.push('- Tested repairs `' + pass.head + '..' + original + '` without another AI review')
+  if (original !== final) lines.push('- CI corrections `' + original + '..' + final + '` without another AI review')
   return lines.join('\n')
 }
 
 function remainingCI(id, limit) {
   const {dir} = location()
-  const correction = path.join(dir,'correction')
-  const file = fs.existsSync(correction) ? correction : path.join(dir,'initial')
-  if (!fs.existsSync(file)) return limit
-  const saved = read(file)
+  const {attempt,correction} = ciPhase(dir)
+  const saved = fs.existsSync(attempt) ? read(attempt) : correction
+  if (!saved) return limit
   const remaining = Math.floor((saved.deadline - Date.now()) / 1000)
   requireThat(saved.id === id && remaining >= 3, 'CI deadline expired.')
   return Math.min(remaining,Number(limit))
@@ -590,12 +610,11 @@ function checkPR(id, pr, work, expires) {
   requireThat(/^[1-9]\d*$/.test(pr), 'expected a PR number.')
   const final = git('rev-parse', 'HEAD')
   const pass = reservation(id, final, true)
-  const corrected = path.join(pass.dir, 'correction')
-  const phase = fs.existsSync(corrected) ? 'corrected-initial' : 'initial'
-  const file = path.join(pass.dir, phase)
+  const phase = ciPhase(pass.dir)
+  const file = phase.attempt
   const deadline = Math.min(Number(expires) * 1000, Date.now() + 1200000)
-  if (phase === 'corrected-initial') {
-    const correction = read(corrected)
+  if (phase.correction) {
+    const correction = phase.correction
     requireThat(correction.pr === pr && deadline <= correction.deadline, 'different PR or CI deadline reset.')
   }
   const resume = fs.existsSync(file)
@@ -638,12 +657,12 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved) {
   const wait = spawnSync(bash, ['-c', 'source "$2" "$1" && work="$3" && wait_for_checks', 'check', pr, watcher, work],
     {stdio: 'inherit'})
   if (wait.status === 5) throw Object.assign(Error('Watcher read failed.'), {stderr:fs.readFileSync(path.join(work, 'check-error'), 'utf8')})
-  if (phase === 'initial' && wait.status === 4) {
+  if (wait.status === 4) {
     saved.failed = true
     const jobs = snapshot(pass,pr,final).statusCheckRollup.filter(job => job.conclusion !== 'SUCCESS')
     requireThat(jobs.length && jobs.every(job => job.status === 'COMPLETED' && job.conclusion === 'FAILURE' &&
       text(job.detailsUrl)) && Date.now() < deadline, 'unconfirmed CI failure.')
-    write(path.join(pass.dir,'failed-ci'), {id,pr,final,links:jobs.map(job => job.detailsUrl).sort()})
+    write(phase.failure, {id,pr,final,links:jobs.map(job => job.detailsUrl).sort()})
   }
   requireThat(wait.status === 0, 'CI did not pass.')
   const live = snapshot(pass, pr, final)
@@ -660,8 +679,8 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved) {
   saved.base = live.baseRefOid
   const result = {id, pr, base: pass.base, final, check, harness, body}
   for (const link of check) verifyRun(runId(link), 'Check', {...result, devTip})
-  const correctedRuns = phase === 'corrected-initial'
-    ? read(path.join(pass.dir,'failed-ci')).links.flatMap(link => link.match(/\/actions\/runs\/(\d+)\//)?.[1] ?? [])
+  const correctedRuns = phase.correction?.retry
+    ? phase.correction.links.flatMap(link => link.match(/\/actions\/runs\/(\d+)\//)?.[1] ?? [])
     : []
   verifyHarness(result, devTip, correctedRuns)
   requireThat(publication(id, true).final === final, 'head changed during CI.')
