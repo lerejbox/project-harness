@@ -60,7 +60,7 @@ Start with the closing line `docs/agents/issue-tracker.md` asks for. When the pu
 
 Place each visual next to the short text it supports. Keep only the calls, files, props, states and boundaries the reviewer needs. Use one, sometimes several, rarely all.
 
-A pull request that changes harness files (`.github/harness-paths`) uses a list in place of a visual: each rule or check it changes, what it said or did before, what it says or does now, and why.
+For a [harness issue](../../../docs/agents/issue-tracker.md#units-of-work), list what changed, the previous behavior and why the change matters. For Retro, explain the mistake, the lesson and how each proposed rule would prevent a repeat. Verify the `harness` label and hand the PR to the owner for review and manual merge.
 
 ### Evidence
 

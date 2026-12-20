@@ -23,7 +23,7 @@ jobs:
         with:
           sparse-checkout: .github
 
-      - name: Harness files change only in their own pull request
+      - name: Identify changes for owner review
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -39,6 +39,11 @@ jobs:
               exit 1
             fi
             echo "Promotion from dev may combine harness and product changes."
+            exit 0
+          fi
+          if [ "$REPO" = lerejbox/project-harness ]; then
+            gh api "repos/$REPO/issues/$PR/labels" -f 'labels[]=harness' >/dev/null || exit 1
+            echo "The owner reviews and merges every development PR in Project Harness."
             exit 0
           fi
           harness=$(bash .github/harness-files.sh "$PR") || { echo "FAIL: could not read the pull request's files." >&2; exit 1; }
