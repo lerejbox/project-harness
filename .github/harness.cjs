@@ -330,6 +330,8 @@ function doctor(cfg) {
     problem('Local check tools unverified. Inspect node .github/auto-checks.cjs doctor.')
   }
   line('  Hook trust, model access and review execution unverified. Check each agent before use.')
+  line('  Reviewer file access unverified. If reads fail, check Claude Code Read, Glob and Grep permissions or '+
+    (process.platform === 'win32' ? 'Codex Windows elevated sandbox setup.' : 'Codex read-only sandbox settings.'))
 }
 
 async function main() {

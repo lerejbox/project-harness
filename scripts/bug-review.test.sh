@@ -285,7 +285,7 @@ node -e '
   const args = require("node:fs").readFileSync(0, "utf8").split("\0")
   const prompt = args[1], schema = args[11]
   assert.deepEqual(args, ["-p", prompt, "--permission-mode", "default", "--strict-mcp-config",
-    "--no-session-persistence", "--tools", "", "--output-format", "json", "--json-schema", schema, ""])
+    "--no-session-persistence", "--tools", "Read,Glob,Grep", "--output-format", "json", "--json-schema", schema, ""])
   for (const part of [process.argv[1], "CLAUDE-SCOPE-FROM-DEFAULT", "reviewed_files"]) {
     assert.ok(prompt.includes(part), "Claude Code brief lacks " + part)
   }
@@ -341,6 +341,11 @@ in_app_browser
 --disable
 computer_use
 -o'
+if [[ $OSTYPE == msys* ]]; then
+  want="${want%-o}-c
+windows.sandbox=elevated
+-o"
+fi
 check_codex_args() {
   local actual
   actual=$(sed -n '1,/^-o$/p' "$work/args.codex")

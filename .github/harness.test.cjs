@@ -157,6 +157,7 @@ test('doctor reports missing features and sign-in without echoing secrets or rep
   assert.match(result.stderr,/push guard/i)
   assert.match(result.stderr,/Auto-merge.*unverified/)
   assert.match(result.stderr,/Claude Code.*missing/i)
+  assert.match(result.stderr,/Reviewer file access unverified.*read/i)
   assert.match(result.stderr,/unverified/i)
   assert.doesNotMatch(result.stderr,/SECRET/)
   assert.equal(fs.readFileSync(settings,'utf8'),JSON.stringify(cfg))

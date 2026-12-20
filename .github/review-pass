@@ -145,16 +145,37 @@ function selection(pass, axis) {
   return pass.reviewers[axis.toLowerCase()]
 }
 
+// The coordinator verifies the interruption. Charge recovery before dispatch.
+function start(pass, axis, launch) {
+  const file = path.join(pass.dir, axis + '-start')
+  const cause = process.env.REVIEW_RECOVERY
+  if (!cause) return write(file, launch)
+  clean()
+  const original = read(file)
+  requireThat(!pass.standalone && cause === (axis === 'bug' ? 'read-failure' : 'interrupted') &&
+    !fs.existsSync(path.join(pass.dir, axis + '-reply')) &&
+    !(axis === 'Combined' && fs.existsSync(path.join(pass.dir, 'combined'))),
+    'expected an interrupted Finish assignment without a reply.')
+  if (axis === 'bug') {
+    const result = read(path.join(pass.dir, 'bug'))
+    requireThat(result.id === pass.id && result.range === pass.range &&
+      result.status === 'incomplete' && !result.plain && result.findings.length === 0 &&
+      text(result.summary), 'expected a documented incomplete Bug read without findings.')
+  } else if (!launch.native) launch.reviewer = original.reviewer
+  requireThat(JSON.stringify(original) === JSON.stringify(launch), 'changed review assignment.')
+  write(path.join(pass.dir, axis + '-recovery'), {cause, launch})
+}
+
 function claim(pass, axis, native = false) {
   const choice = selection(pass, axis)
   requireThat(Boolean(choice.model) !== native && axis !== 'Bug' && !fs.existsSync(path.join(pass.dir, 'evidence')),
     'use the native session or separate Bug command.')
   if (native) {
-    write(path.join(pass.dir, axis + '-start'), {id:pass.id, range:pass.range, axis, native})
+    start(pass, axis, {id:pass.id, range:pass.range, axis, native})
     return
   }
   const reviewer = choice.provider + '-' + randomBytes(16).toString('hex')
-  write(path.join(pass.dir, axis + '-start'), {id:pass.id, range:pass.range, axis, reviewer, choice})
+  start(pass, axis, {id:pass.id, range:pass.range, axis, reviewer, choice})
   console.log([choice.provider, choice.model, choice.effort ?? '-', pass.base, pass.head].join(' '))
 }
 
@@ -183,7 +204,7 @@ function launchBug(id, head, base, provider, model, effort) {
     schedule(pass).separate.includes('Bug') && !fs.existsSync(path.join(pass.dir, 'evidence')), 'wrong Bug assignment.')
   model = choice.model ?? model
   effort = choice.effort ?? effort
-  write(path.join(pass.dir, 'bug-start'), {id, head, base, provider, model, effort})
+  start(pass, 'bug', {id, head, base, provider, model, effort})
   return [id, model, effort].join(' ').trim()
 }
 
@@ -193,11 +214,15 @@ function bugLaunch(pass) {
     launch.head === pass.head && launch.base === pass.base, 'invalid Bug launch.')
 }
 
+function bugReceipt(pass) {
+  return path.join(pass.dir, fs.existsSync(path.join(pass.dir, 'bug-recovery')) ? 'bug-reply' : 'bug')
+}
+
 exports.recordBug = function (id, provider, reviewer, review) {
   const pass = reservation(id)
   bugLaunch(pass)
   requireThat(provider === pass.reviewers.bug.provider, 'wrong provider.')
-  write(path.join(pass.dir, 'bug'), {id, range: pass.range, reviewer, axis: 'Bug',
+  write(bugReceipt(pass), {id, range: pass.range, reviewer, axis: 'Bug',
     status: review.status, summary: review.reason, findings: review.findings, plain: review.plain === true})
 }
 
@@ -303,7 +328,7 @@ function collect(pass, {proof, reports}) {
   for (const axis of separate) {
     if (axis === 'Bug' && fs.existsSync(path.join(pass.dir, 'bug-start'))) {
       bugLaunch(pass)
-      bug = read(path.join(pass.dir, 'bug'))
+      bug = read(bugReceipt(pass))
       if (bug.status === 'incomplete') {
         identify(pass, bug, axis)
         const skip = take(axis)
@@ -647,8 +672,8 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved) {
 function run([command, ...args]) {
   if (command === 'begin' && args.length <= 8) return console.log(begin(...args))
   if (command === 'assignments' && args.length === 1) {
-    const {range, level, reviewers} = reservation(args[0])
-    return console.log(JSON.stringify({range, level, reviewers}))
+    const {range, level, reviewers, author} = reservation(args[0])
+    return console.log(JSON.stringify({range, level, reviewers, author}))
   }
   if (command === 'native' && args.length === 2) return claim(reservation(args[0]), args[1], true)
   if (command === 'claim' && args.length === 2) return claim(reservation(args[0]), args[1])
