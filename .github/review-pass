@@ -125,8 +125,8 @@ function reservation(id, head, checking = false) {
     requireThat(JSON.stringify(original) === JSON.stringify(pass), 'issue reservation mismatch.')
   }
   requireThat(read(path.join(common, 'review-head-' + pass.head)).id === id, 'missing original reservation.')
-  // During CI the reviewed commit remains fixed even if another PR lands.
-  const trackingDev = checking && pass.ref === 'origin/dev'
+  // Finish pins the reviewed range and verifies the live dev tip at each handoff.
+  const trackingDev = (checking || !pass.standalone) && pass.ref === 'origin/dev'
   const start = pin(head ?? pass.head, pass.base, trackingDev ? pass.base : pass.ref)
   requireThat(pass.range === start + '..' + pass.head, 'different merge base.')
   return {...pass, common, dir}
@@ -391,7 +391,7 @@ function current(id, head, checking = false) {
   const remote = git('ls-remote', '--exit-code', 'origin', ref)
   const [tip, name] = remote.split('\t')
   requireThat(name === ref, 'remote base changed.')
-  if (checking && pass.ref === 'origin/dev') verifyDevTip(pass, head, tip)
+  if (pass.ref === 'origin/dev') verifyDevTip(pass, head ?? pass.head, tip)
   else requireThat(tip === pass.base, 'remote base changed.')
   clean()
   return pass
@@ -438,8 +438,46 @@ function runTest(id, stage, ...command) {
   write(record, {id, head, stage, command, status: run.status})
 }
 
-function runs(pass, red, green, files) {
+// A test-only follow-up must reproduce the failure on the original red tree.
+// The operator supplies the same command again. Never execute stored arguments.
+function fixture(id, reason, ...command) {
+  const final = git('rev-parse', 'HEAD')
+  const pass = current(id, final)
+  const green = git('rev-parse', 'HEAD^')
+  const red = git('rev-parse', 'HEAD^^')
+  const step = read(path.join(pass.dir, 'next-' + red))
+  const before = read(path.join(pass.dir, 'run-' + red))
+  const files = git(...diff, '--name-only', '-z', green, final).split('\0').filter(Boolean)
+  const tests = loadPlan(pass).fixes.flatMap(fix => fix.tests)
+  requireThat(text(reason) && git('rev-list','--parents','-1',final) === final + ' ' + green &&
+    git('log','-1','--format=%s',final).endsWith('(#' + pass.issue + ')') &&
+    step.head === green && step.id === id && step.stage === 'green' && before.stage === 'red' &&
+    JSON.stringify(step.command) === JSON.stringify(command) &&
+    JSON.stringify(before.command) === JSON.stringify(command) &&
+    !fs.existsSync(path.join(pass.dir, 'run-' + green)) && !fs.existsSync(path.join(pass.dir,'attempt')) &&
+    files.length && files.every(name => tests.includes(name) && command.includes(name) &&
+      [green,final].every(commit => git('ls-tree',commit,'--',name).startsWith('100644 blob '))),
+    'expected one fixture-only correction to a failed green run.')
+  write(path.join(pass.dir,'fixture'), {id, final, green, red, reason})
+  write(path.join(pass.common,'review-head-' + final), {id, head:final})
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'regression-'))
+  try {
+    git('worktree','add','--quiet','--detach',temp,red)
+    git('-C',temp,'--literal-pathspecs','restore','--source='+final,'--',...files)
+    for (const [cwd, expected] of [[temp,1],[process.cwd(),0]]) {
+      const run = spawnSync(bash,['-c','exec "$@"','regression',...command],{cwd,stdio:'inherit'})
+      requireThat(run.status === expected, 'fixture replay failed.')
+    }
+  } finally {
+    git('worktree','remove','--force',temp)
+  }
+  current(id,final)
+  write(path.join(pass.dir,'replayed'), {id,final,green,red,command})
+}
+
+function runs(pass, red, green, files, replay) {
   function checked(head, stage, status) {
+    if (replay && head === replay.green && red === replay.red && stage === 'green') return replay.command
     const file = path.join(pass.dir, 'run-' + head)
     requireThat(fs.existsSync(file), 'missing regression run for ' + head)
     const run = read(file)
@@ -490,6 +528,13 @@ function locations(head, previous, commit, file, fixes, regression) {
 }
 
 function history(pass, final, fixes) {
+  const fixtureFile = path.join(pass.dir,'fixture')
+  let replay
+  if (fs.existsSync(fixtureFile)) {
+    replay = read(path.join(pass.dir,'replayed'))
+    requireThat(replay.id === pass.id && replay.final === final, 'fixture head changed.')
+    final = replay.green
+  }
   const source = new Set(fixes.map(fix => fix.file))
   const tests = new Set(fixes.flatMap(fix => fix.tests))
   const covered = new Set()
@@ -529,7 +574,10 @@ function history(pass, final, fixes) {
           location = location ? {
             file: location.file, line: Math.max(location.line, fix.line), end: Math.min(location.end, fix.end)
           } : fix
-          requireThat(location.file === fix.file && location.line <= location.end,
+          const mirror = location.file.startsWith('.agents/skills/') &&
+            fix.file === location.file.replace('.agents/', '.claude/') &&
+            [previous,commit].every(ref => git('rev-parse',ref + ':' + location.file) === git('rev-parse',ref + ':' + fix.file))
+          requireThat((location.file === fix.file || mirror) && location.line <= location.end,
             'distinct repairs require separate regression commits.')
           for (const test of fix.tests) required.add(test)
           covered.add(fix.key)
@@ -544,15 +592,26 @@ function history(pass, final, fixes) {
   }
   requireThat(!regression, 'unfinished test-first cycle.')
   for (const fix of fixes) requireThat(covered.has(fix.key), 'unresolved ' + fix.key)
-  for (const pair of pairs) runs(pass, pair.red, pair.green, pair.files)
+  for (const pair of pairs) runs(pass, pair.red, pair.green, pair.files, replay)
 }
 
-function seal(id, final, proof) {
+function verifyAgain(id, reason) {
+  const final = git('rev-parse','HEAD')
+  const pass = current(id,final)
+  const prior = read(path.join(pass.dir,'attempt'))
+  requireThat(text(reason) && prior.id === id && prior.final === final &&
+    !fs.existsSync(path.join(pass.dir,'tested')), 'expected the same unverified submission.')
+  write(path.join(pass.dir,'verification'), {id,final,reason})
+  seal(id, final, prior.proof, prior)
+}
+
+function seal(id, final, proof, prior) {
   const pass = current(id, final)
   const plan = loadPlan(pass)
   requireThat(plan.fixes.length && final !== pass.head, 'no repair to submit.')
   const attempt = {id, final, plan, proof}
-  write(path.join(pass.dir, 'attempt'), attempt)
+  if (prior) requireThat(JSON.stringify(attempt) === JSON.stringify(prior), 'changed submission.')
+  else write(path.join(pass.dir, 'attempt'), attempt)
   requireThat(text(proof.regression) && text(proof.integration) &&
     Object.keys(proof.resolved).length === plan.fixes.length && plan.fixes.every(fix => text(proof.resolved[fix.key])),
     'missing regression, integration or resolution evidence.')
@@ -565,9 +624,41 @@ function seal(id, final, proof) {
   write(path.join(pass.dir, 'tested'), attempt)
 }
 
+// A mixed-file rejection can be resolved by dropping optional documentation.
+// No new text or code is admitted, and the old CI record remains spent.
+function correctCI(id, pr, {reason, failed}) {
+  const final = git('rev-parse','HEAD')
+  const pass = current(id,final)
+  const initial = read(path.join(pass.dir,'initial'))
+  requireThat(initial.id === id && initial.pr === pr && initial.final === pass.head &&
+    !loadPlan(pass).fixes.length && !fs.existsSync(path.join(pass.dir,'checks')) &&
+    text(reason) && Array.isArray(failed) && failed.includes(initial.final) &&
+    failed.every(sha => /^[a-f0-9]{40}$/.test(sha)) && new Set(failed).size < 3,
+    'need the original failed PR and complete failed revision history.')
+  requireThat(git('rev-list','--parents','-1',final) === final + ' ' + initial.final &&
+    git('log','-1','--format=%s',final).endsWith('(#' + pass.issue + ')') &&
+    git(...diff,'--name-only',initial.final,final) === 'README.md' &&
+    !git(...diff,'--name-only',pass.base,final,'--','README.md') &&
+    git(...diff,'--name-only',pass.base,final), 'expected withdrawal of optional README changes only.')
+  const live = snapshot(pass,pr,initial.final)
+  const jobs = live.statusCheckRollup.filter(job => job.conclusion !== 'SUCCESS')
+  requireThat(jobs.length === 1 && jobs[0].status === 'COMPLETED' && jobs[0].conclusion === 'FAILURE' &&
+    jobs[0].workflowName === 'Harness' && jobs[0].name === 'Harness', 'expected only a Harness failure.')
+  passed(live.statusCheckRollup,'Check')
+  write(path.join(pass.common,'review-head-' + final), {id,head:final})
+  write(path.join(pass.dir,'correction'), {id,pr,final,reason,failed})
+}
+
 function publication(id, checking = false) {
   const final = git('rev-parse', 'HEAD')
   const pass = current(id, final, checking)
+  const corrected = path.join(pass.dir,'correction')
+  if (fs.existsSync(corrected)) {
+    const saved = read(corrected)
+    requireThat(saved.id === id && saved.final === final && !loadPlan(pass).fixes.length &&
+      (checking || !fs.existsSync(path.join(pass.dir,'corrected-initial'))), 'different or spent correction.')
+    return {reviewed:pass.range, final}
+  }
   requireThat(checking || !fs.existsSync(path.join(pass.dir, 'initial')), 'already submitted to CI.')
   const plan = loadPlan(pass)
   if (plan.fixes.length) {
@@ -658,7 +749,9 @@ function checkPR(id, pr, work) {
   const pass = reservation(id, final, true)
   const results = path.join(pass.dir, 'checks')
   const first = fs.existsSync(results) && read(results)
-  const phase = first ? 'edited' : 'initial'
+  const corrected = path.join(pass.dir,'correction')
+  if (fs.existsSync(corrected)) requireThat(read(corrected).pr === pr, 'different PR.')
+  const phase = first ? 'edited' : fs.existsSync(corrected) ? 'corrected-initial' : 'initial'
   write(path.join(pass.dir, phase), {id, pr, final})
   if (first) requireThat(first.id === id && first.pr === pr && first.final === final, 'different PR.')
   requireThat(publication(id, true).final === final, 'head changed before CI.')
@@ -706,6 +799,9 @@ function run([command, ...args]) {
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
   if (command === 'plan' && args.length === 1) return plan(current(args[0]), input())
   if (command === 'publish' && args.length === 1) return console.log(JSON.stringify(publication(args[0])))
+  if (command === 'correct-ci' && args.length === 2) return correctCI(...args,input())
+  if (command === 'verify' && args.length === 2) return verifyAgain(...args)
+  if (command === 'fixture') return fixture(...args)
   if (command === 'test') return runTest(...args)
   if (command === 'seal' && args.length === 2) return seal(args[0], args[1], input())
   if (command === 'ci' && args.length === 3) return checkPR(...args)

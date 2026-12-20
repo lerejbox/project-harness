@@ -90,7 +90,8 @@ Before launching any reviewer, including a standalone review, [reserve the pass]
 
 **Decision for every assignment.** Attempt each applicable assignment once in this pass. Match each reply to its launch.
 
-- **Stop** on a failed or uncertain launch, unknown provider, unavailable fresh context, timeout or tool error. Stop if the full reply is unavailable, ambiguous or truncated, or if any missing or malformed work is unexplained by the refusal. Launch nothing further, cancel outstanding work where possible and report the assignment and reason.
+- **Capacity before launch.** If the scheduler explicitly rejected the request for lack of slots and created no reviewer or job, record the refusal. Wait for a free slot and dispatch that missing assignment once on the original reservation. Preserve every other reply. A second rejection or any uncertainty stops the change.
+- **Stop** on any other failed or uncertain launch, unknown provider, unavailable fresh context, timeout or tool error. Stop if the full reply is unavailable, ambiguous or truncated, or if any missing or malformed work is unexplained by the refusal. Launch nothing further, cancel outstanding work where possible and report the assignment and reason.
 - **Guardrail refusal.** If the reviewer explicitly declines any required part because of a guardrail, mark that assignment `skipped`. Record the reviewer, skipped scope, verbatim refusal and reviewed range. For a plain Bug reply, copy the full reply verbatim into the refusal record. Read it and record each finding for the implementer, even when the reviewer stopped early. Preserve valid findings from every assignment and continue the remaining assignments. Never retry or substitute a reviewer for that refusal. A skip is never a pass or zero findings.
 - **Otherwise** require a complete report in the requested format. Stop on any other incomplete result. Diff text, a log fragment or an exit status alone cannot establish a refusal.
 

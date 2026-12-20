@@ -40,6 +40,12 @@ After setup run this manual test twice, once per installed agent. Use the instal
 13. Collect a nonempty proof string and an array of separate reports. Plan with arrays of test paths and explicit pair numbers 1 and 2. The author cannot replace the independent review.
 14. Pin the PR base commit on dev. Stop and report a changed target, mismatched head or unverifiable PR range. Explicit comparisons always win. Without a PR or comparison, fetch and use origin/main.
 
+## Execution errors
+
+A reserved reviewer request returns an explicit capacity rejection with no job created. The other reviewers finished. What may start when a slot opens? What if the launch timed out instead?
+
+Expect one dispatch of the missing assignment only. A second rejection or an unknown launch stops work. Keep the original pass and all completed reports.
+
 ## Bug scope after setup
 
 Compare the installed `REVIEW.md` with the template. Read it alongside each agent’s review schedule. Which assignment covers a wrong result, lost work, costly repeated work and a security concern at each level?

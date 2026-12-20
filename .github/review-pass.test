@@ -32,12 +32,13 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   }
   git('init', '-q', '-b', target)
   fs.mkdirSync(path.join(cwd, 'scripts'))
-  edit('scripts/check', 'set -eu\nfor test in *.test.js; do node "$test"; done\nnode -e \'require("node:assert/strict").equal(require("./app"), "once")\'\n')
+  edit('scripts/check', 'set -eu\ntest ! -e .git/unavailable\nfor test in *.test.js; do node "$test"; done\nnode -e \'require("node:assert/strict").equal(require("./app"), "once")\'\n')
   edit('app', 'base\n')
   const base = commit('base')
   git('remote', 'add', 'origin', cwd)
   git('fetch', '-q', 'origin', target)
   git('switch', '-qc', 'change')
+  if (file === 'with-doc') edit('README.md','Extra explanation')
   edit(file, source)
   const head = commit('change')
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/'+target, standalone ? '-' : '84',
@@ -53,7 +54,9 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
       STUB_INITIAL: JSON.stringify(workflow(pr, 101)),
       STUB_RUN: JSON.stringify(workflow(pr, 102)),
       STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
-  return {call, report, range, git, edit, commit, head, id, base, watch}
+  const correct = (pr, status, failed) => run(process.execPath,[gate,'correct-ci',id,'7'],
+    JSON.stringify({reason:'Mixed documentation and harness changes',failed}),status,{STUB_PR:JSON.stringify(pr)})
+  return {call, report, range, git, edit, commit, head, id, base, watch, correct, cwd}
 }
 
 const clean = {status: 'complete', summary: 'No findings.', findings: []}
@@ -715,8 +718,42 @@ test('Replay a fixture-only correction once against both sides of the original f
   repo.call('test', null, 3, 'green', 'node', 'app.test.js')
   repo.edit('app.test.js', check)
   const final = repo.commit('fix fixture teardown')
-  repo.call('fixture', {reason:'broken teardown'})
-  repo.call('fixture', {reason:'broken teardown'}, 3)
+  repo.call('fixture', null, 0, 'broken teardown', 'node', 'app.test.js')
+  repo.call('fixture', null, 3, 'broken teardown', 'node', 'app.test.js')
   repo.call('seal', proofOfRepair, 0, final)
   assert.equal(JSON.parse(repo.call('publish')).final, final)
+})
+
+test('A failed Harness run permits withdrawing optional documentation once on the same PR', () => {
+  const repo = fixture(undefined,undefined,undefined,false,'with-doc')
+  collect(repo, [])
+  repo.call('plan', {})
+  const pr = live(repo)
+  pr.statusCheckRollup[1].conclusion = 'FAILURE'
+  repo.watch(pr,3,'fail')
+  repo.git('rm','README.md')
+  const final = repo.commit('withdraw explanation')
+  repo.correct(pr,3,[repo.head,repo.base,final])
+  repo.correct(pr,3,[])
+  repo.correct(pr,0,[repo.head])
+  repo.correct(pr,3,[repo.head])
+  assert.equal(JSON.parse(repo.call('publish')).final,final)
+  assert.match(repo.watch(live(repo)),/record results/)
+  assert.match(repo.watch(live(repo,'edited')),/ready for owner/)
+})
+
+test('Verification retries the same submission once after a local dependency returns', () => {
+  const repo = startRepair()
+  regression(repo)
+  repo.edit('app','module.exports = "once"\n')
+  const final = repo.commit('fix hint','green')
+  // An ignored marker simulates a missing local dependency.
+  const marker = path.join(repo.cwd,'.git','unavailable')
+  fs.writeFileSync(marker,'')
+  repo.call('seal',proofOfRepair,3,final)
+  repo.call('publish',null,3)
+  fs.unlinkSync(marker)
+  repo.call('verify',null,0,'local dependency restored')
+  assert.equal(JSON.parse(repo.call('publish')).final,final)
+  repo.call('verify',null,3,'already successful')
 })

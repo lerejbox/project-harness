@@ -7,7 +7,7 @@ Implement the issue the user's request is about. Fetch it and state its title be
 
 Work on a branch for the issue, never on the default branch. Before building, add the Finish steps to your task list.
 
-**Coordinating multiple authorized issues.** Track each issue separately. A mandatory stop ends work on that change and blocks its dependents. Keep independent issues moving. A review waiting only for capacity before reservation, with no failed launch, stays queued for its first attempt. Never requeue a stopped review.
+**Coordinating multiple authorized issues.** Track each issue separately. A mandatory stop ends work on that change and blocks its dependents. Keep independent issues moving. Keep assignments waiting for capacity queued under the [launch rules](../standards-review/SKILL.md#4-run-the-independent-reviews). Never requeue a stopped review.
 
 When a slot opens, a worker finishes or a dependency clears, start the next ready work that fits. Check the whole queue again before handoff. Continue any ready work within scope and capacity. For each remaining issue, report its saved state and active owner or blocker.
 
@@ -31,7 +31,9 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
 **Before reservation**, if a local test exposes a reproducible regression in this change, return to Build. After fixing it start Finish at step 1 with a fresh range, impact assessment and local checks.
 
-**Blocked path.** Otherwise stop on any failed step, uncertain coverage, required work outside the plan or any required finding left after the submission. Apply the [strict stop](../standards-review/SKILL.md#4-run-the-independent-reviews) to this change, including prior CI and review stops. Keep unpublished edits local and keep or convert an existing PR to draft. Report-only findings alone permit delivery.
+**Execution errors.** Before declaring a stop, check [bounded corrections](../../../docs/agents/review-pass.md#bounded-corrections). Keep the same pass, branch, grouped repair and PR. Never repeat an AI review.
+
+**Blocked path.** Outside those cases stop on any failed step, uncertain coverage, required work outside the plan or any required finding left after the submission. Apply the [strict stop](../standards-review/SKILL.md#4-run-the-independent-reviews) to this change, including prior CI and review stops. Keep unpublished edits local and keep or convert an existing PR to draft. Report-only findings alone permit delivery.
 
 1. Record the intended PR base branch as `<base>`. Use the development base from AGENTS.md unless the PR targets a parent branch. Pass the base explicitly when opening the PR. Run `git fetch origin` and merge `origin/<base>` into the issue's branch, keeping what both sides need. Rerun the affected tests.
    For installed projects with `.github/harness-choices`, start [independent door review](../../../docs/agents/door-review.md) and verify its decision before handoff.
@@ -49,4 +51,4 @@ Before writing the text in a harness file (`.github/harness-paths`), follow `.ag
 
    For an unchanged, cleared head in a wizard installation, follow the [final handoff](../../../docs/agents/door-review.md#final-handoff). Otherwise leave merging to the user.
 
-   On failure or uncertainty at either check, including cancellation, timeout, missing results or a failed start, take the blocked path. Include output, run links, attempted fixes and unknowns. Count distinct failed commit SHAs across this PR, including the current one and counting reruns once. The third failed revision, an uncertain count or watcher exit 3 independently stops work. Remaining CI attempts never grant a repair or another pass.
+   For a confirmed failure check bounded corrections first. Otherwise on failure or uncertainty at either check, including cancellation, timeout, missing results or a failed start, take the blocked path. Include output, run links, attempted fixes and unknowns. Count distinct failed commit SHAs across this PR, including the current one and counting reruns once. The third failed revision, an uncertain count or an unexplained watcher exit 3 independently stops work. Remaining CI attempts never grant a repair or another pass.

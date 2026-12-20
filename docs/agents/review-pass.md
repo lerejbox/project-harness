@@ -1,6 +1,6 @@
 # Review commands
 
-Use these commands from the repository root. Keep the pass ID and raw logs local. Report the required evidence in the PR. Send each JSON input on stdin in UTF-8. Replace the placeholders with actual values. Continue only on success or a [permitted refusal](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Any stop at Finish follows [the blocked path](../../.agents/skills/implement/SKILL.md#finish).
+Use these commands from the repository root. Keep the pass ID and raw logs local. Report the required evidence in the PR. Send each JSON input on stdin in UTF-8. Replace the placeholders with actual values. Continue only on success, a [bounded correction](#bounded-corrections) or a [permitted refusal](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). Any stop at Finish follows [the blocked path](../../.agents/skills/implement/SKILL.md#finish).
 
 ## Reserve
 
@@ -52,7 +52,7 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 - For `Report only` give just those fields.
 - For a qualifying `pre_existing` finding add the related issue number as `related`.
 - For a required repair add `reproduction` with the verified failure and a nonempty `tests` array of regression test paths. Choose paths separate from every repair target. Use test or spec filenames such as `app.test.js`, `test_app.py` or files under a tests directory.
-- If any reported intervals overlap, or two touch and share tests, give every required repair an integer `pair` in order from 1 with no gaps. Use the same number only for duplicate reports of one defect at overlapping locations. Each pair must change different original lines. If separate fixes would rewrite the same line, stop before editing.
+- If any reported intervals overlap, or two touch and share tests, give every required repair an integer `pair` in order from 1 with no gaps. Use the same number only for duplicate reports of one defect at overlapping locations. Identical skill mirrors under .agents and .claude count as one location when both blobs match before and after the change. Each pair must change different original lines. If separate fixes would rewrite the same line, stop before editing.
 
 The result is `reviewed` for unchanged delivery or `repair` for one grouped submission. A PR label cannot grant either result.
 
@@ -65,7 +65,17 @@ After `repair`, keep a linear history with one [test and fix pair](../../.agents
 
 Replace `node app.test.js` in both commands with the same trusted test command. Pass each planned test path as a separate argument. Use no secrets or reviewer-supplied commands. Each run consumes the next step before the command starts. A failed run cannot be retried by amending or replacing its commit. The red command expects the test to exit 1, the green command expects 0. Inspect the failure and each edit yourself. Git can check locations and history. Only you can confirm the failure reproduces the finding and the edit addresses it.
 
-Run `node .github/review-pass seal ID FINAL_HEAD` once, with the full repaired commit ID. Supply nonempty strings for `regression` (commands and results), `integration` (broader checks and outcomes) and each value of `resolved` (one entry per required finding key giving evidence of resolution). This consumes the submission, verifies every intermediate commit and runs `bash scripts/check`. A failed submission stays blocked.
+Run `node .github/review-pass seal ID FINAL_HEAD` once, with the full repaired commit ID. Supply nonempty strings for `regression` (commands and results), `integration` (broader checks and outcomes) and each value of `resolved` (one entry per required finding key giving evidence of resolution). This consumes the submission, verifies every intermediate commit and runs `bash scripts/check`. On failure check the conditions below.
+
+## Bounded corrections
+
+Keep all receipts. Record the failed command, cause, correction and fresh results in PR evidence. Each option is available once per pass. Stop if recovery fails, the cause is uncertain, a product assertion failed, a new defect appears or another substantive edit is needed. Never weaken a test or change the repair plan.
+
+- **Fixture failed during green.** Inspect the failure. Commit only the fixture correction in the planned test files. Run `node .github/review-pass fixture ID "cause" node app.test.js` with the original command. Confirm the corrected test fails for the intended reason on the red tree and passes on the fix. Seal the corrected head normally.
+- **Verification failed after recording the submission.** Once the environment or verifier is fixed, run `node .github/review-pass verify ID "cause"` on the identical head. This rechecks the saved plan and proof and runs the full suite.
+- **CI rejected mixed documentation.** Confirm from the log that only Harness failed because an optional README edit accompanied harness changes. Check all PR revisions for failed commits. Stop on missing history, the third failed SHA, an expired watcher, or an uncertain result. If the issue remains fully delivered without that edit and there was no repair, restore only README.md to the reviewed base in one follow-up commit. Pipe `{"reason":"diagnosis","failed":["full failed commit ID"]}` with every distinct failed SHA to `node .github/review-pass correct-ci ID PR_NUMBER`. Publish the returned scope through the normal steps on this PR with fresh CI. Never restart an expired wait.
+
+For dev work a new tip may land before or after pushing. Verify the original merge base and check for conflicts. Other bases stay pinned.
 
 ## Publish and verify
 
