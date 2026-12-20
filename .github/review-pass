@@ -268,9 +268,8 @@ function combined(pass, report) {
 function schedule(pass) {
   if (pass.level === 'Comprehensive') return {separate: axes}
   const decision = read(path.join(pass.dir, 'combined'))
-  const separate = classify(pass, decision) === 'Lightweight' ? []
-    : axes.filter(axis => decision.sections[axis]?.status === 'complete')
-  return {decision, separate}
+  classify(pass, decision)
+  return {decision, separate: []}
 }
 
 function collect(pass, {proof, reports}) {

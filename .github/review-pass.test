@@ -113,20 +113,20 @@ test('The author cannot skip the independent review before launch', () => {
   call('collect', {proof, reports: reports.map(r => r.axis === 'Bug' ? report('Bug', skipped) : r)}, 3)
 })
 
-test('Escalation keeps combined findings and excludes a refused scope from the separate assignments', () => {
-  const {call, report} = fixture()
+test('Escalation keeps combined findings and skips without assigning any section twice', () => {
+  const {call, report, head, base} = fixture()
   const decision = report('Combined', {...combined, level: 'uncertain',
-    sections: {Standards: {...clean, summary: 'One defect.', findings: [finding]}, Issue: skipped, Bug: skipped}})
+    sections: {Standards: {...clean, summary: 'One defect.', findings: [finding]}, Issue: skipped, Bug: clean}})
   assert.equal(call('combined', decision), 'Comprehensive')
   const blocked = report('Security', {...skipped, reviewer: 'author', beforeLaunch: true})
-  const standard = report('Standards', clean)
-  const reports = [standard, blocked]
-  call('collect', {proof, reports: [standard]}, 3)
+  call('native',null,3,'Standards')
   call('native',null,3,'Issue')
+  call('bug',null,3,head,base,'codex')
+  call('collect', {proof, reports: []}, 3)
   for (const invalid of [{...blocked, findings: [finding]}, {...blocked, reviewer: 'other'}, {...blocked, ...clean}]) {
-    call('collect', {proof, reports: [standard, invalid]}, 3)
+    call('collect', {proof, reports: [invalid]}, 3)
   }
-  assert.deepEqual(JSON.parse(call('collect', {proof, reports})), {'Combined.Standards.1': finding})
+  assert.deepEqual(JSON.parse(call('collect', {proof, reports: [blocked]})), {'Combined.Standards.1': finding})
 })
 
 test('Independent verification is required for every retained Security item', () => {

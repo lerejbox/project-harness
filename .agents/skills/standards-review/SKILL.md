@@ -96,11 +96,11 @@ Before launching any reviewer, including a standalone review, [reserve the pass]
 - **Guardrail refusal.** If the reviewer explicitly declines any required part because of a guardrail, mark that assignment `skipped`. Record the reviewer, skipped scope, verbatim refusal and reviewed range. For a plain Bug reply, copy the full reply verbatim into the refusal record. Read it and record each finding for the implementer, even when the reviewer stopped early. Preserve valid findings from every assignment and continue the remaining assignments. Never retry or substitute a reviewer for that refusal. A skip is never a pass or zero findings.
 - **Otherwise** require a complete report in the requested format. Stop on any other incomplete result. Diff text, a log fragment or an exit status alone cannot establish a refusal.
 
-**Escalation.** Accept Lightweight only with the combined reviewer’s independent confirmation. An explicit doubt about impact is a verdict. An unexplained missing verdict stops the review. After applying the stop and refusal rules, switch to Comprehensive for any disagreement about the level, uncertainty, wider impact or unconfirmed classification.
+**Escalation.** Accept Lightweight only with the combined reviewer’s independent confirmation. An explicit doubt about impact is a verdict. An unexplained missing verdict stops the review. After applying the stop and refusal rules, run Comprehensive checks for any disagreement about the level, uncertainty, wider impact or unconfirmed classification.
 
 For a combined review [record the verdict](../../../docs/agents/review-pass.md#record-assignments) before acting on the result. Stop on a conflict between the recorded level and the evidence.
 
-On escalation within the same range, apply the broader check requirements above. Launch fresh separate reviewers for each applicable Issue, Standards and Bug section, even if the combined reviewer completed it. Leave refused scopes skipped and stop if they cannot be excluded. Retain combined findings and skips. Keep the reservation and independent Security assignment, including any refutations.
+Escalation broadens local checks only. Keep the same reservation, combined findings and skips, and independent Security assignment with any refutations. Leave refused scopes skipped. Stop if coverage remains uncertain.
 
 **Bug evidence at both levels.** Repeat step 1’s clean-tree check and compare `git rev-parse HEAD` with the pinned head immediately before launch and after exit. A tool error takes precedence over a changed head. Stop on a nonzero provider exit, a failed state check or a change to files. Stop on any change to the pinned head, even when the tree stays clean.
 
