@@ -242,9 +242,10 @@ try {
       run(command, expected, text, event)
     }
     assert.match(run(command, 'blocked', 'git push origin :'), /matching push destination/)
-    const message = run(command, 'blocked', "gh issue create --body-file - <<'BODY'\n<summary>Details</summary>\nBODY")
+    const message = run(command, 'blocked', "gh issue create --body-file - <<'BODY'\n</summary>\nBODY")
     assert.match(message, /file tool.*--body-file/)
     assert.doesNotMatch(message, /owner/i)
+    assert.match(run(command, 'blocked', 'printf hello >\nprintf world'), /Check the redirection target.*For a GitHub issue or PR body/)
     run(command, 'blocked', 'git -C ../other push origin trunk')
     run(command, 'allowed', 'git -C ../other push origin HEAD')
     // A tool may target a different repo. Its files must never supply the session hook.

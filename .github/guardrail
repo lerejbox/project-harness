@@ -10,7 +10,7 @@ const start = path.resolve(cwd || process.cwd(), input.workdir || '.')
 
 function block(reason) {
   const advice = reason === 'missing redirection target' && command.includes('\n')
-    ? 'For multiline text, use your file tool to write the body to a file and pass it with --body-file.'
+    ? 'Check the redirection target. For a GitHub issue or PR body, use your file tool to write the text to a file and pass it with --body-file.'
     : 'Ask the owner to handle this change.'
   console.error('Blocked by the project guardrail: ' + reason + '. ' + advice)
   process.exit(2)
