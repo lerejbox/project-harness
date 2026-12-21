@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Approve the current dev commit, run integration CI on one PR, merge and tag the release."
+description: "Approve the current dev commit, run integration CI on one PR, merge, tag and publish a GitHub Release."
 disable-model-invocation: true
 ---
 
@@ -25,4 +25,10 @@ Only a human invoking this skill authorizes promotion. This includes harness cha
 1. Re-read GitHub's merged PR. Verify repository, branches, version, nonempty final Summary, Source matching the merged head and successful checks for that revision. Compare against the approved revision and notes when available. On resume verify the summary against the merged changes. Stop on discrepancies.
 2. Fetch origin and verify the PR's `mergeCommit.oid` belongs to `origin/main` and its second parent is the approved dev commit. Use that exact merge even if main advanced. Save only the final Summary as UTF-8 Markdown for the annotation.
 3. Check local and remote tags again. Never move or replace a tag. Reuse an annotated tag only when the target and annotation match. If absent locally and remotely, run `git tag -a --cleanup=verbatim -F <file> <version> <merge-sha>`. Push only a missing remote tag with `git push origin refs/tags/<version>`.
-4. Verify the remote annotation and peeled commit. Report the PR, tag and commit or the exact partial result and resume command.
+4. Verify the remote annotation and peeled commit. Continue to publication even when reusing a tag.
+
+## Publish the GitHub Release
+
+1. Check for this exact tag, including drafts, with `gh api --paginate repos/OWNER/REPO/releases`. Require a complete, successful lookup. If a release exists, skip creation. Never edit or replace an existing release.
+2. Only if absent, use the same Summary file as the annotation. Run `gh release create <version> --repo OWNER/REPO --verify-tag --title "REPO <version>" --notes-file <file>`. Append `--latest=false` when a newer stable version is already published (compare major, minor and patch numerically). If the command fails or the response is lost, recheck GitHub before deciding what succeeded.
+3. Read `gh release view <version> --repo OWNER/REPO --json tagName,body,isDraft,isPrerelease,url`. Require the exact tag, matching notes (ignore line endings and a final newline), a published release and both flags false. Recheck the remote tag against the verified merge and annotation. Report the release URL, PR, tag and commit. On conflict, failure or uncertainty, stop with the verified partial result and merged PR resume command.
