@@ -131,25 +131,10 @@ claude_review() {
   run_limited claude -p "$brief" --permission-mode default --strict-mcp-config \
     --no-session-persistence --tools Read,Glob,Grep --output-format json "$@"
   last_message=$raw
-  if [ -n "$model" ]; then
-    node -e '
-      const [checks, model, effort, axis] = process.argv.slice(1)
-      const output = require(checks + "/review-json")(require("node:fs").readFileSync(0))
-      const used = Object.keys(output.modelUsage ?? {})
-      const alias = ["opus","sonnet","haiku","fable"].includes(model)
-      if (output.type !== "result" || output.subtype !== "success" || output.is_error !== false ||
-          Object.hasOwn(output, "local_command") || used.length !== 1 ||
-          !(used[0] === model || alias && used[0].startsWith("claude-" + model + "-")) ||
-          (output.model != null && output.model !== used[0]) ||
-          (output.effort ?? "") !== (effort === "-" ? "" : effort)) process.exit(1)
-      if (axis !== "Bug") {
-        if (typeof output.result !== "string" || !output.result.trim()) process.exit(1)
-        process.stdout.write(output.result)
-      }
-    ' "$checks" "$model" "$effort" "$axis" < "$raw" > "$work/answer" 2>/dev/null ||
-      stop "could not verify Claude Code result, model and effort. Check client support and access."
-    if [ "$axis" != Bug ]; then last_message=$work/answer; fi
-    reviewer="$reviewer ($model, ${effort:-default})"
+  if [ "$axis" != Bug ]; then
+    node "$checks/review-declaration" "$raw" "$reviewer" "" "$agent" "$pass" "$model" "$effort" "$axis" > "$work/answer" ||
+      stop "Claude Code reply rejected."
+    last_message=$work/answer
   fi
 }
 
@@ -265,8 +250,7 @@ after=$(state) || stop "could not verify the working tree."
 [ "$after" = "$before" ] || stop "the review changed files or HEAD. See git status."
 if [ ! -s "$last_message" ]; then
   if [ -s "$raw" ]; then
-    cat "$raw" >&2
-    stop "format error. Missing final answer file."
+    stop "format error. Missing final answer file. Received $(wc -c < "$raw") bytes on stdout."
   fi
   stop "format error. The review returned nothing."
 fi
@@ -274,5 +258,5 @@ if [ "$axis" != Bug ]; then
   node "$checks/review-pass" save "$pass" "$axis" < "$last_message" || exit $?
   exit 0
 fi
-node "$checks/review-declaration" "$last_message" "$reviewer" "$work/paths" "$agent" "$pass" ||
+node "$checks/review-declaration" "$last_message" "$reviewer" "$work/paths" "$agent" "$pass" "$model" "$effort" "$axis" ||
   stop "review declaration rejected."

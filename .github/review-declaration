@@ -1,6 +1,7 @@
 const { readFileSync } = require('node:fs')
 const schema = require('./review-declaration.json')
-const [source, reviewer, paths, agent, pass] = process.argv.slice(2)
+const [source, client, paths, agent, pass, model, effort, axis = 'Bug'] = process.argv.slice(2)
+let reviewer = client
 const raw = readFileSync(source)
 
 const {recordBug} = require('./review-pass')
@@ -14,10 +15,34 @@ function undeclared(answer) {
 
 function reject(message) {
   console.error('Reviewer: ' + reviewer)
-  console.error('bug-review: ' + message)
-  process.stderr.write(raw)
-  console.error()
+  console.error('bug-review: ' + message + ' (' + raw.length + ' bytes)')
   process.exitCode = 1
+}
+
+// Return only fixed diagnostics. Even model names and stop reasons are provider input.
+function claudeFailure(output) {
+  if (output?.type !== 'result') return 'expected type=result.'
+  if (output.subtype !== 'success') return 'failed result. Expected subtype=success.'
+  if (output.is_error !== false) return 'failed result. Expected is_error=false.'
+  if (Object.hasOwn(output, 'local_command')) return 'local_command cannot establish a review.'
+  const stop = output.stop_reason
+  if (stop != null && !['end_turn', 'tool_use'].includes(stop)) {
+    return ['max_tokens', 'refusal', 'pause_turn', 'model_context_window_exceeded'].includes(stop)
+      ? 'stop_reason=' + stop : 'unexpected stop_reason.'
+  }
+  if (!model) return
+  const used = Object.keys(output.modelUsage ?? {})
+  if (used.length !== 1) return 'expected one model in modelUsage, found ' + used.length + '.'
+  const alias = ['opus', 'sonnet', 'haiku', 'fable'].includes(model)
+  if (used[0] !== model && !(alias && used[0].startsWith('claude-' + model + '-')))
+    return 'model mismatch. Expected ' + model + ' in modelUsage.'
+  if (output.model != null && output.model !== used[0]) return 'model mismatch between model and modelUsage.'
+  const requested = effort === '-' ? '' : effort
+  const reported = Object.hasOwn(output, 'effort')
+  if (reported && output.effort !== requested) return 'effort mismatch. Expected ' + (requested || 'default') + '.'
+  const note = requested && !reported ? ' requested, not confirmed' : ''
+  reviewer += ' (' + model + ', ' + (requested || 'default') + note + ')'
+  if (axis !== 'Bug' && note) console.error('Reviewer: ' + reviewer)
 }
 
 // Both clients receive this schema. Check their replies independently of exit status.
@@ -44,8 +69,12 @@ function report() {
     return reject('format error. Expected a JSON declaration with unique keys.')
   }
   if (agent === 'claude') {
-    if (review?.type !== 'result' || review.is_error !== false || review.subtype !== 'success' ||
-        Object.hasOwn(review, 'local_command')) return reject('Claude Code returned a failed result.')
+    const failure = claudeFailure(review)
+    if (failure) return reject(failure)
+    if (axis !== 'Bug') {
+      if (typeof review.result !== 'string' || !review.result.trim()) return reject('missing result text.')
+      return process.stdout.write(review.result)
+    }
     if (!Object.hasOwn(review, 'structured_output')) undeclared(review.result)
     review = review.structured_output
   }
@@ -54,7 +83,8 @@ function report() {
   }
   if (review.status !== 'complete') {
     recordBug(pass, agent, reviewer, review)
-    return reject('incomplete review. ' + review.reason)
+    const count = review.findings.length
+    return reject('incomplete review. Saved ' + count + (count === 1 ? ' finding.' : ' findings.'))
   }
   const reviewed = new Set(review.reviewed_files)
   const changed = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(paths))

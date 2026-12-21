@@ -95,7 +95,8 @@ switch (STUB) {
 let output = review
 if (process.argv[2] === 'claude') {
   output = {type:'result', subtype:'success', is_error:false,
-    result:JSON.stringify(review), structured_output:review}
+    result:JSON.stringify(review), structured_output:review,
+    modelUsage:{'claude-sonnet-5-5':{}}, stop_reason:'tool_use'}
   if (STUB === 'nested') {
     output.metadata = {is_error:false}
     output.is_error = true
@@ -168,8 +169,8 @@ case "$STUB" in
   partial-refusal) echo "$PARTIAL_REPLY" > "$answer" ;;
   contradictory) printf 'Could not inspect diff.\n(none)\n' > "$answer" ;;
   empty) : > "$answer" ;;
-  stdout) echo 'Review stopped. No declaration was written.' ;;
-  cutoff) printf '%s' '{"status":"complete","reason":"Reviewed all","reviewed_files":["app.py"],"findings":[{"file":' > "$answer" ;;
+  stdout) echo 'secret-value' ;;
+  cutoff) printf '%s' '{"status":"complete","reason":"secret-value","reviewed_files":["app.py"],"findings":[{"file":' > "$answer" ;;
   edit) echo 'y = 2' >> app.py; printf '(none)\n' > "$answer" ;;
   error) echo '{"status":"incomplete","reason":"Output interrupted' > "$answer"; echo 'Error: Not logged in.' >&2; exit 1 ;;
   *) node - < "$REPLY" > "$answer" ;;
@@ -206,6 +207,7 @@ expect() {
   for agent in $agents; do [ "$agent" = none ] || path="$work/$agent:$path"; done
   out=$(cd "$repo" && PATH=$path STUB=$stub "$BASH" "$script" "$@" main 2>&1)
   status=$?
+  if [[ $want == nonzero && $out == *secret-value* ]]; then problem "leaked rejected output for $stub"; fi
   case "$want:$status" in 0:0 | nonzero:[1-9]*) ;; *) problem "with $agents installed and a $stub run, expected exit $want, got $status. Output: $out" ;; esac
   case "$out" in *"$text"*) ;; *) problem "with $agents installed and a $stub run, the output lacks \"$text\". Output: $out" ;; esac
   if [ "$stub" = error ] && grep -Eq 'Output interrupted|Review unavailable|API error' <<< "$out"; then
@@ -259,11 +261,11 @@ expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
 TEST_VERSION=2.1.332 expect claude nonzero none '2.1.333'
 expect claude 0 quoted '1 finding.'
-expect claude nonzero disguised 'REVIEW.md was not followed'
-expect claude nonzero clear 'REVIEW.md was not followed'
+expect claude nonzero disguised 'local_command'
+expect claude nonzero clear 'local_command'
 expect claude nonzero nested 'failed result'
 expect claude nonzero failed 'failed result'
-expect claude nonzero notice 'REVIEW.md was not followed'
+expect claude nonzero notice 'local_command'
 expect claude 0 listed 'open C:\new.txt, not C:\n.'
 expect claude 0 listed '1 finding.'
 expect claude 0 none 'bug-review: Claude Code 2.1.345, no findings.'
@@ -308,9 +310,9 @@ expect codex 0 spaced '1 finding.'
 echo dirty >> "$repo/app.py"
 expect codex nonzero edit 'clean working tree'
 expect codex nonzero empty 'format error. The review returned nothing.'
-expect codex nonzero stdout 'Review stopped. No declaration was written.'
+expect codex nonzero stdout 'Missing final answer file'
 expect codex nonzero cutoff 'format error'
-expect codex nonzero cutoff '"findings":[{"file":'
+expect codex nonzero cutoff 'bytes'
 expect codex nonzero edit 'changed files'
 expect codex nonzero error 'codex exited 1'
 expect codex nonzero error 'sign in'
@@ -435,8 +437,8 @@ expect claude nonzero none 'usage:' --agent gpt
 
 for agent in claude codex; do
   expect "$agent" nonzero missing 'missing changed file: app.py'
-  expect "$agent" nonzero refused 'bug-review: incomplete review. I could not read the diff, so there are no findings.'
-  expect "$agent" nonzero partial 'bug-review: incomplete review. Could not inspect remaining files.'
+  expect "$agent" nonzero refused 'bug-review: incomplete review. Saved 0 findings'
+  expect "$agent" nonzero partial 'bug-review: incomplete review. Saved 1 finding'
   for malformed in severity line imprecise missing-key wrong-type duplicate; do
     expect "$agent" nonzero "$malformed" 'format error'
   done
@@ -524,8 +526,10 @@ done
 # One launch for the reserved range. A direct call cannot replay it with either provider.
 git -C "$repo" switch -q -c rounds || exit 1
 current=$(git -C "$repo" rev-parse HEAD) || exit 1
-pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 85 claude Comprehensive author) || exit 1
-BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 findings '2 findings.'
+pass=$(cd "$repo" && REVIEW_SESSION_MODEL=sonnet REVIEW_SESSION_EFFORT=medium \
+  "$BASH" "$script" --begin-round "$current" "$base" origin/main 85 claude Comprehensive author) || exit 1
+BUG_REVIEW_PASS="$pass" BUG_REVIEW_HEAD="$current" expect claude 0 findings 'sonnet, medium requested, not confirmed), 2 findings.'
+tr '\0' '\n' < "$work/args.claude" | grep -A1 -Fx -- --effort | grep -Fxq medium || problem "missing requested effort"
 # A count or a hand-written Bug report cannot replace the wrapper's declaration.
 gate="$(dirname "$script")/../.github/review-pass"
 claim_native() {
