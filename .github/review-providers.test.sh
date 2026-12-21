@@ -124,7 +124,11 @@ set -eu
 if [[ $1 == --version ]]; then echo '2.1.345'; exit; fi
 printf '%s\n' "$@" > "$LOG.claude"
 cat > "$LOG.claude-stdin"
-printf '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-4-7":{}},"effort":"%s","result":"No findings.","structured_output":{"status":"complete","reason":"No findings.","reviewed_files":["app",".github/harness-config.json"],"findings":[]}}\n' "${EFFORT-high}"
+text='No findings.'
+effort=$(printf '"effort":"%s",' "${EFFORT-high}")
+if [[ -n ${BAD_RESULT:-} ]]; then text=secret-value; effort=; fi
+printf '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"%s":{}},%s"stop_reason":"%s","result":"%s","structured_output":{"status":"complete","reason":"%s","reviewed_files":["app",".github/harness-config.json"],"findings":[]}}\n' \
+  "${MODEL:-claude-opus-4-7}" "$effort" "${BAD_RESULT:-end_turn}" "$text" "$text"
 STUB
 chmod +x "$work/bin/claude"
 offline_tools "$work/bin" claude
@@ -132,11 +136,23 @@ launch Security > "$work/security"
 grep -Fx 'No findings.' "$work/security"
 for flag in --tools --strict-mcp-config --model claude-opus-4-7 --effort high; do grep -Fx -- "$flag" "$LOG.claude"; done
 EFFORT=low reject launch Refute.1
-grep -F 'could not verify' "$work/error"
+grep -F 'effort mismatch' "$work/error"
 bug() { BUG_REVIEW_PASS="$id" bash "$script" --agent "$1" "$base"; }
 reject bug codex
 grep -F 'wrong Bug assignment' "$work/error"
 bug claude | grep -F 'Claude Code 2.1.345 (claude-opus-4-7, high), no findings.'
+
+for reason in max_tokens end_turn; do
+  reserve "$work/$reason" codex Comprehensive
+  if [[ $reason == max_tokens ]]; then
+    BAD_RESULT=$reason reject bug claude
+    grep -F 'stop_reason=max_tokens' "$work/error"
+  else
+    MODEL=secret-value BAD_RESULT=$reason reject bug claude
+    grep -F 'model mismatch' "$work/error"
+  fi
+  if grep -q secret-value "$work/error"; then echo "leaked Claude result"; exit 1; fi
+done
 
 settings='{"reviewers":{"issue":'$codex',"standards":'$codex',"security":null,"bug":'$codex'}}'
 reserve "$work/combined" claude Lightweight
