@@ -44,8 +44,12 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/'+target, standalone ? '-' : '84',
     provider, level, author, ...(standalone ? ['standalone'] : [])])
   const range = base + '..' + head
-  const call = (command, data, status, ...args) =>
-    run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
+  let published
+  function call(command, data, status, ...args) {
+    const output = run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
+    if (command === 'publish' && !status) published = JSON.parse(output).final
+    return output
+  }
   const claimed = new Set()
   function report(axis, result) {
     if (!result.beforeLaunch && axis !== 'Bug' && !claimed.has(axis)) {
@@ -56,6 +60,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   }
   const bodies = new Set()
   function prepare(pr) {
+    if (published !== pr.headRefOid) call('publish')
     call('body',pr.body)
     bodies.add(pr.headRefOid)
   }
@@ -309,6 +314,22 @@ test('One verification accepts the original PR with its published evidence', () 
   repo.watch(live(repo), 3)
 })
 
+for (const mode of ['once','timeout','silent','changed','malformed']) test('Final GitHub read: ' + mode, () => {
+  const repo = fixture()
+  repo.call('recover',{cause:'setup',reason:'Corrected test setup'})
+  collect(repo,[])
+  const pr = live(repo)
+  const after = mode === 'changed' ? {...pr,headRefOid:repo.base} : pr
+  const env = {STUB_FINAL:mode, STUB_AFTER:mode === 'malformed' ? '{' : JSON.stringify(after)}
+  const passes = mode === 'once' || mode === 'timeout'
+  const output = repo.watch(pr,passes ? 0 : 3,'pass',env)
+  if (passes) assert.match(output,/ready for owner/)
+  if (mode === 'changed') assert.match(output,/PR scope changed/)
+  const reads = fs.readFileSync(path.join(repo.cwd,'.git/final-reads'),'utf8').trim().split('\n')
+  assert.equal(reads.length,passes ? 2 : mode === 'silent' ? 3 : 1)
+  repo.watch(pr,3)
+})
+
 test('Only interrupted reads can resume for the same PR and evidence', () => {
   for (const changed of ['', 'body', 'job']) {
     const repo = fixture()
@@ -319,6 +340,16 @@ test('Only interrupted reads can resume for the same PR and evidence', () => {
     if (changed === 'body') pr.body += 'revised'
     assert.match(repo.watch(pr, changed ? 3 : 0), changed ? /changed/ : /ready for owner/)
     repo.watch(pr,3)
+  }
+})
+
+test('A failed watcher head read can retry but a changed head stops verification', () => {
+  for (const changed of [false,true]) {
+    const repo = fixture()
+    collect(repo,[])
+    const pr = live(repo)
+    const env = changed ? {STUB_HEAD:repo.base} : {STUB_WATCH_ONCE:'1'}
+    assert.match(repo.watch(pr,changed ? 3 : 0,'pass',env),changed ? /head changed/ : /ready for owner/)
   }
 })
 
@@ -471,7 +502,9 @@ test('A successful Harness edit without the reviewed range and test evidence can
   const final = repo.commit('show one hint')
   repo.call('publish')
   const edited = {...live(repo, 'edited'), body: 'Check passed'}
-  assert.match(repo.watch(edited, 3), /missing PR evidence/)
+  assert.match(repo.call('body',edited.body,3), /missing PR evidence/)
+  repo.prepare(live(repo))
+  assert.match(repo.watch(edited, 3), /PR body changed/)
 })
 
 test('Successful CI can hand off the exact receipt of one tested repair', () => {
@@ -494,9 +527,12 @@ test('A current combined report cannot include a section from another review', (
 test('Evidence inside a hidden comment cannot clear handoff', () => {
   const repo = fixture()
   collect(repo, [])
+  repo.call('publish')
   const pr = live(repo, 'edited')
   pr.body = '<!--\n' + pr.body + '\n-->'
-  assert.match(repo.watch(pr, 3), /missing PR evidence/)
+  assert.match(repo.call('body',pr.body,3), /missing PR evidence/)
+  repo.prepare(live(repo))
+  assert.match(repo.watch(pr, 3), /PR body changed/)
 })
 
 test('Ambiguous Harness timing stops handoff', () => {
@@ -776,6 +812,40 @@ test('Bounded correction proves the same failure and pins one tested successor',
   rejectReservation(repo,repo.cwd,repo.git('rev-parse','HEAD'),'86','claude',/range belongs/)
   repo.git('switch','-q','alternate')
   rejectReservation(repo,repo.cwd,grouped,'85','claude',/range belongs/)
+})
+
+test('Damaged evidence requires publication for the current commit', () => {
+  const repo = fixture()
+  collect(repo,[])
+  assert.match(repo.call('body',live(repo).body,3), /publish.*commit/)
+  repo.call('publish')
+  repo.edit('app','extra')
+  const head = repo.commit('extra')
+  const body = evidenceBlock(repo).replace('Tested repairs','CI corrections')
+  assert.ok(body.includes(head))
+  assert.match(repo.call('body',body,3), /publish.*commit/)
+})
+
+test('Damaged evidence cannot splice comments or extend a review line', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.call('publish')
+  const {body} = live(repo)
+  for (const changed of [body.replace('Reviewed','Rev<!-- gap -->iewed'), body + ' instead']) {
+    assert.match(repo.call('body',changed,3), /missing PR evidence/)
+  }
+  repo.prepare(live(repo))
+})
+
+test('Damaged evidence can be corrected before saving without using restoration', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.call('publish')
+  const pr = live(repo)
+  assert.match(repo.call('body',pr.body.replaceAll('\u2014','?'),3), /missing PR evidence/)
+  repo.prepare(pr)
+  assert.match(repo.watch({...pr,body:pr.body.replaceAll('\u2014','?')},3), /restore/i)
+  assert.match(repo.watch(pr,0,'pass',{STUB_AFTER:JSON.stringify(live(repo,'edited'))}), /ready for owner/)
 })
 
 test('Bounded publication restores four damaged separators before spending final verification', () => {
