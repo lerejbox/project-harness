@@ -15,7 +15,7 @@ function promote({repo,base,head,pr,version},request) {
         p.head.repo.full_name!==repo || p.head.ref!=='dev' || p.head.sha!==head ||
         p.base.repo.full_name!==repo || p.base.ref!=='main' || p.base.sha!==base ||
         p.title!=='Release '+version || !notes?.endsWith('\n## Source\n'+head) ||
-        !/^## Summary\n[\s\S]*\S/.test(notes.split('\n## Source\n')[0])) throw Error('Release changed or blocked')
+        !/^## Summary\n[\s\S]*\S/.test(notes.split(/\n## (?:Engineering|Source)[ \t]*\n/,1)[0])) throw Error('Release changed or blocked')
     return notes
   }
   const notes=current()

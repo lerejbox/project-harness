@@ -1,6 +1,6 @@
 # Release notes template
 
-Write for someone deciding whether to install or upgrade. Use plain language and verified links for this project. Copy the Markdown below, replace the prompts and omit empty sections. For a small fix, one sentence can be enough. Include a comparison only when a previous release tag exists.
+Write for someone deciding whether to install or upgrade. Use plain language and verified links for this project. Copy the Markdown below, replace the prompts and omit empty sections. For a small fix, one sentence can be enough. For the changelog, verify the repository, previous release tag and planned version before opening the PR. Omit the link if there is no previous tag. The comparison becomes available after tagging.
 
 ~~~markdown
 {Lead with the main change and who benefits. For a first release, explain what the product does.}
