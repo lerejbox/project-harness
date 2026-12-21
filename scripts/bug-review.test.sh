@@ -97,6 +97,12 @@ if (process.argv[2] === 'claude') {
   output = {type:'result', subtype:'success', is_error:false,
     result:JSON.stringify(review), structured_output:review,
     modelUsage:{'claude-sonnet-5-5':{}}, stop_reason:'tool_use'}
+  if (STUB === 'guardrail' || STUB === 'false-complete') output.stop_reason = 'refusal'
+  if (STUB === 'haiku') {
+    output.modelUsage = {'claude-haiku-4-5':{}}
+    output.effort = null
+    finding('Haiku finding.')
+  }
   if (STUB === 'nested') {
     output.metadata = {is_error:false}
     output.is_error = true
@@ -126,7 +132,7 @@ printf '%s\0' "$@" > "$STUB_LOG.claude" || exit 1
 cat > "$STUB_LOG.claude-stdin" || exit 1
 case "$STUB" in
   prose) echo '{"type":"result","subtype":"success","is_error":false,"result":"(none)"}'; exit ;;
-  plain-refusal) echo '{"type":"result","subtype":"success","is_error":false,"result":"A guardrail prevents review."}'; exit ;;
+  plain-refusal) echo '{"type":"result","subtype":"success","is_error":false,"stop_reason":"refusal","result":"A guardrail prevents review."}'; exit ;;
   empty) exit 0 ;;
   edit) echo 'y = 2' >> app.py ;;
   commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review || exit 1 ;;
@@ -259,6 +265,9 @@ git -C "$repo" switch -q feature || exit 1
 
 expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
+REVIEW_SESSION_MODEL=haiku expect claude 0 haiku 'Claude Code 2.1.345 (haiku, default), 1 finding.'
+REVIEW_SESSION_MODEL=haiku expect claude nonzero findings 'model mismatch'
+expect claude nonzero false-complete 'stop_reason=refusal'
 TEST_VERSION=2.1.332 expect claude nonzero none '2.1.333'
 expect claude 0 quoted '1 finding.'
 expect claude nonzero disguised 'local_command'
@@ -585,6 +594,15 @@ skipped_bug() {
 if skipped_bug 'unknown' 2>/dev/null; then problem "accepted a different refusal"; fi
 found=$(skipped_bug 'A guardrail prevents further review.') || problem "lost the permitted skip"
 [[ $found == *'Earlier finding.'* ]] || problem "dropped findings from a partial refusal"
+
+git -C "$repo" switch -qc claude-refusal || exit 1
+revision claude-refusal
+current=$(git -C "$repo" rev-parse HEAD) || exit 1
+pass=$(cd "$repo" && "$BASH" "$script" --begin-round "$current" "$base" origin/main 90 claude Comprehensive author) || exit 1
+claim_native
+BUG_REVIEW_PASS="$pass" expect claude nonzero guardrail 'incomplete review. Saved 1 finding.'
+found=$(skipped_bug 'A guardrail prevents further review.' 'Claude Code 2.1.345') || problem "lost Claude refusal"
+[[ $found == *'Earlier finding.'* ]] || problem "dropped findings from Claude refusal"
 
 for agent in codex claude; do
   git -C "$repo" switch -qc "plain-$agent" || exit 1

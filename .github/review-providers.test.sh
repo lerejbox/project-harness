@@ -124,11 +124,11 @@ set -eu
 if [[ $1 == --version ]]; then echo '2.1.345'; exit; fi
 printf '%s\n' "$@" > "$LOG.claude"
 cat > "$LOG.claude-stdin"
-if [[ -n ${BAD_RESULT:-} ]]; then
-  printf '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"%s":{}},"stop_reason":"%s","result":"secret-value","structured_output":{"status":"complete","reason":"secret-value","reviewed_files":["app",".github/harness-config.json"],"findings":[]}}\n' "${MODEL:-claude-opus-4-7}" "$BAD_RESULT"
-  exit
-fi
-printf '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-4-7":{}},"effort":"%s","result":"No findings.","structured_output":{"status":"complete","reason":"No findings.","reviewed_files":["app",".github/harness-config.json"],"findings":[]}}\n' "${EFFORT-high}"
+text='No findings.'
+effort=$(printf '"effort":"%s",' "${EFFORT-high}")
+if [[ -n ${BAD_RESULT:-} ]]; then text=secret-value; effort=; fi
+printf '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"%s":{}},%s"stop_reason":"%s","result":"%s","structured_output":{"status":"complete","reason":"%s","reviewed_files":["app",".github/harness-config.json"],"findings":[]}}\n' \
+  "${MODEL:-claude-opus-4-7}" "$effort" "${BAD_RESULT:-end_turn}" "$text" "$text"
 STUB
 chmod +x "$work/bin/claude"
 offline_tools "$work/bin" claude

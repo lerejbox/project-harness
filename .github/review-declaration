@@ -1,6 +1,6 @@
 const { readFileSync } = require('node:fs')
 const schema = require('./review-declaration.json')
-const [source, client, paths, agent, pass, model, effort, axis = 'Bug'] = process.argv.slice(2)
+const [source, client, paths, agent, pass, model, effort, axis] = process.argv.slice(2)
 let reviewer = client
 const raw = readFileSync(source)
 
@@ -26,7 +26,10 @@ function claudeFailure(output) {
   if (output.is_error !== false) return 'failed result. Expected is_error=false.'
   if (Object.hasOwn(output, 'local_command')) return 'local_command cannot establish a review.'
   const stop = output.stop_reason
-  if (stop != null && !['end_turn', 'tool_use'].includes(stop)) {
+  // Only plain or incomplete Bug replies can supply evidence for a refusal.
+  const refusal = stop === 'refusal' && axis === 'Bug' &&
+    (!Object.hasOwn(output, 'structured_output') || output.structured_output?.status === 'incomplete')
+  if (!refusal && stop != null && !['end_turn', 'tool_use'].includes(stop)) {
     return ['max_tokens', 'refusal', 'pause_turn', 'model_context_window_exceeded'].includes(stop)
       ? 'stop_reason=' + stop : 'unexpected stop_reason.'
   }
@@ -39,7 +42,7 @@ function claudeFailure(output) {
   if (output.model != null && output.model !== used[0]) return 'model mismatch between model and modelUsage.'
   const requested = effort === '-' ? '' : effort
   const reported = Object.hasOwn(output, 'effort')
-  if (reported && output.effort !== requested) return 'effort mismatch. Expected ' + (requested || 'default') + '.'
+  if (reported && (output.effort ?? '') !== requested) return 'effort mismatch. Expected ' + (requested || 'default') + '.'
   const note = requested && !reported ? ' requested, not confirmed' : ''
   reviewer += ' (' + model + ', ' + (requested || 'default') + note + ')'
   if (axis !== 'Bug' && note) console.error('Reviewer: ' + reviewer)
