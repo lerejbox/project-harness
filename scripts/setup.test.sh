@@ -200,7 +200,7 @@ JSON
     case "$*" in
       *POST*)
         cat > "$GH_LOG.rules"
-        [ "${GH_STUB_POST:-ok}" = ok ] || exit 1
+        [ "${GH_STUB_POST:-ok}" = ok ] || { echo "gh: private-diagnostic (HTTP 403)" >&2; exit 1; }
         basename "$PWD" >> "$GH_REMOTES/rulesets"
         [ "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)" ] && echo "ruleset added after the push" >> "$GH_LOG" ;;
       *rules/branches/*)
@@ -273,6 +273,11 @@ for path_case in flags resume; do
       grep -Fxq 'required_checks=pending' "$work/report"
       grep -Fxq 'required_checks_observed=unknown' "$work/report"
       grep -Fxq 'result=failed' "$work/report"
+      if GH_STUB_RULESET=refused bash .harness/scripts/setup --resume >"$work/retry" 2>&1; then exit 1; fi
+      grep -qi 'main is not protected' "$work/retry"
+      bash .harness/scripts/setup --resume >"$work/retry" 2>&1
+      grep -q 'Verified default branch protection' "$work/retry"
+      test "$(git branch --show-current)" = dev
     fi
   ) </dev/null
   [ "$?" = 0 ] || { cat "$work/refused" "$work/report"; fail "protection refusal during $path_case"; }
@@ -1534,7 +1539,8 @@ out=$(cd "$work/publicdemo" && GH_STUB_EVENT=review bash scripts/setup --yes 2>&
 grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "overrode conflicting policy"
 out=$(GH_STUB_POST=refused new_project norules) && fail "ruleset refusal returned success"
 [ "$(git -C "$work/norules" branch --show-current)" = dev ] &&
-  grep -q 'Treat main as unprotected' <<< "$out" || fail "refused ruleset creation did not leave a warning and dev checkout"
+  grep -q 'ruleset permissions' <<< "$out" && [[ "$out" != *private-diagnostic* ]] ||
+  fail "refused ruleset creation did not leave a redacted warning and dev checkout"
 out=$(GH_STUB_ACTIVE=false new_project inactive) && fail "accepted inactive ruleset after creation"
 : > "$GH_LOG"
 out=$(legacy_project later --required-checks no) || fail "opt-out: $out"

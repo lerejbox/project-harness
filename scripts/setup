@@ -515,6 +515,16 @@ has_protections() {
   done
 }
 
+ruleset_failure() {
+  [ "$1" = defer-refusal ] || protection_error
+  case "$2" in
+    *"Upgrade to"*|*"make this repository public"*) say "Warning: main is not protected. Rulesets on a private repository require a paid plan." >&2 ;;
+    *"HTTP 403"*) say "Warning: Treat main as unprotected. GitHub denied access. Check your ruleset permissions." >&2 ;;
+    *) say "Warning: Treat main as unprotected. GitHub did not confirm the ruleset request." >&2 ;;
+  esac
+  return 1
+}
+
 set_required_checks() {
   [ "$required_checks" = yes ] || { detail "Branch protection unchanged and unverified."; return 0; }
   local default_branch rulesets required
@@ -527,9 +537,9 @@ set_required_checks() {
     say "Required checks deferred. Run bash scripts/setup --required-checks yes after the pull request merges."
     return 0
   fi
-  rulesets=$(settings_api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || {
-    [ "${1:-}" != defer-refusal ] || return 1
-    protection_error
+  rulesets=$(gh api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name' 2>&1) || {
+    ruleset_failure "${1:-}" "$rulesets"
+    return
   }
   required=$(effective_rules "$default_branch") || protection_error
   if ! enable_harness_event; then
@@ -546,7 +556,8 @@ set_required_checks() {
     protection_error
   fi
   recheck_destination
-  if ! settings_api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF
+  local response
+  if ! response=$(gh api -X POST "repos/{owner}/{repo}/rulesets" --input - 2>&1 >/dev/null <<EOF
 {
   "name": "$ruleset_name",
   "target": "branch",
@@ -573,9 +584,9 @@ set_required_checks() {
   ]
 }
 EOF
-  then
-    [ "${1:-}" != defer-refusal ] || return 1
-    protection_error
+  ); then
+    ruleset_failure "${1:-}" "$response"
+    return
   fi
   required=$(effective_rules "$default_branch") || protection_error
   has_protections "$required" || protection_error
