@@ -14,6 +14,14 @@ Good code is code whose next change is cheap and safe. Each section guards one p
 
 - New code follows the patterns of the code around it: how errors are handled, how files are laid out, how things are named. A second way of doing what the repo already does one way is a finding.
 
+## Code speaks for itself
+
+Prefer clear names and structure. Review new or changed code comments as follows.
+
+- Flag comments that restate the code, even with a link. If a comment excuses an avoidable workaround, request a fix for the underlying cause.
+- Keep only required directives and notices, public API documentation and concise explanations of non-obvious constraints.
+- When an external dependency forces a workaround, require a comment explaining why. Verify that it names the constraint and links to the upstream issue or documentation for that constraint.
+
 ## A change is complete
 
 - When a diff changes a name, signature, setting, stored field or shared value, search the repo for its other uses. A use left on the old form is a finding.

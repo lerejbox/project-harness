@@ -36,32 +36,31 @@ New project
 Installed project
   node .github/harness.cjs config       Review and change project settings.
   node .github/harness.cjs doctor       Diagnose the current environment.
-  bash scripts/setup --resume           Finish an interrupted first push.
-  bash scripts/setup --verify  Check the installation using saved settings.
+  bash .harness/scripts/setup --resume  Finish an interrupted first push.
+  bash .harness/scripts/setup --verify  Check the installation using saved settings.
   Older installations keep their recorded release and settings.
 
 Scripted setup
   Any choice flag below or --yes skips the wizard and final confirmation.
   Setup asks remaining questions unless you use --yes to accept defaults.
-  New installs still push. Scripted defaults for a new release follow.
+  New installs build the same .harness package and still push.
+  Scripted defaults for a new release follow.
 
   --name TEXT                  Project name (clone directory name)
   --description TEXT           What the project does in one sentence
-  --agents claude|codex|both   Detect installed agents by default
-  --skills LIST                Comma-separated grill,retro,maintain or none (default)
-  --reviewer provider=session  Inherit session settings (default)
-  --reviewer provider=model:effort  Set once per selected provider (claude or codex)
-                               Applies only to Standards and Issue reviews.
-  --language python|typescript|other  Fixed preset or skip tools (other, default)
-  --tooling-policy JSON        Complete policy instead of --language. See
-                               .github/tooling.json in a wizard installation.
-                               Commit checks require --pre-commit yes.
-  --pre-commit yes|no          Activate hooks (yes). Active hooks stay on.
+  --agents claude|codex|both   Check prerequisites (default auto-detect).
+                               Both agents receive the skills.
+  --skills LIST                Comma-separated grill,maintain or none (default).
+                               Retro is always included. Listing retro is accepted.
+  --pre-commit yes|no          Run optional commit checks (yes). Package checks stay on.
   --required-checks yes|no     Require a PR, Check and Harness (yes)
   --dependabot yes|no          Enable alerts and security updates (yes)
                                For both GitHub options, no keeps current settings.
-  --one-way-doors TEXT         Quote irreversible changes separated by ";"
-                               or use none (default).
+  --one-way-doors none         Add custom entries in docs/one-way-doors.md after setup.
+  --language other             Checks use automatic detection. Fixed presets and
+                               --tooling-policy are unsupported for new packages.
+  --reviewer                   Unsupported for new packages. Use the wizard or
+                               node .github/harness.cjs config reviewers for all four roles.
   --auto-merge no              Scripted installs stay manual. The wizard offers reviewed dev merges.
                                The optional workflow is for legacy adoption only.
   --command-guardrails yes     Required for releases
@@ -330,9 +329,9 @@ description_placeholder="{One sentence: what this project is.}"
 current_description() { ! $before_repo && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vxF "$description_placeholder"; }
 
 write_agents_md() {
-  NAME=$name DESCRIPTION=$description replace_file AGENTS.md awk '
+  NAME=$name DESCRIPTION=$description INSERT=${1:-no} replace_file AGENTS.md awk '
     NR == 1 { print "# " ENVIRON["NAME"]; next }
-    NR == 3 && ENVIRON["DESCRIPTION"] != "" { print ENVIRON["DESCRIPTION"]; next }
+    NR == 3 && ENVIRON["DESCRIPTION"] != "" { print ENVIRON["DESCRIPTION"]; if (ENVIRON["INSERT"] != "yes") next }
     { print }' AGENTS.md || die "Cannot update AGENTS.md."
 }
 
@@ -1211,7 +1210,7 @@ apply_choices() {
   local previous_language
   previous_language=$(current_language)
   set_language
-  write_agents_md
+  [ -n "$project_config" ] || write_agents_md
   [ -n "$release" ] || activate_hooks
   [ "$wizard" = yes ] || agent_trust
   if [ -n "$release" ] && { [ -z "$previous_language" ] || [ "$previous_language" = catalogue ]; } && [ -n "$(current_language)" ]; then
@@ -1254,10 +1253,11 @@ verify() {
   else
     fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   fi
-  local template_file check=scripts/check
+  local template_file check=scripts/check enable_alerts="bash scripts/setup --dependabot yes"
   if [ -n "$project_config" ]; then
     node .harness/package.cjs verify || die "Restore the installed release."
     check=.harness/scripts/check
+    enable_alerts="node .github/harness.cjs config"
   else
   for file in $(template_files); do
     if [ -n "$release" ]; then
@@ -1318,7 +1318,7 @@ $lost"
   - The $label label is missing. Create it: gh label create $label --force"
   done
   check_output=$(bash "$check" "$@" 2>&1) || problems="$problems
-  - bash scripts/check fails. Its failures are below; run it to see the output they refer to.
+  - bash $check fails. Its failures are below; run it to see the output they refer to.
 $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
   # Setup itself ends here, so during setup this is a warning, and setup --verify fails on it.
@@ -1329,8 +1329,8 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   fi
   if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings. Check admin access and retry --verify."
   elif [ "$state" = on ]; then dependabot_status=verified; detail "Dependabot alerts and security updates: on."
-  elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
-  else detail "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
+  elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: $enable_alerts"
+  else detail "Dependabot alerts and security updates: off. To turn them on: $enable_alerts"; fi
   case "$state" in on|alerts|off) dependabot_observed=$state ;; esac
   [ -z "$problems" ] || die "the harness check found problems:$problems"
   installation_status=verified
@@ -1343,7 +1343,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   fi
   [ "$required_checks" != no ] || rules_status=disabled
   [ "$dependabot" != no ] || dependabot_status=disabled
-  detail "Verified: the harness is installed intact, and bash scripts/check passes."
+  detail "Verified: the harness is installed intact, and bash $check passes."
 }
 
 # --- Modes -----------------------------------------------------------------------------
@@ -1507,6 +1507,9 @@ load_installer() {
   load_release
   [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
     die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
+  if [ "$legacy" = no ]; then
+    . "$template_dir/.github/onboarding.sh" || die "Choose a release with the project menu."
+  fi
 }
 
 # The terminal writes prompts to stderr. Only an approved plan reaches stdout.
@@ -1563,7 +1566,11 @@ install_release() {
     save_selection
   fi
   apply_choices
-  if [ -n "$project_config" ]; then prepare_project; fi
+  if [ -n "$project_config" ]; then
+    prepare_project
+    # Render paths in the template before inserting literal project text.
+    write_agents_md yes
+  fi
   plan_installation
   # Store only the intended bytes in the clone's object database. Use release
   # modes even on Windows, where the filesystem cannot supply executable bits.
@@ -1698,12 +1705,18 @@ start_new_project() {
   validate_selection
   repo=$(basename "$PWD")
   before_repo=true
+  if [ "$legacy" = no ] && [ "$scripted" = yes ]; then
+    [ -z "$requested_policy" ] || die "New packages detect tools automatically. Remove --tooling-policy."
+    [ "${language:-other}" = other ] || die "New packages detect languages automatically. Remove --language or use other."
+    [ "${one_way_doors:-none}" = none ] || die "Remove --one-way-doors and add entries in docs/one-way-doors.md after setup."
+    [ "${#reviewer_changes[@]}" = 0 ] || die "New packages cannot use --reviewer. See setup --help for reviewer settings."
+    language=other one_way_doors=none
+  fi
   if ! $assume_yes && [ "$scripted" = no ]; then
     load_installer
     if [ "$legacy" = yes ]; then
       run_wizard "$repo" "" "$branch"
     else
-      . "$template_dir/.github/onboarding.sh" || die "Choose a release with the project menu."
       choose_project
     fi
     check_hook_path
@@ -1716,7 +1729,11 @@ start_new_project() {
   say "Installing $template_repo $release."
   if [ "$wizard" = no ]; then
     load_installer
-    [ -z "$requested_policy" ] || validate_policy
+    if [ "$legacy" = yes ]; then
+      [ -z "$requested_policy" ] || validate_policy
+    else
+      scripted_project
+    fi
   fi
   local planned="$template_dir/.git/planned" entries="$template_dir/.git/entries" prepared="$template_dir/.git/prepared" configured=""
   install_release
@@ -1863,9 +1880,11 @@ worktree_tree() {
 }
 
 agent_trust() {
+  local check=scripts/check
+  [ -z "$project_config" ] || check=.harness/scripts/check
   say "Manual configuration for every worktree and account:"
   say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
-  [ -z "$git_bash" ] || say "  - In PowerShell run & '$git_bash' scripts/check. Put its bin directory ahead of WSL for agent sessions."
+  [ -z "$git_bash" ] || say "  - In PowerShell run & '$git_bash' $check. Put its bin directory ahead of WSL for agent sessions."
   [ "$agents" = codex ] || say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
   [ "$agents" != claude ] || return 0
   cat <<'EOF'

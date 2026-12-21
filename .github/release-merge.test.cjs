@@ -76,6 +76,12 @@ test('prerelease dispatch fails before the first request',()=>{
   assert.deepEqual(requests,[])
 })
 
+test('release notes can include subsections before engineering references',()=>{
+  const s=scenario()
+  s.pull.body=s.pull.body.replace('New feature','### Bug fixes\nExports keep filters.\n\n## Engineering\n#180')
+  assert.equal(s.run(),'c'.repeat(40))
+})
+
 test('one pinned promotion after integrated checks including an external check',()=>{
   const s=scenario()
   s.input.version='v1.2.3'
@@ -91,6 +97,7 @@ for (const [reason,change] of Object.entries({
   pending:s=>s.checks[2].state='PENDING', failed:s=>s.runs[0].conclusion='failure',
   missing:s=>s.runs.pop(),unprotected:s=>s.rules=[],version:s=>s.input.version='v1.2.0',
   unlinked:s=>s.runs.push({...failedBuild(s),pull_requests:[]}),
+  emptySummary:s=>s.pull.body=s.pull.body.replace('New feature','## Engineering\n#180'),
   notes:s=>s.pull.body='',blocked:s=>s.pull.mergeable_state='blocked',
   rerun:s=>s.runs.push({...s.runs[0],id:4,status:'in_progress'})
 })) test('no merge when '+reason,()=>{

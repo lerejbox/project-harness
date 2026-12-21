@@ -15,7 +15,7 @@ For example, suppose you ask Codex to add a CSV export that includes only the ro
 
 ```bash
 tag=$(git ls-remote --refs --tags --sort=-v:refname https://github.com/lerejbox/project-harness.git |
-  awk -F/ '$3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $3 != "v0.1.0" {print $3; exit}')
+  awk -F/ '$3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ {print $3; exit}')
 [ -n "$tag" ] || echo "No compatible Project Harness release found."
 [ -n "$tag" ] &&
 installer=$(mktemp) &&
@@ -71,7 +71,7 @@ flowchart TD
     manual --> release
     release --> notes["One PR from dev to main<br/>with patch notes"]
     notes --> batch{"Integration CI"}
-    batch -->|Pass| main(["Auto-merge to main and tag the release"])
+    batch -->|Pass| main(["Auto-merge to main, tag and publish on GitHub"])
     batch -->|Fail| pause
 
     classDef owner fill:#e0edff,stroke:#4275b4,color:#153760
@@ -92,7 +92,7 @@ flowchart TD
 | AI reviews | Reviewers check requirements, coding standards, bugs and security.                                         |
 | Automated checks | Project Harness detects Python and TypeScript and sets up the checks you enable, from formatting to tests. |
 | Auto-merge | A two-way door means reverting fully undoes the change. Lasting effects or a project rule make it a one-way door and require your approval. |
-| Releases | `/release` approves the current GitHub `dev` commit, including harness edits and one-way doors. Confirm the suggested version or supply your own. Failed CI pauses the release. If `dev` changes, run `/release` again. The tag includes the patch notes. |
+| Releases | `/release` approves the current GitHub `dev` commit, including harness edits and one-way doors. Confirm the suggested version or supply your own. Failed CI pauses the release. If `dev` changes, run `/release` again. The tag and [GitHub Release](https://github.com/lerejbox/project-harness/releases) explain what changed and how to upgrade. Technical details stay in the PR. |
 | Git safeguards | Block direct pushes to `main` in the setup clone. Requires GitHub branch protection.                        |
 | Project memory | After a mistake, /retro can suggest a rule for you to approve and keep in this project.                     |
 | Planning and maintenance | Enable Grill to work through a plan or `/maintain` to check the whole repo for conflicting instructions, stale docs and tests, duplicate logic and unused code. It reports findings and files issues by default. It records evidence before proposing removals and makes changes only when you ask. |
