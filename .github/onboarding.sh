@@ -89,7 +89,7 @@ enable_protection() {
     main)
       [ "$(settings_api 'repos/{owner}/{repo}' --jq .default_branch)" = main ] || die "Confirm main is the GitHub default branch."
       required_checks=yes
-      set_required_checks ;;
+      set_required_checks "${2:-}" ;;
     dependabot)
       dependabot=yes
       set_dependabot
@@ -121,7 +121,7 @@ start_dev() {
 }
 
 complete_project() {
-  local sha=$1
+  local sha=$1 refusal=""
   recovery="After resolving the problem, run bash .harness/scripts/setup --resume."
   git config core.hooksPath .harness/hooks || die "Cannot enable project hooks."
   if [ "$(git config --local --get harness.checked)" != "$sha" ]; then
@@ -131,8 +131,13 @@ complete_project() {
   if [ "$required_checks" = yes ]; then
     if [ "$wizard" = yes ]; then
       (enable_protection main) || say "Protection unverified. Inspect GitHub rules and run harness doctor."
-    else
-      enable_protection main
+    elif ! enable_protection main defer-refusal; then
+      case "$(protection_status)" in
+        plan) refusal="main is not protected. Rulesets on a private repository require a paid plan." ;;
+        permission) refusal="main is not protected. Check your GitHub ruleset permissions." ;;
+        *) refusal="Treat main as unprotected. GitHub did not confirm the ruleset request." ;;
+      esac
+      say "Warning: $refusal" >&2
     fi
   else
     say "GitHub protection unchanged. Check the rules for main before accepting changes."
@@ -140,6 +145,7 @@ complete_project() {
   verify
   start_dev "$sha"
   recovery=""
+  [ -z "$refusal" ] || die "Protection incomplete. Review GitHub rules and run node .github/harness.cjs doctor before accepting changes."
 }
 
 installed_command() {

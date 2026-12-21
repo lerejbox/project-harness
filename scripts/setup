@@ -527,7 +527,10 @@ set_required_checks() {
     say "Required checks deferred. Run bash scripts/setup --required-checks yes after the pull request merges."
     return 0
   fi
-  rulesets=$(settings_api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || protection_error
+  rulesets=$(settings_api 'repos/{owner}/{repo}/rulesets' --paginate --jq '.[].name') || {
+    [ "${1:-}" != defer-refusal ] || return 1
+    protection_error
+  }
   required=$(effective_rules "$default_branch") || protection_error
   if ! enable_harness_event; then
     say "Settings > Actions > Policies: review existing policies. Allow only pull_request_target for .github/workflows/harness.yml in an active event policy. Check a fresh pull request."
@@ -543,7 +546,7 @@ set_required_checks() {
     protection_error
   fi
   recheck_destination
-  settings_api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF || protection_error
+  if ! settings_api -X POST "repos/{owner}/{repo}/rulesets" --input - >/dev/null <<EOF
 {
   "name": "$ruleset_name",
   "target": "branch",
@@ -570,6 +573,10 @@ set_required_checks() {
   ]
 }
 EOF
+  then
+    [ "${1:-}" != defer-refusal ] || return 1
+    protection_error
+  fi
   required=$(effective_rules "$default_branch") || protection_error
   has_protections "$required" || protection_error
   rules_status=verified

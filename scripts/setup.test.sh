@@ -248,6 +248,35 @@ new_project() { # name, then any extra flags
     --language other --auto-merge no --one-way-doors none --required-checks yes --yes "$@" 2>&1 </dev/null)
 }
 
+for path_case in flags resume; do
+  empty_clone "refused-$path_case"
+  (
+    set -e
+    cd "$work/refused-$path_case"
+    install=(bash "$setup" --new --release v9.8.7 --name Demo --description Demo --yes)
+    if [ "$path_case" = resume ]; then
+      if GH_STUB_HEAD=wrong "${install[@]}" > "$work/interrupted-log" 2>&1; then exit 1; fi
+      grep -q -- '--resume' "$work/interrupted-log"
+      install=(bash .harness/scripts/setup --resume)
+    else
+      install+=(--capabilities=2)
+    fi
+    if GH_STUB_RULESET=refused "${install[@]}" 3>"$work/report" >"$work/refused" 2>&1; then exit 1; fi
+    test "$(git branch --show-current)" = dev
+    test "$(git rev-parse HEAD)" = "$(git rev-parse origin/dev)"
+    test "$(git rev-parse --abbrev-ref '@{upstream}')" = origin/dev
+    grep -qi 'main is not protected' "$work/refused"
+    grep -qi 'paid plan' "$work/refused"
+    if [ "$path_case" = flags ]; then
+      grep -Fxq 'installation=verified' "$work/report"
+      grep -Fxq 'first_check=verified' "$work/report"
+      grep -Fxq 'required_checks=pending' "$work/report"
+      grep -Fxq 'required_checks_observed=unknown' "$work/report"
+      grep -Fxq 'result=failed' "$work/report"
+    fi
+  ) </dev/null
+  [ "$?" = 0 ] || { cat "$work/refused" "$work/report"; fail "protection refusal during $path_case"; }
+done
 check_release_help
 out=$(SCAN_EXIT=1 new_project blockedscan) && fail "scanner failure allowed a package push"
 grep -q 'Initial commit checks failed' <<< "$out" && [ -z "$(git -C "$work/blockedscan" ls-remote origin)" ] ||
@@ -1504,6 +1533,8 @@ fi
 out=$(cd "$work/publicdemo" && GH_STUB_EVENT=review bash scripts/setup --yes 2>&1) && fail "accepted conflicting policy"
 grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "overrode conflicting policy"
 out=$(GH_STUB_POST=refused new_project norules) && fail "ruleset refusal returned success"
+[ "$(git -C "$work/norules" branch --show-current)" = dev ] &&
+  grep -q 'Treat main as unprotected' <<< "$out" || fail "refused ruleset creation did not leave a warning and dev checkout"
 out=$(GH_STUB_ACTIVE=false new_project inactive) && fail "accepted inactive ruleset after creation"
 : > "$GH_LOG"
 out=$(legacy_project later --required-checks no) || fail "opt-out: $out"
