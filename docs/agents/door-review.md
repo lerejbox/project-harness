@@ -5,7 +5,9 @@ The session coordinator owns discovery and handoff for every PR in a project wit
 At the start of a PR session, run `node .github/door-review.cjs watch` in a separate process from a trusted checkout. Reuse that watcher throughout the session. The first notification covers all open PRs. Later notifications flag new PRs and changes to the source repository, branches, commits, draft status, labels or latest label event. Reassess repeated numbers even if labels look unchanged.
 
 - `release` lists only this repository’s dev → main PRs. Report each candidate to the human and wait for them to invoke the release skill for the exact remote dev commit. Discovery grants no approval. Skip the door review steps below for these candidates.
-- `review` lists all other PRs, including forks and other branches targeting main. Run the steps below for each number.
+- `review` lists all other PRs, including forks and other branches targeting main. Run the steps below for each number unless the following exception applies.
+
+**Official /update only.** Skip door review only in the session that opened the PR, for the exact head it produced from clean dev using the official updater and only the related instruction merge. Follow the [harness handoff](issue-tracker.md#units-of-work). Any subsequent change, other work, different session or uncertainty requires normal review.
 
 The command only reads GitHub while it runs. Stop it when the session ends. If it fails, report the gap and treat earlier results as stale until checked again. Restart discovery once access is restored.
 

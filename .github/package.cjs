@@ -171,7 +171,7 @@ function update(args) {
       apply('--reverse')
       throw err
     }
-    console.log('Staged '+tag+'. Review git diff --cached and run harness doctor before committing. Nothing was pushed.')
+    console.log('Staged '+tag+'. Review git diff --cached before committing. Nothing was pushed.')
   } finally { fs.rmSync(tmp,{recursive:true,force:true}) }
 }
 module.exports={physical,verify,update}
