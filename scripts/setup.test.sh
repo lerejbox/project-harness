@@ -1374,19 +1374,27 @@ HOOK
 )
 [ "$?" = 0 ] || fail "verification, repair or migration of saved reviewers"
 
-for record in .github/harness-version .github/workflows/check.yml scripts/setup \
-    .github/door.cjs .github/door-event.cjs .github/door-snapshot.cjs .github/door-review.cjs \
-    .github/door.test.cjs .github/door-snapshot.test.cjs .github/door.test.sh \
-    .github/reviewer.cjs .github/reviewer-settings; do
-  clone="missing-${record##*/}"
+check_ignored_file() {
+  local record=$1 clone="missing-${1//\//-}" out
+  shift
   empty_clone "$clone"
   mkdir -p "$work/$clone/.git/info" || exit 1
   echo "$record" >> "$work/$clone/.git/info/exclude" || exit 1
   : > "$GH_LOG"
-  out=$(cd "$work/$clone" && bash "$setup" --new --release v9.8.7 --yes --required-checks no 2>&1) &&
+  out=$(cd "$work/$clone" && bash "$setup" --new --release v9.8.7 --yes --required-checks no "$@" 2>&1) &&
     fail "setup accepted a commit without $record"
   grep -Fq "$record" <<< "$out" && ! grep -q 'dispatches' "$GH_LOG" &&
     [ -z "$(git -C "$work/$clone" ls-remote origin)" ] || fail "ignored $record reached push or lacked diagnosis"
+}
+for record in .github/harness-version .github/workflows/check.yml .github/harness-config.json \
+    .harness/scripts/setup .harness/package.cjs .harness/manifest.json \
+    .harness/lib/{door,door-event,door-snapshot,door-review,reviewer}.cjs; do
+  check_ignored_file "$record"
+done
+for record in scripts/setup .github/door.cjs .github/door-event.cjs .github/door-snapshot.cjs .github/door-review.cjs \
+    .github/door.test.cjs .github/door-snapshot.test.cjs .github/door.test.sh \
+    .github/reviewer.cjs .github/reviewer-settings; do
+  check_ignored_file "$record" --legacy-prompts
 done
 empty_clone duplicate
 out=$(cd "$work/duplicate" && bash "$setup" --new --release v9.8.6 --release v9.8.7 --yes --required-checks no 2>&1) &&
