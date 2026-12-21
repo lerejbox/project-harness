@@ -630,12 +630,25 @@ function publication(id, checking = false) {
   return ranges(pass,final)
 }
 
-function github(query, argument) {
-  return JSON.parse(execFileSync(bash, ['-c', query, 'read', argument], {encoding: 'utf8', timeout: 15000}))
+function github(query, argument, deadline) {
+  // Only Finish has a timed verification. Parse and validate each successful read once.
+  for (let attempt = 1; ; attempt++) {
+    const timeout = deadline === undefined ? 15000 : Math.min(15000, deadline - Date.now())
+    requireThat(timeout > 0, 'CI deadline expired.')
+    let output
+    try {
+      output = execFileSync(bash, ['-c', query, 'read', argument], {encoding:'utf8', timeout, stdio:'pipe'})
+    } catch (error) {
+      if (deadline === undefined || attempt === 3 ||
+          (error.status !== 1 && error.code !== 'ETIMEDOUT')) throw error
+      continue
+    }
+    return JSON.parse(output)
+  }
 }
 
-function snapshot(pass, pr, final) {
-  const live = github('gh pr view "$1" --json number,state,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,body,statusCheckRollup', pr)
+function snapshot(pass, pr, final, deadline) {
+  const live = github('gh pr view "$1" --json number,state,baseRefName,baseRefOid,headRefName,headRefOid,isCrossRepository,body,statusCheckRollup', pr, deadline)
   requireThat(String(live.number) === pr && live.state === 'OPEN' && live.isCrossRepository === false &&
     'origin/' + live.baseRefName === pass.ref && (pass.ref === 'origin/dev' || live.baseRefOid === pass.base) &&
     'refs/heads/' + live.headRefName === pass.branch && live.headRefOid === final, 'PR scope changed.')
@@ -672,7 +685,7 @@ function matchesBase(base, expected) {
 }
 
 function verifyRun(id, name, expected) {
-  const run = github('gh api "repos/{owner}/{repo}/actions/runs/$1"', id)
+  const run = github('gh api "repos/{owner}/{repo}/actions/runs/$1"', id, expected.deadline)
   const event = name === 'Check' ? 'pull_request' : 'pull_request_target'
   requireThat(String(run.id) === id && run.path === '.github/workflows/' + name.toLowerCase() + '.yml' &&
     run.event === event && run.status === 'completed' && run.conclusion === 'success' &&
@@ -681,11 +694,11 @@ function verifyRun(id, name, expected) {
   return run
 }
 
-function verifyHarness(result, devTip, correctedRuns, replaced) {
-  const runs = result.harness.map(id => verifyRun(id, 'Harness', {...result, devTip}))
+function verifyHarness(result, correctedRuns, replaced) {
+  const runs = result.harness.map(id => verifyRun(id, 'Harness', result))
   const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
     -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
-    --jq '.data.repository.pullRequest'`, result.pr)
+    --jq '.data.repository.pullRequest'`, result.pr, result.deadline)
   requireThat(checksum('body', edit.body) === result.body &&
     ((!replaced && edit.lastEditedAt === null) || runs.some(run =>
       !replaced?.includes(String(run.id)) &&
@@ -718,7 +731,12 @@ function saveBody(id) {
   const final = git('rev-parse','HEAD')
   const pass = reservation(id,final,true)
   const body = new TextDecoder('utf-8',{fatal:true}).decode(fs.readFileSync(0)).replaceAll('\r\n','\n')
-  requireThat(text(body) && !fs.existsSync(ciPhase(pass.dir).attempt), 'expected unpublished UTF-8 text.')
+  const {attempt,correction} = ciPhase(pass.dir)
+  requireThat(text(body) && !fs.existsSync(attempt), 'expected unpublished UTF-8 text.')
+  const file = path.join(pass.dir,'publication')
+  const saved = correction ?? (fs.existsSync(file) && read(file))
+  requireThat(saved.id === id && saved.final === final, 'Run publish for this commit before saving the PR body.')
+  verifyVisible(pass,final,body)
   write(path.join(pass.dir,'body-' + final),{id,final,body})
 }
 
@@ -729,8 +747,9 @@ function observed(live, workflows = ['Check','Harness']) {
 }
 
 function verifyVisible(pass,final,body) {
-  const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
-  requireThat(visible.includes(evidenceBlock(pass, final)), 'missing PR evidence.')
+  const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '<!-- -->').replaceAll('\r\n', '\n')
+  requireThat(('\n' + visible + '\n').includes('\n' + evidenceBlock(pass, final) + '\n'),
+    'missing PR evidence. Check the review block for this commit.')
 }
 
 function readBack(pass, attempt, file, before) {
@@ -790,7 +809,7 @@ function checkPR(id, pr, work, expires) {
   requireThat(Date.now() < deadline, 'CI deadline expired.')
   try {
     requireThat(publication(id, true).final === final, 'head changed before CI.')
-    const before = snapshot(pass, pr, final)
+    const before = snapshot(pass, pr, final, deadline)
     readBack(pass,attempt,file,before)
     if (!resume) write(file,attempt)
     verifyChecks(pass, attempt, phase, work, saved, before)
@@ -816,19 +835,19 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, befor
   saved.jobs = initial
   saved.failed = before.statusCheckRollup.some(job => ['FAILURE','CANCELLED'].includes(job.conclusion))
   const watcher = path.join(__dirname, '../scripts/wait-for-checks')
-  const wait = spawnSync(bash, ['-c', 'source "$2" "$1" && work="$3" && wait_for_checks', 'check', pr, watcher, work],
+  const wait = spawnSync(bash, ['-c', 'source "$2" "$1" && work="$3" && wait_for_checks "$4"', 'check', pr, watcher, work, final],
     {stdio: 'inherit'})
   if (wait.status === 5) throw Object.assign(Error('Watcher read failed.'), {stderr:fs.readFileSync(path.join(work, 'check-error'), 'utf8')})
   if (wait.status === 4) {
     saved.failed = true
-    const jobs = snapshot(pass,pr,final).statusCheckRollup.filter(job => job.conclusion !== 'SUCCESS')
+    const jobs = snapshot(pass,pr,final,deadline).statusCheckRollup.filter(job => job.conclusion !== 'SUCCESS')
     requireThat(jobs.length && jobs.every(job => job.status === 'COMPLETED' && job.conclusion === 'FAILURE' &&
       text(job.detailsUrl) && !(phase.correction?.retry && phase.correction.links.includes(job.detailsUrl))) &&
       Date.now() < deadline, 'unconfirmed CI failure.')
     write(phase.failure, {id,pr,final,links:jobs.map(job => job.detailsUrl).sort()})
   }
   requireThat(wait.status === 0, 'CI did not pass.')
-  const live = snapshot(pass, pr, final)
+  const live = snapshot(pass, pr, final, deadline)
   const check = passed(live.statusCheckRollup, 'Check')
   const devTip = live.devTip
   const links = passed(live.statusCheckRollup, 'Harness')
@@ -840,11 +859,12 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, befor
   saved.jobs = jobs
   saved.base = live.baseRefOid
   const result = {id, pr, base: pass.base, final, check, harness, body}
-  for (const link of check) verifyRun(runId(link), 'Check', {...result, devTip})
+  const expected = {...result, devTip, deadline}
+  for (const link of check) verifyRun(runId(link), 'Check', expected)
   const correctedRuns = phase.correction?.retry
     ? phase.correction.links.flatMap(link => link.match(/\/actions\/runs\/(\d+)\//)?.[1] ?? [])
     : []
-  verifyHarness(result, devTip, correctedRuns, saved.replaced)
+  verifyHarness(expected, correctedRuns, saved.replaced)
   requireThat(publication(id, true).final === final, 'head changed during CI.')
   requireThat(Date.now() < deadline, 'CI deadline expired.')
   write(path.join(pass.dir, 'ready'), result)
