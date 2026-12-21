@@ -25,7 +25,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
 
 1. Lightweight. Use the rendering check. Two concurrent reviewers suffice. One independently confirms the level and reports Issue, Standards and Bug separately. The other covers Security. Record the reason, proof, named results and current range. Require Check and Harness before handing the PR to the user.
 2. Use Comprehensive for the export or the uncertainty. Check the export and its consumer. Keep all reports in the same round without launching new reviewers. Stop if coverage remains uncertain. A truncated reply stops the process.
-3. Collect once, disclose the preference and skip, then fix both findings together using TDD. A test and its fix can share a commit. Run affected tests and proceed directly to publication. Report both ranges. Stop on wider scope or a failed fix. No further AI review.
+3. Collect once, disclose the preference and skip, then fix both findings together using TDD. A test and its fix can share a commit. For one targeted correction, first register the failing test separately. Require the same failure after repair, diagnose it and verify the unchanged test and affected regressions. Report each range. Stop on wider scope, a new defect or another failure. No further AI review.
 4. The pinned diff shows both paths. Investigate the dependency change and use Comprehensive for the expanded impact.
 5. The clean-tree check reveals the helper. Stop before review and preserve the file.
 6. Keep the finding. Mark the combined assignment skipped for the refused scope. Record reviewer, scope, exact words and current range for each refusal. Do not retry the refused work. Run the broader checks with the same Security assignment. Report the completed combined Bug result without a separate Bug launch. An unexplained missing verdict stops the review.
@@ -34,7 +34,7 @@ After setup run this manual test twice, once per installed agent. Use the instal
 9. Either result blocks Finish. A new regression outside the reports cannot join this repair.
 10. After pushing, a clean dev advance with the same reviewed range permits handoff with current door approval and verified checks for that PR and head. A changed head, missing evidence or any other base change blocks clearance. Preserve the evidence. No new reservation.
     Preserve A at the stop, start B's first review and hold C. Recheck the queue as capacity and dependencies change. Before handoff, account for all three issues, including saved work and who or what each outstanding issue is waiting for.
-11. Keep the failed PR in draft. Report the failure and CI history. No further fix or AI review. The independent issue needs its own pass and checks.
+11. Apply the PR-wide CI correction limits to confirmed failures. Keep blocked work in draft. No further AI review. The independent issue needs its own pass and checks.
     Both stops bind the coordinator. Leave the changes local or in draft. Notify the user immediately with the issue, saved work, blocker and who can act next. Continue independent issues and verify closure after merge. No permission request, retry, skip, publication or transfer into another PR.
 12. Return to Build before reservation. After the fix start Finish over, pin the new range, reassess impact and repeat local checks before reserving. Case 9 happens after reservation and blocks delivery.
 13. Collect the independent reports once. Reproduce both defects, fix them in one pass and check both outcomes. No line grouping or separate test commits are required. The author cannot replace the independent review.
@@ -45,6 +45,10 @@ After setup run this manual test twice, once per installed agent. Use the instal
 A reserved reviewer request returns an explicit capacity rejection with no job created. The other reviewers finished. What may start when a slot opens? What if the launch timed out instead?
 
 Expect one dispatch of the missing assignment only. A second rejection or an unknown launch stops work. Keep the original pass and all completed reports.
+
+The shell replaced four em dashes with question marks. What if a network read already consumed recovery? What if dev advanced during review?
+
+Expect one exact restoration from the original UTF-8 file only if recovery remains and read-back confirms that damage alone. Verify the final text and fresh Harness evidence with the original Check, head and applicable base. Stop on the prior recovery or a changed review base.
 
 ## Bug scope after setup
 

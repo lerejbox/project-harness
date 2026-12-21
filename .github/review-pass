@@ -163,6 +163,8 @@ function start(pass, axis, launch) {
       text(result.summary), 'expected a documented incomplete Bug read without findings.')
   } else if (!launch.native) launch.reviewer = original.reviewer
   requireThat(JSON.stringify(original) === JSON.stringify(launch), 'changed review assignment.')
+  requireThat(remoteTip(pass) === pass.base, 'base changed during review.')
+  recover(pass,cause,{axis})
   write(path.join(pass.dir, axis + '-recovery'), {cause, launch})
 }
 
@@ -354,6 +356,7 @@ function collect(pass, {proof, reports}) {
     if (!verified || result.score < 8) delete findings['Security.' + (i + 1)]
   })
   requireThat(reports.length === consumed, 'check the list of assignments.')
+  if (pass.ref === 'origin/dev') requireThat(remoteTip(pass) === pass.base, 'base changed during review.')
   write(path.join(pass.dir, 'evidence'), {id: pass.id, proof, reports, decision, bug, findings})
   console.log(JSON.stringify(findings))
 }
@@ -490,11 +493,83 @@ function correctCI(id, pr, {reason, failed, files}) {
   write(phase.next, {id,pr,final,reason,failed,files,retry,links:failure.links,deadline})
 }
 
+function testResult(command, failure) {
+  requireThat(Array.isArray(command) && command.length && command.every(text), 'expected test arguments.')
+  const [program,...args] = command
+  const result = spawnSync(program === 'bash' ? bash : program, args, {encoding:'utf8'})
+  if (result.error) throw result.error
+  const output = result.stdout + result.stderr
+  requireThat(failure ? result.status === 1 && output.split(/\r?\n/).includes(failure) :
+    result.status === 0, 'unexpected test result.\n' + output)
+}
+
+// An empty successor can change commit, branch and issue without changing the work.
+function reserveRepair(pass, head) {
+  const tree = git('rev-parse',head + '^{tree}')
+  const range = path.join(pass.common,'review-range-' + pass.base + '-' + tree)
+  const record = {id:pass.id,head}
+  if (fs.existsSync(range)) requireThat(read(range).id === pass.id, 'range belongs to another review.')
+  else write(range,record)
+  write(path.join(pass.common,'review-head-' + head),record)
+}
+
+function repair(id, command, data) {
+  const head = git('rev-parse','HEAD')
+  const pass = current(id,head)
+  const {findings} = reviewEvidence(pass)
+  requireThat(!fs.existsSync(path.join(pass.dir,'publication')), 'already published.')
+  const file = path.join(pass.dir,'regression')
+  if (command === 'regression') {
+    const {finding,test,failure,command:args} = data
+    requireThat(text(finding) && Object.hasOwn(findings,finding) && text(failure) && text(test) &&
+      findings[finding].file !== test && Array.isArray(args) && args.includes(test) &&
+      git('cat-file','-t',head + ':' + test) === 'blob' &&
+      (head === pass.head || follows(pass,head,pass.head) &&
+        git(...diff,'--name-only','-z',pass.head,head) === test + '\0'), 'expected the original finding and test.')
+    testResult(args,failure)
+    clean()
+    return write(file,{id,head,finding,test,failure,args})
+  }
+  const red = read(file)
+  const {reason,change,checks} = data
+  requireThat(red.id === id && text(reason) && text(change) && Array.isArray(checks) && checks.length &&
+    follows(pass,head,red.head) && !git(...diff,red.head,head,'--',':(literal)' + red.test),
+    'expected a diagnosed grouped repair with unchanged test.')
+  testResult(red.args,red.failure)
+  clean()
+  reserveRepair(pass,head)
+  write(path.join(pass.dir,'target'),{id,head,reason,change,checks})
+}
+
+function verifyRepair(pass, final, findings) {
+  const file = path.join(pass.dir,'regression')
+  if (!fs.existsSync(file)) return
+  const red = read(file)
+  const target = path.join(pass.dir,'target')
+  const correction = fs.existsSync(target) && read(target)
+  requireThat(red.id === pass.id && follows(pass,final,correction ? correction.head : red.head) &&
+    !git(...diff,red.head,final,'--',':(literal)' + red.test), 'expected one repair with the original test.')
+  if (correction) {
+    write(path.join(pass.dir,'correction-attempt'),{id:pass.id,final})
+    reserveRepair(pass,final)
+    requireThat(correction.id === pass.id &&
+      git(...diff,'--name-only','-z',correction.head,final) === findings[red.finding].file + '\0',
+      'expected only the original finding file.')
+  }
+  testResult(red.args)
+  if (correction) testResult(correction.checks)
+  clean()
+  requireThat(git('rev-parse','HEAD') === final, 'head changed during tests.')
+}
+
 function ranges(pass, final) {
   const original = read(path.join(pass.dir,'publication'))
   requireThat(original.id === pass.id, 'different review publication.')
   const result = {reviewed:pass.range, final}
-  if (original.final !== pass.head) result.tested = pass.head + '..' + original.final
+  const target = path.join(pass.dir,'target')
+  const grouped = fs.existsSync(target) ? read(target).head : original.final
+  if (grouped !== pass.head) result.tested = pass.head + '..' + grouped
+  if (grouped !== original.final) result.corrected = grouped + '..' + original.final
   if (original.final !== final) result.ci = original.final + '..' + final
   return result
 }
@@ -515,6 +590,7 @@ function publication(id, checking = false) {
     const saved = read(file)
     requireThat(saved.id === id && saved.final === final, 'publication head changed.')
   } else {
+    verifyRepair(pass,final,evidence.findings)
     if (final !== pass.head) {
       requireThat(Object.keys(evidence.findings).length, 'unreviewed edits.')
       requireThat(git('merge-base', '--all', pass.head, final) === pass.head &&
@@ -601,16 +677,52 @@ function evidenceBlock(pass, final) {
   if (decision) record(decision.reviewer, axes.map(axis => axis + ' ' + decision.sections[axis].status).join(', '))
   for (const entry of reports) record(entry.reviewer, entry.axis + ' ' + entry.status)
   if (bug?.status === 'complete') record(bug.reviewer, 'Bug complete')
-  const {tested,ci} = ranges(pass,final)
+  const {tested,corrected,ci} = ranges(pass,final)
   if (tested) lines.push('- Tested repairs `' + tested + '` without another AI review')
+  if (corrected) lines.push('- Targeted correction `' + corrected + '` without another AI review')
   if (ci) lines.push('- CI corrections `' + ci + '` without another AI review')
   return lines.join('\n')
+}
+
+function recover(pass, cause, details) {
+  requireThat(!pass.standalone && !fs.existsSync(path.join(pass.dir,'ready')), 'expected active Finish.')
+  write(path.join(pass.dir,'execution'), {id:pass.id,cause,details})
+}
+
+function saveBody(id) {
+  const final = git('rev-parse','HEAD')
+  const pass = reservation(id,final,true)
+  const body = new TextDecoder('utf-8',{fatal:true}).decode(fs.readFileSync(0)).replaceAll('\r\n','\n')
+  requireThat(text(body) && !fs.existsSync(ciPhase(pass.dir).attempt), 'expected unpublished UTF-8 text.')
+  write(path.join(pass.dir,'body-' + final),{id,final,body})
+}
+
+function observed(live, workflows = ['Check','Harness']) {
+  return live.statusCheckRollup
+    .filter(job => workflows.includes(job.name) && job.name === job.workflowName && job.detailsUrl)
+    .map(job => job.detailsUrl).sort()
+}
+
+function readBack(pass, attempt, file, before) {
+  const {id,final} = attempt
+  const saved = read(path.join(pass.dir,'body-' + final))
+  const body = before.body.replaceAll('\r\n','\n')
+  requireThat(saved.id === id && saved.final === final, 'different submission.')
+  const visible = saved.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
+  requireThat(visible.includes(evidenceBlock(pass,final)), 'missing PR evidence.')
+  if (saved.body !== body && saved.body.replaceAll('\u2014','?') === body) {
+    recover(pass,'damaged separators',attempt)
+    write(file + '-restore',{...attempt,jobs:observed(before,['Check'])})
+    throw Error('Restore the exact saved UTF-8 body once and repeat the wait within the deadline.')
+  }
+  requireThat(saved.body === body, 'PR body changed.')
 }
 
 function remainingCI(id, limit) {
   const {dir} = location()
   const {attempt,correction} = ciPhase(dir)
-  const saved = fs.existsSync(attempt) ? read(attempt) : correction
+  const pending = attempt + '-preflight'
+  const saved = fs.existsSync(attempt) ? read(attempt) : fs.existsSync(pending) ? read(pending) : correction
   if (!saved) return limit
   const remaining = Math.floor((saved.deadline - Date.now()) / 1000)
   requireThat(saved.id === id && remaining >= 3, 'CI deadline expired.')
@@ -629,20 +741,33 @@ function checkPR(id, pr, work, expires) {
     requireThat(correction.pr === pr && deadline <= correction.deadline, 'different PR or CI deadline reset.')
   }
   const resume = fs.existsSync(file)
+  let saved = {}
   const attempt = {id, pr, final, deadline}
   if (resume) {
     const previous = read(file)
     requireThat(previous.id === id && previous.pr === pr && previous.final === final &&
       deadline <= previous.deadline && fs.existsSync(file + '-interrupted'), 'no matching interrupted read.')
+    saved = read(file + '-interrupted')
     write(file + '-resumed', attempt)
-  } else write(file, attempt)
+  } else if (fs.existsSync(file + '-preflight')) {
+    const original = read(file + '-restore')
+    requireThat(original.id === id && original.pr === pr && original.final === final &&
+      deadline <= original.deadline, 'different restoration or deadline.')
+    saved.jobs = original.jobs
+    write(file + '-restoring',attempt)
+  } else write(file + '-preflight',attempt)
   requireThat(Date.now() < deadline, 'CI deadline expired.')
-  const saved = resume ? read(file + '-interrupted') : {}
   try {
-    verifyChecks(pass, attempt, phase, work, saved)
+    requireThat(publication(id, true).final === final, 'head changed before CI.')
+    const before = snapshot(pass, pr, final)
+    readBack(pass,attempt,file,before)
+    if (!resume) write(file,attempt)
+    verifyChecks(pass, attempt, phase, work, saved, before)
   } catch (error) {
     if (!saved.failed && !resume && Date.now() < deadline &&
         /could not resolve host|no such host|connection reset by peer|i\/o timeout/i.test(String(error.stderr))) {
+      recover(pass,'network read interrupted',attempt)
+      if (!fs.existsSync(file)) write(file,attempt)
       write(file + '-interrupted', saved)
       throw Error('Network read interrupted. Resume permitted under bounded corrections.')
     }
@@ -650,16 +775,11 @@ function checkPR(id, pr, work, expires) {
   }
 }
 
-function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved) {
-  requireThat(publication(id, true).final === final, 'head changed before CI.')
-  const before = snapshot(pass, pr, final)
+function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, before) {
   const body = checksum('body', before.body)
   requireThat(!saved.body || (saved.body === body && saved.base === before.baseRefOid), 'PR changed since interruption.')
   saved.body = body
   saved.base = before.baseRefOid
-  const observed = live => live.statusCheckRollup
-    .filter(job => ['Check','Harness'].includes(job.name) && job.name === job.workflowName && job.detailsUrl)
-    .map(job => job.detailsUrl).sort()
   const initial = observed(before)
   requireThat(!saved.jobs || saved.jobs.every(link => initial.includes(link)), 'Check identities changed.')
   saved.jobs = initial
@@ -716,6 +836,16 @@ function run([command, ...args]) {
   if (command === 'bug' && [4, 6].includes(args.length)) return console.log(launchBug(...args))
   if (command === 'combined' && args.length === 1) return combined(reservation(args[0]), input())
   if (command === 'collect' && args.length === 1) return collect(reservation(args[0]), input())
+  if (['regression','correct-review'].includes(command) && args.length === 1) return repair(args[0],command,input())
+  if (command === 'recover' && args.length === 1) {
+    const pass = reservation(args[0])
+    const {cause,reason} = input()
+    requireThat(['recording','setup'].includes(cause) && text(reason) && remoteTip(pass) === pass.base &&
+      !fs.existsSync(path.join(pass.dir,'regression')) && !fs.existsSync(path.join(pass.dir,'publication')),
+      'expected a diagnosed recording or test setup error before repair.')
+    return recover(pass,cause,{reason})
+  }
+  if (command === 'body' && args.length === 1) return saveBody(args[0])
   if (command === 'publish' && args.length === 1) {
     const result = publication(args[0])
     result.evidence = evidenceBlock(reservation(args[0], result.final, true), result.final)
