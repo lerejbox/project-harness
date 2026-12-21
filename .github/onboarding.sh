@@ -89,7 +89,7 @@ enable_protection() {
     main)
       [ "$(settings_api 'repos/{owner}/{repo}' --jq .default_branch)" = main ] || die "Confirm main is the GitHub default branch."
       required_checks=yes
-      set_required_checks ;;
+      set_required_checks "${2:-}" ;;
     dependabot)
       dependabot=yes
       set_dependabot
@@ -121,7 +121,7 @@ start_dev() {
 }
 
 complete_project() {
-  local sha=$1
+  local sha=$1 refused=no
   recovery="After resolving the problem, run bash .harness/scripts/setup --resume."
   git config core.hooksPath .harness/hooks || die "Cannot enable project hooks."
   if [ "$(git config --local --get harness.checked)" != "$sha" ]; then
@@ -131,8 +131,11 @@ complete_project() {
   if [ "$required_checks" = yes ]; then
     if [ "$wizard" = yes ]; then
       (enable_protection main) || say "Protection unverified. Inspect GitHub rules and run harness doctor."
-    else
-      enable_protection main
+    elif ! enable_protection main defer-refusal; then
+      refused=yes
+      git config --local harness.protectionPending yes || die "Cannot record pending branch protection."
+    elif [ "$(git config --local --get harness.protectionPending)" = yes ]; then
+      git config --local --unset harness.protectionPending || die "Cannot clear pending branch protection."
     fi
   else
     say "GitHub protection unchanged. Check the rules for main before accepting changes."
@@ -140,6 +143,7 @@ complete_project() {
   verify
   start_dev "$sha"
   recovery=""
+  [ "$refused" = no ] || die "Protection incomplete. Resolve the ruleset problem and run bash .harness/scripts/setup --resume before accepting changes."
 }
 
 installed_command() {
@@ -160,7 +164,16 @@ installed_command() {
       [ "$(git rev-parse HEAD)" = "$sha" ] && [ "$(git ls-remote origin refs/heads/main)" = "$sha"$'\t'refs/heads/main ] &&
         [ "$(git remote get-url origin | git hash-object --stdin)" = "$(git config --local --get harness.destination)" ] &&
         [ -z "$(git status --porcelain)" ] || die "The project has changed since setup. Inspect main and dev before continuing."
-      if [ "$branch" = dev ]; then start_dev "$sha"; return; fi
+      if [ "$branch" = dev ]; then
+        if [ "$(git config --local --get harness.protectionPending)" = yes ]; then
+          required_checks=yes
+          labels="$labels one-way-door two-way-door"
+          complete_project "$sha"
+        else
+          start_dev "$sha"
+        fi
+        return
+      fi
       [ "$branch" = main ] || die "Return to main before resuming."
       git fetch -q origin main && git branch --set-upstream-to=origin/main main >/dev/null &&
         git remote set-head origin main || die "Cannot restore tracking for main."
