@@ -37,6 +37,26 @@ choose_project() {
   name=${repo##*/}
   description=""
   auto_merge=no one_way_doors=none language=other wizard=yes assume_yes=true
+  initialize_main
+}
+
+scripted_project() {
+  project_config=$(node -e '
+    const {defaults,validate} = require(process.argv[1])
+    const cfg = defaults()
+    const [hook,protect,alerts,skills] = process.argv.slice(2)
+    cfg.commitHook = hook === "yes"
+    cfg.protectMain = protect === "yes"
+    cfg.dependabot = alerts === "yes"
+    cfg.autoMerge = false
+    for (const skill of Object.keys(cfg.skills)) cfg.skills[skill] = skills.split(",").includes(skill)
+    console.log(JSON.stringify(validate(cfg),null,2))
+  ' "$template_dir/.github/harness-settings.cjs" "$pre_commit" "$required_checks" "$dependabot" "$skills") ||
+    die "Invalid project settings. Nothing was installed."
+  initialize_main
+}
+
+initialize_main() {
   if [ "$branch" != main ]; then
     require_empty_clone
     git symbolic-ref HEAD refs/heads/main || die "Cannot initialize main in the empty clone."

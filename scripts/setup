@@ -36,32 +36,31 @@ New project
 Installed project
   node .github/harness.cjs config       Review and change project settings.
   node .github/harness.cjs doctor       Diagnose the current environment.
-  bash scripts/setup --resume           Finish an interrupted first push.
-  bash scripts/setup --verify  Check the installation using saved settings.
+  bash .harness/scripts/setup --resume  Finish an interrupted first push.
+  bash .harness/scripts/setup --verify  Check the installation using saved settings.
   Older installations keep their recorded release and settings.
 
 Scripted setup
   Any choice flag below or --yes skips the wizard and final confirmation.
   Setup asks remaining questions unless you use --yes to accept defaults.
-  New installs still push. Scripted defaults for a new release follow.
+  New installs build the same .harness package, push main and start dev.
+  Scripted defaults for a new release follow.
 
   --name TEXT                  Project name (clone directory name)
   --description TEXT           What the project does in one sentence
-  --agents claude|codex|both   Detect installed agents by default
-  --skills LIST                Comma-separated grill,retro,maintain or none (default)
-  --reviewer provider=session  Inherit session settings (default)
-  --reviewer provider=model:effort  Set once per selected provider (claude or codex)
-                               Applies only to Standards and Issue reviews.
-  --language python|typescript|other  Fixed preset or skip tools (other, default)
-  --tooling-policy JSON        Complete policy instead of --language. See
-                               .github/tooling.json in a wizard installation.
-                               Commit checks require --pre-commit yes.
-  --pre-commit yes|no          Activate hooks (yes). Active hooks stay on.
+  --agents claude|codex|both   Check prerequisites (default auto-detect).
+                               Both agents receive the skills.
+  --skills LIST                Comma-separated grill,maintain or none (default).
+                               Retro is always included. Listing retro is accepted.
+  --pre-commit yes|no          Run optional commit checks (yes). Package checks stay on.
   --required-checks yes|no     Require a PR, Check and Harness (yes)
   --dependabot yes|no          Enable alerts and security updates (yes)
                                For both GitHub options, no keeps current settings.
-  --one-way-doors TEXT         Quote irreversible changes separated by ";"
-                               or use none (default).
+  --one-way-doors none         Add custom entries in docs/one-way-doors.md after setup.
+  --language other            Checks use automatic detection. Fixed presets and
+                               --tooling-policy are unsupported for new packages.
+  --reviewer                   Unsupported for new packages. Use the wizard or
+                               harness config reviewers for Standards and Issue settings.
   --auto-merge no              Scripted installs stay manual. The wizard offers reviewed dev merges.
                                The optional workflow is for legacy adoption only.
   --command-guardrails yes     Required for releases
@@ -1698,6 +1697,13 @@ start_new_project() {
   validate_selection
   repo=$(basename "$PWD")
   before_repo=true
+  if [ "$legacy" = no ] && [ "$scripted" = yes ]; then
+    [ -z "$requested_policy" ] || die "New packages detect tools automatically. Remove --tooling-policy."
+    [ "${language:-other}" = other ] || die "New packages detect languages automatically. Remove --language or use other."
+    [ "${one_way_doors:-none}" = none ] || die "Remove --one-way-doors and add entries in docs/one-way-doors.md after setup."
+    [ "${#reviewer_changes[@]}" = 0 ] || die "Remove --reviewer and use the wizard or harness config reviewers after setup."
+    language=other one_way_doors=none
+  fi
   if ! $assume_yes && [ "$scripted" = no ]; then
     load_installer
     if [ "$legacy" = yes ]; then
@@ -1716,7 +1722,12 @@ start_new_project() {
   say "Installing $template_repo $release."
   if [ "$wizard" = no ]; then
     load_installer
-    [ -z "$requested_policy" ] || validate_policy
+    if [ "$legacy" = yes ]; then
+      [ -z "$requested_policy" ] || validate_policy
+    else
+      . "$template_dir/.github/onboarding.sh" || die "Choose a release with the project menu."
+      scripted_project
+    fi
   fi
   local planned="$template_dir/.git/planned" entries="$template_dir/.git/entries" prepared="$template_dir/.git/prepared" configured=""
   install_release

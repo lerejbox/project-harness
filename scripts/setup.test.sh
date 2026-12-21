@@ -158,7 +158,8 @@ HOOK
         *"-X PUT"*) touch "$dependabot" ;;
         *"-X DELETE"*) rm -f "$dependabot" ;;
         *vulnerability-alerts*) [ -f "$dependabot" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
-        *) [ -f "$dependabot" ] && echo true || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+        *automated-security-fixes*"--jq"*) [ -f "$dependabot" ] && echo true || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
+        *) [ -f "$dependabot" ] && echo '{"enabled":true}' || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; } ;;
       esac
       exit 0 ;;
     esac
@@ -233,16 +234,63 @@ empty_clone() {
   echo "empty clone $1" >> "$GH_LOG"
 }
 
-# A new project, every answer given as a flag. Prints setup's output; returns its exit code.
+# Create older installations for legacy configuration and recovery tests. Prints setup's output; returns its exit code.
 new_project() { # name, then any extra flags
   local name=$1
   shift
   empty_clone "$name"
-  (cd "$work/$name" && bash "$setup" --new --release v9.8.7 --name "Demo" --description "A demo app." \
+  (cd "$work/$name" && bash "$setup" --legacy-prompts --new --release v9.8.7 --name "Demo" --description "A demo app." \
     --language other --auto-merge no --one-way-doors none --required-checks yes --yes "$@" 2>&1 </dev/null)
 }
 
 check_release_help
+empty_clone choices
+(
+  set -e
+  cd "$work/choices"
+  for choice in '--reviewer codex=session' '--language python' '--tooling-policy {}' '--one-way-doors Publish'; do
+    if bash "$setup" --new --release v9.8.7 --yes "${choice%% *}" "${choice#* }" > "$work/refusal" 2>&1; then exit 1; fi
+    grep -Fq -- "${choice%% *}" "$work/refusal"
+    test -z "$(git status --porcelain)"
+    test -z "$(git ls-remote origin)"
+  done
+  git symbolic-ref HEAD refs/heads/trunk
+  bash "$setup" --new --release v9.8.7 --name Demo --description Demo --agents codex \
+    --skills grill,maintain --pre-commit no --dependabot no --required-checks no \
+    --auto-merge no --language other --one-way-doors none --capabilities=2 3>"$work/report" </dev/null
+  grep -Fxq 'pre_commit=disabled' "$work/report"
+  grep -Fxq 'auto_merge=disabled' "$work/report"
+  test "$(git branch --show-current)" = dev
+  test -f .agents/skills/grill/SKILL.md
+  test -f .claude/skills/maintain/SKILL.md
+  node -e 'const cfg=require("./.github/harness-config.json")
+    if (cfg.commitHook || cfg.dependabot || !cfg.skills.grill || !cfg.skills.maintain) process.exit(1)'
+) > "$work/choice-log" 2>&1
+[ "$?" = 0 ] || { cat "$work/choice-log" "$work/refusal"; fail "scripted choices"; }
+empty_clone flagged
+(
+  set -e
+  cd "$work/flagged"
+  bash "$setup" --new --release v9.8.7 --name Demo --description "A demo app." \
+    --agents both --required-checks no --yes </dev/null
+  test -f .harness/package.cjs
+  grep -Fxq '# Demo' AGENTS.md
+  grep -Fxq 'A demo app.' AGENTS.md
+  node -e 'const cfg=require("./.github/harness-config.json")
+    if (cfg.protectMain || cfg.autoMerge || !cfg.commitHook || !cfg.dependabot) process.exit(1)'
+  node .github/harness.cjs update --check
+  # Native Node on Windows cannot launch the shell gh stub directly.
+  cat > "$work/doctor-gh.cjs" <<'NODE'
+const cp = require('node:child_process')
+const spawn = cp.spawnSync
+cp.spawnSync = (cmd,args,opts) => cmd === 'gh'
+  ? spawn('bash',['-c','exec gh "$@"','gh',...args],opts)
+  : spawn(cmd,args,opts)
+NODE
+  node -r "$work/doctor-gh.cjs" .github/harness.cjs doctor
+  git ls-files > "$work/flag-files"
+) > "$work/flag-log" 2>&1
+[ "$?" = 0 ] || { cat "$work/flag-log"; fail "flag install"; }
 empty_clone onboarding
 (
   set -e
@@ -260,6 +308,7 @@ empty_clone onboarding
   [ "$(git symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main ]
   [ -z "$(git status --porcelain)" ]
   test -f .github/harness-config.json
+  git ls-files | diff -u "$work/flag-files" -
   bash "$here/.github/retro.test.sh"
   for root in .agents .claude; do
     test -f "$root/skills/retro/SKILL.md"
@@ -389,7 +438,7 @@ empty_clone interrupted
 if [ "${1:-}" = --onboarding ]; then exit "$failures"; fi
 # Supplying every supported choice needs no answer about automatic merging.
 empty_clone manualmerge
-out=$(cd "$work/manualmerge" && bash "$setup" --new --release v9.8.7 --name Demo --description Demo \
+out=$(cd "$work/manualmerge" && bash "$setup" --legacy-prompts --new --release v9.8.7 --name Demo --description Demo \
   --language other --agents codex --skills none --reviewer codex=sample:high --one-way-doors none \
   --pre-commit no --dependabot no --required-checks no </dev/null 2>&1) ||
   fail "scripted release expected an extra choice: $out"
@@ -769,7 +818,7 @@ JS
   policy='{"languages":["typescript"],"commit":false,"features":{"format":false,"lint":false,"types":true,"tests":false}}'
   cp "$setup" "$work/saved-setup"
   install_ts() {
-    bash "$work/saved-setup" --new --yes --release "$1" --agents both --skills retro \
+    bash "$work/saved-setup" --legacy-prompts --new --yes --release "$1" --agents both --skills retro \
       --description Demo --pre-commit no --dependabot no --required-checks no \
       --tooling-policy "$policy" --capabilities 3>"$work/ts-status"
   }
@@ -1052,7 +1101,7 @@ JS
   # Unicode display names survive catalogue setup and switching the checks off.
   empty_clone unicode
   cd "$work/unicode"
-  bash "$work/saved-setup" --new --yes --release v9.8.7 --name '東京' --description Demo \
+  bash "$work/saved-setup" --legacy-prompts --new --yes --release v9.8.7 --name '東京' --description Demo \
     --pre-commit no --dependabot no --required-checks no --tooling-policy "$policy" >"$work/ts-output"
   grep -Fxq '# 東京' AGENTS.md
   node -e 'require("node:assert/strict").match(require("./package.json").name, /^[a-z0-9]+(-[a-z0-9]+)*$/)'
@@ -1266,7 +1315,7 @@ echo codex=session > .github/reviewer-settings && git add .github/reviewer-setti
 HOOK
   chmod +x .git/hooks/pre-commit
   : > "$GH_LOG"
-  if bash "$setup" --new --release v9.8.7 --yes --agents codex --reviewer codex=sample:high \
+  if bash "$setup" --legacy-prompts --new --release v9.8.7 --yes --agents codex --reviewer codex=sample:high \
       --description Demo --pre-commit no --required-checks no >"$work/reviewer-output" 2>&1; then exit 1; fi
   grep -q 'reviewer-settings' "$work/reviewer-output"
   git show HEAD:.github/reviewer-settings | grep -qx codex=session
