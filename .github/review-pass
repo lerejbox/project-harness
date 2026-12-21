@@ -106,8 +106,7 @@ function begin(head, base, ref, issue, provider, level, author, mode = 'finish')
   const record = {reviewers, id, branch, head, base, ref, range: start + '..' + head, issue, provider, level, author, standalone}
   fs.mkdirSync(dir, {mode: 0o700})
   if (issue !== '-') write(path.join(common, 'review-issue-' + issue), record)
-  write(path.join(common, 'review-range-' + start + '-' + git('rev-parse', head + '^{tree}')), {id, head})
-  write(path.join(common, 'review-head-' + head), {id, head})
+  reserveHead(common,start,id,head)
   write(path.join(dir, 'reservation'), record)
   return id
 }
@@ -501,16 +500,27 @@ function testResult(command, failure) {
   const output = result.stdout + result.stderr
   requireThat(failure ? result.status === 1 && output.split(/\r?\n/).includes(failure) :
     result.status === 0, 'unexpected test result.\n' + output)
+  return checksum('test',[result.stdout,result.stderr])
 }
 
 // An empty successor can change commit, branch and issue without changing the work.
-function reserveRepair(pass, head) {
+function reserveHead(common, base, id, head) {
   const tree = git('rev-parse',head + '^{tree}')
-  const range = path.join(pass.common,'review-range-' + pass.base + '-' + tree)
-  const record = {id:pass.id,head}
-  if (fs.existsSync(range)) requireThat(read(range).id === pass.id, 'range belongs to another review.')
+  const range = path.join(common,'review-range-' + base + '-' + tree)
+  const record = {id,head}
+  if (fs.existsSync(range)) requireThat(read(range).id === id, 'range belongs to another review.')
   else write(range,record)
-  write(path.join(pass.common,'review-head-' + head),record)
+  write(path.join(common,'review-head-' + head),record)
+}
+
+function groupedAttempt(pass, head) {
+  const file = path.join(pass.dir,'grouped-attempt')
+  if (fs.existsSync(file)) {
+    const saved = read(file)
+    return requireThat(saved.id === pass.id && saved.head === head, 'grouped repair changed.')
+  }
+  reserveHead(pass.common,pass.base,pass.id,head)
+  write(file,{id:pass.id,head})
 }
 
 function repair(id, command, data) {
@@ -520,25 +530,39 @@ function repair(id, command, data) {
   requireThat(!fs.existsSync(path.join(pass.dir,'publication')), 'already published.')
   const file = path.join(pass.dir,'regression')
   if (command === 'regression') {
-    const {finding,test,failure,command:args} = data
-    requireThat(text(finding) && Object.hasOwn(findings,finding) && text(failure) && text(test) &&
-      findings[finding].file !== test && Array.isArray(args) && args.includes(test) &&
-      git('cat-file','-t',head + ':' + test) === 'blob' &&
+    const candidates = Array.isArray(data) ? data : [data]
+    const files = new Set(candidates.map(item => item.test))
+    requireThat(candidates.length && new Set(candidates.map(item => item.finding)).size === candidates.length &&
       (head === pass.head || follows(pass,head,pass.head) &&
-        git(...diff,'--name-only','-z',pass.head,head) === test + '\0'), 'expected the original finding and test.')
-    testResult(args,failure)
+        git(...diff,'--name-only','-z',pass.head,head).split('\0').slice(0,-1).every(name => files.has(name))),
+      'expected tests alone for distinct findings.')
+    const tests = candidates.map(({finding,test,failure,command:args}) => {
+      requireThat(text(finding) && Object.hasOwn(findings,finding) && text(failure) && text(test) &&
+        !files.has(findings[finding].file) && Array.isArray(args) && args.includes(test) &&
+        git('cat-file','-t',head + ':' + test) === 'blob', 'expected the original finding and test.')
+      return {finding,test,failure,args,signature:testResult(args,failure)}
+    })
     clean()
-    return write(file,{id,head,finding,test,failure,args})
+    return write(file,{id,head,tests})
   }
   const red = read(file)
-  const {reason,change,checks} = data
+  const {reason,change,checks,finding = red.tests.length === 1 ? red.tests[0].finding : null} = data
   requireThat(red.id === id && text(reason) && text(change) && Array.isArray(checks) && checks.length &&
-    follows(pass,head,red.head) && !git(...diff,red.head,head,'--',':(literal)' + red.test),
-    'expected a diagnosed grouped repair with unchanged test.')
-  testResult(red.args,red.failure)
+    red.tests.some(item => item.finding === finding) && follows(pass,head,red.head),
+    'expected a diagnosed grouped repair.')
+  groupedAttempt(pass,head)
+  verifyTests(red,head,finding)
+  write(path.join(pass.dir,'target'),{id,head,reason,change,checks,finding})
+}
+
+function verifyTests(red,head,remaining) {
+  for (const {test,args,failure,signature,finding} of red.tests) {
+    requireThat(!git(...diff,red.head,head,'--',':(literal)' + test), 'changed regression test.')
+    if (finding === remaining) requireThat(testResult(args,failure) === signature, 'failure changed.')
+    else testResult(args)
+  }
   clean()
-  reserveRepair(pass,head)
-  write(path.join(pass.dir,'target'),{id,head,reason,change,checks})
+  requireThat(git('rev-parse','HEAD') === head, 'head changed during tests.')
 }
 
 function verifyRepair(pass, final, findings) {
@@ -547,16 +571,16 @@ function verifyRepair(pass, final, findings) {
   const red = read(file)
   const target = path.join(pass.dir,'target')
   const correction = fs.existsSync(target) && read(target)
-  requireThat(red.id === pass.id && follows(pass,final,correction ? correction.head : red.head) &&
-    !git(...diff,red.head,final,'--',':(literal)' + red.test), 'expected one repair with the original test.')
+  requireThat(red.id === pass.id && follows(pass,final,correction ? correction.head : red.head),
+    'expected one repair commit.')
   if (correction) {
     write(path.join(pass.dir,'correction-attempt'),{id:pass.id,final})
-    reserveRepair(pass,final)
+    reserveHead(pass.common,pass.base,pass.id,final)
     requireThat(correction.id === pass.id &&
-      git(...diff,'--name-only','-z',correction.head,final) === findings[red.finding].file + '\0',
+      git(...diff,'--name-only','-z',correction.head,final) === findings[correction.finding].file + '\0',
       'expected only the original finding file.')
-  }
-  testResult(red.args)
+  } else groupedAttempt(pass,final)
+  verifyTests(red,final)
   if (correction) testResult(correction.checks)
   clean()
   requireThat(git('rev-parse','HEAD') === final, 'head changed during tests.')
@@ -657,13 +681,14 @@ function verifyRun(id, name, expected) {
   return run
 }
 
-function verifyHarness(result, devTip, correctedRuns) {
+function verifyHarness(result, devTip, correctedRuns, replaced) {
   const runs = result.harness.map(id => verifyRun(id, 'Harness', {...result, devTip}))
   const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
     -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
     --jq '.data.repository.pullRequest'`, result.pr)
   requireThat(checksum('body', edit.body) === result.body &&
-    (edit.lastEditedAt === null || runs.some(run =>
+    ((!replaced && edit.lastEditedAt === null) || runs.some(run =>
+      !replaced?.includes(String(run.id)) &&
       (run.run_attempt === 1 || correctedRuns.includes(String(run.id))) && Date.parse(run.created_at) > Date.parse(edit.lastEditedAt))),
     'unverified Harness run for the PR body.')
 }
@@ -703,16 +728,21 @@ function observed(live, workflows = ['Check','Harness']) {
     .map(job => job.detailsUrl).sort()
 }
 
+function verifyVisible(pass,final,body) {
+  const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
+  requireThat(visible.includes(evidenceBlock(pass, final)), 'missing PR evidence.')
+}
+
 function readBack(pass, attempt, file, before) {
   const {id,final} = attempt
   const saved = read(path.join(pass.dir,'body-' + final))
   const body = before.body.replaceAll('\r\n','\n')
   requireThat(saved.id === id && saved.final === final, 'different submission.')
-  const visible = saved.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '')
-  requireThat(visible.includes(evidenceBlock(pass,final)), 'missing PR evidence.')
+  verifyVisible(pass,final,saved.body)
   if (saved.body !== body && saved.body.replaceAll('\u2014','?') === body) {
     recover(pass,'damaged separators',attempt)
-    write(file + '-restore',{...attempt,jobs:observed(before,['Check'])})
+    write(file + '-restore',{...attempt,jobs:observed(before,['Check']),
+      replaced:observed(before,['Harness']).map(runId)})
     throw Error('Restore the exact saved UTF-8 body once and repeat the wait within the deadline.')
   }
   requireThat(saved.body === body, 'PR body changed.')
@@ -754,6 +784,7 @@ function checkPR(id, pr, work, expires) {
     requireThat(original.id === id && original.pr === pr && original.final === final &&
       deadline <= original.deadline, 'different restoration or deadline.')
     saved.jobs = original.jobs
+    saved.replaced = original.replaced
     write(file + '-restoring',attempt)
   } else write(file + '-preflight',attempt)
   requireThat(Date.now() < deadline, 'CI deadline expired.')
@@ -780,7 +811,7 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, befor
   requireThat(!saved.body || (saved.body === body && saved.base === before.baseRefOid), 'PR changed since interruption.')
   saved.body = body
   saved.base = before.baseRefOid
-  const initial = observed(before)
+  const initial = observed(before,saved.replaced ? ['Check'] : undefined)
   requireThat(!saved.jobs || saved.jobs.every(link => initial.includes(link)), 'Check identities changed.')
   saved.jobs = initial
   saved.failed = before.statusCheckRollup.some(job => ['FAILURE','CANCELLED'].includes(job.conclusion))
@@ -805,8 +836,7 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, befor
   const jobs = observed(live)
   requireThat(body === checksum('body', live.body) && initial.every(link => jobs.includes(link)),
     'PR body or check identities changed.')
-  const visible = live.body.replace(/<!--[\s\S]*?(?:-->|$)/g, '').replaceAll('\r\n', '\n')
-  requireThat(visible.includes(evidenceBlock(pass, final)), 'missing PR evidence.')
+  verifyVisible(pass,final,live.body)
   saved.jobs = jobs
   saved.base = live.baseRefOid
   const result = {id, pr, base: pass.base, final, check, harness, body}
@@ -814,7 +844,7 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, befor
   const correctedRuns = phase.correction?.retry
     ? phase.correction.links.flatMap(link => link.match(/\/actions\/runs\/(\d+)\//)?.[1] ?? [])
     : []
-  verifyHarness(result, devTip, correctedRuns)
+  verifyHarness(result, devTip, correctedRuns, saved.replaced)
   requireThat(publication(id, true).final === final, 'head changed during CI.')
   requireThat(Date.now() < deadline, 'CI deadline expired.')
   write(path.join(pass.dir, 'ready'), result)

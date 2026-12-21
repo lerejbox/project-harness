@@ -750,6 +750,13 @@ function regression(repo, source = 'module.exports = "still twice"') {
 
 const diagnosis = {reason:'Second render still runs', change:'Remove the second render', checks:['bash','scripts/check']}
 
+function rejectReservation(repo,cwd,head,issue,provider,reason) {
+  const result = spawnSync(process.execPath,[gate,'begin',head,repo.base,'origin/main',issue,
+    provider,'Lightweight',author],{cwd,encoding:'utf8'})
+  assert.equal(result.status,3)
+  assert.match(result.stderr,reason)
+}
+
 test('Bounded correction proves the same failure and pins one tested successor', () => {
   const repo = startRepair()
   const grouped = regression(repo)
@@ -766,11 +773,9 @@ test('Bounded correction proves the same failure and pins one tested successor',
   repo.git('switch','-qc','alternate',grouped)
   repo.git('switch','-qc','new-branch')
   repo.git('-c','user.name=t','-c','user.email=t@example.com','commit','--allow-empty','-qm','resume')
-  const replay = spawnSync(process.execPath,[gate,'begin',repo.git('rev-parse','HEAD'),repo.base,'origin/main','86','claude','Lightweight',author],{cwd:repo.cwd})
-  assert.equal(replay.status,3)
+  rejectReservation(repo,repo.cwd,repo.git('rev-parse','HEAD'),'86','claude',/range belongs/)
   repo.git('switch','-q','alternate')
-  const retry = spawnSync(process.execPath,[gate,'begin',grouped,repo.base,'origin/main','85','claude','Lightweight',author],{cwd:repo.cwd})
-  assert.equal(retry.status,3)
+  rejectReservation(repo,repo.cwd,grouped,'85','claude',/range belongs/)
 })
 
 test('Bounded publication restores four damaged separators before spending final verification', () => {
@@ -780,14 +785,18 @@ test('Bounded publication restores four damaged separators before spending final
   pr.body += '\nBefore \u2014 after\nChecks \u2014 done'
   repo.call('publish')
   repo.prepare(pr)
+  const old = {...live(repo),body:pr.body}
   const broken = pr.body.replaceAll('\u2014','?')
   assert.equal(broken.split('?').length,5)
-  assert.match(repo.watch({...pr,body:broken},3), /restore/i)
-  assert.match(repo.watch(pr),/ready for owner/)
+  assert.match(repo.watch({...old,body:broken},3), /restore/i)
+  assert.match(repo.watch(old,0,'pass',{STUB_AFTER:JSON.stringify(pr)}),/ready for owner/)
   repo.watch(pr,3)
 })
 
 test('Bounded correction rejects unrelated failures, changed tests and failed successors', () => {
+  const mixed = startRepair()
+  regression(mixed,'console.error("new defect"); module.exports = "twice"')
+  mixed.call('correct-review',diagnosis,3)
   const unrelated = startRepair()
   regression(unrelated,'throw Error("unrelated")')
   assert.match(unrelated.call('correct-review', diagnosis, 3), /unrelated/)
@@ -821,12 +830,11 @@ test('Bounded restoration stops on recurrence or a prior recovery across provide
     repo.watch(damaged,3)
     repo.watch(damaged,3)
     repo.watch(pr,3)
-    const cwd = repo.cwd + '-linked'
-    repo.git('worktree','add','-qb','other',cwd)
     for (const issue of ['84','85']) {
-      const result = spawnSync(process.execPath,[gate,'begin',repo.head,repo.base,'origin/main',issue,
-        prior ? 'codex' : 'claude','Lightweight',author],{cwd})
-      assert.equal(result.status,3)
+      const cwd = repo.cwd + '-linked-' + issue
+      repo.git('worktree','add','-qb','other-'+issue,cwd)
+      rejectReservation(repo,cwd,repo.head,issue,prior ? 'codex' : 'claude',
+        issue === '84' ? /already reserved/ : /range belongs/)
     }
   }
 })
@@ -851,4 +859,49 @@ test('Bounded restoration retains the original Check identity', () => {
   repo.watch({...pr,body:pr.body.replaceAll('\u2014','?')},3)
   pr.statusCheckRollup[0].detailsUrl += '1'
   assert.match(repo.watch(pr,3), /identities changed/)
+})
+
+test('Bounded attempts cannot be replaced by amending the grouped or targeted repair', () => {
+  for (const targeted of [false,true]) {
+    const repo = startRepair()
+    const grouped = regression(repo)
+    if (targeted) {
+      repo.call('correct-review',diagnosis)
+      repo.edit('app.test.js','')
+      repo.commit('alter test')
+    }
+    repo.call('publish',null,3)
+    if (targeted) repo.git('restore','--source='+grouped,'app.test.js')
+    repo.edit('app','module.exports = "once"')
+    repo.git('-c','user.name=t','-c','user.email=t@example.com','commit','-qam','replacement (#84)','--amend')
+    repo.call('publish',null,3)
+  }
+})
+
+test('Bounded correction can select the second of two original findings only when the first passes', () => {
+  const repo = fixture()
+  collect(repo,[finding,{...finding,description:'Missing ending'}])
+  const tests = ['duplicate hint','missing ending'].map((failure,i) => {
+    const test = i + '.test.js'
+    repo.edit(test, 'if (!require("./app").includes("' + ['once','!'][i] + '")) { console.error("' + failure + '"); process.exit(1) }')
+    return {finding:'Combined.Issue.' + (i+1),test,command:['node',test],failure}
+  })
+  repo.commit('reproduce both')
+  repo.call('regression',tests)
+  repo.edit('app','module.exports = "once"')
+  repo.commit('grouped')
+  repo.call('correct-review',{...diagnosis,finding:tests[0].finding},3)
+  repo.call('correct-review',{...diagnosis,finding:tests[1].finding,reason:'Dropped punctuation',change:'Restore ending',checks:['node','0.test.js']})
+  repo.edit('app','module.exports = "once!"')
+  repo.commit('restore ending')
+  assert.ok(JSON.parse(repo.call('publish')).corrected)
+})
+
+test('Bounded publication refuses the Harness run for damaged text even with no edit timestamp', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  repo.prepare(pr)
+  repo.watch({...pr,body:pr.body.replaceAll('\u2014','?')},3)
+  assert.match(repo.watch(pr,3,'pass',{STUB_EDIT:JSON.stringify({body:pr.body,lastEditedAt:null})}),/unverified Harness/)
 })
