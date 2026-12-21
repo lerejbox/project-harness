@@ -25,8 +25,11 @@ github_read() {
     output=$(gh "$@" 2> "$work/check-error")
     status=$?
     if [ "$status" -eq 0 ]; then printf '%s\n' "$output"; return 0; fi
-    [ "${BASH_SOURCE[0]}" != "$0" ] && [ "$status" -eq 1 ] && [ -z "$output" ] || break
-    grep -qi "no checks reported" "$work/check-error" && break
+    if [[ $1 == pr && $2 == checks ]]; then
+      grep -qi "no checks reported" "$work/check-error" && return 0
+      [ -z "$output" ] || break
+    fi
+    [[ ${BASH_SOURCE[0]} != "$0" && $status == 1 && -z ${observed_failure:-} ]] || break
   done
   return "$status"
 }
@@ -37,11 +40,6 @@ read_checks() {
   error=$work/check-error
   if checks=$(github_read pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv'); then
     if printf '%s\n' "$checks" | grep -Eq '^(fail|cancel)[[:space:]]'; then observed_failure=1; fi
-    rm -f "$error"
-    return 0
-  fi
-  if grep -qi "no checks reported" "$error"; then
-    checks=""
     rm -f "$error"
     return 0
   fi

@@ -97,8 +97,22 @@ case "$*" in
       timeout) if [[ ! -f .git/failed ]]; then touch .git/failed; exec sleep 20; fi ;;
     esac
     echo "$STUB_AFTER" ;;
-  "pr checks 7 --json "*) if [[ -n ${STUB_AFTER:-} ]]; then touch .git/watched; fi; printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
-  "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  "pr checks 7 --json "*)
+    if [[ -n ${STUB_FAILURE_THEN_ERROR:-} ]]; then
+      echo read >> .git/check-reads
+      case $(wc -l < .git/check-reads) in
+        1) printf 'fail\tCheck\turl\tCheck\n'; exit 0 ;;
+        2) exit 1 ;;
+      esac
+    fi
+    if [[ -n ${STUB_AFTER:-} ]]; then touch .git/watched; fi; printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*)
+    if [[ -n ${STUB_PARTIAL:-} && ! -f .git/partial ]]; then
+      touch .git/partial
+      printf '2\t2026-12-01\tstartup_failure\tPartial\turl\n'
+      exit 1
+    fi
+    printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
   "api repos/{owner}/{repo}/pulls/7/commits?"*) echo "$STUB_HISTORY" ;;
   "api repos/{owner}/{repo}/issues/7/timeline?"*) echo '[[]]' ;;
   "api repos/{owner}/{repo}/commits/"*"/statuses?"*) echo '[[]]' ;;
@@ -135,6 +149,10 @@ if [[ ! -f "$here/harness-version" ]]; then
     ' "$here"
   )
   cp "$here/review-pass.test" installed/.harness/lib/
-  REVIEW_BASH="$BASH" node --test --test-name-pattern='Damaged evidence|Final GitHub read|failed watcher head' installed/.harness/lib/review-pass.test
+  REVIEW_BASH="$BASH" node --test --test-name-pattern='Damaged evidence|Final GitHub read|failed watcher' \
+    --test-reporter=tap installed/.harness/lib/review-pass.test > installed/results ||
+    { cat installed/results; exit 1; }
+  cat installed/results
+  grep -qx '# pass 11' installed/results || { echo "Expected all 11 installed verification cases."; exit 1; }
 fi
 REVIEW_BASH="$BASH" node --test "$here/review-pass.test"

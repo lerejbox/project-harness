@@ -343,6 +343,20 @@ test('Only interrupted reads can resume for the same PR and evidence', () => {
   }
 })
 
+test('A failed watcher query after an observed failure cannot retry into green', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const output = repo.watch(live(repo),3,'pass',{STUB_FAILURE_THEN_ERROR:'1'})
+  assert.match(output,/could not read the checks/)
+  assert.equal(fs.readFileSync(path.join(repo.cwd,'.git/check-reads'),'utf8').trim().split('\n').length,2)
+})
+
+test('A failed watcher page is discarded before retrying the full query', () => {
+  const repo = fixture()
+  collect(repo,[])
+  assert.match(repo.watch(live(repo),0,'pass',{STUB_PARTIAL:'1'}),/ready for owner/)
+})
+
 test('A failed watcher head read can retry but a changed head stops verification', () => {
   for (const changed of [false,true]) {
     const repo = fixture()

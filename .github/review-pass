@@ -749,7 +749,7 @@ function observed(live, workflows = ['Check','Harness']) {
 function verifyVisible(pass,final,body) {
   const visible = body.replace(/<!--[\s\S]*?(?:-->|$)/g, '<!-- -->').replaceAll('\r\n', '\n')
   requireThat(('\n' + visible + '\n').includes('\n' + evidenceBlock(pass, final) + '\n'),
-    'missing PR evidence. Copy the exact visible evidence from publish for this commit.')
+    'missing PR evidence. Check the review block for this commit.')
 }
 
 function readBack(pass, attempt, file, before) {
