@@ -15,7 +15,7 @@ For example, suppose you ask Codex to add a CSV export that includes only the ro
 
 ```bash
 tag=$(git ls-remote --refs --tags --sort=-v:refname https://github.com/lerejbox/project-harness.git |
-  awk -F/ '$3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ && $3 != "v0.1.0" {print $3; exit}')
+  awk -F/ '$3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ {print $3; exit}')
 [ -n "$tag" ] || echo "No compatible Project Harness release found."
 [ -n "$tag" ] &&
 installer=$(mktemp) &&
