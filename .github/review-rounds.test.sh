@@ -84,8 +84,8 @@ cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
   "pr view 7 --json headRefOid --jq .headRefOid") if [ -n "${STUB_WATCH_DNS:-}" ]; then echo "Could not resolve host: github.com" >&2; exit 1; fi; echo "$STUB_HEAD" ;;
-  "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
-  "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
+  "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; if [[ -f .git/watched ]]; then echo "$STUB_AFTER"; else echo "$STUB_PR"; fi ;;
+  "pr checks 7 --json "*) if [[ -n ${STUB_AFTER:-} ]]; then touch .git/watched; fi; printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
   "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
   "api repos/{owner}/{repo}/pulls/7/commits?"*) echo "$STUB_HISTORY" ;;
   "api repos/{owner}/{repo}/issues/7/timeline?"*) echo '[[]]' ;;
