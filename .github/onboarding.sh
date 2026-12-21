@@ -50,7 +50,7 @@ scripted_project() {
     cfg.dependabot = alerts === "yes"
     cfg.autoMerge = false
     for (const skill of Object.keys(cfg.skills)) cfg.skills[skill] = skills.split(",").includes(skill)
-    console.log(JSON.stringify(validate(cfg),null,2))
+    console.log(JSON.stringify(validate(cfg)))
   ' "$template_dir/.github/harness-settings.cjs" "$pre_commit" "$required_checks" "$dependabot" "$skills") ||
     die "Invalid project settings. Nothing was installed."
   initialize_main
@@ -129,7 +129,11 @@ complete_project() {
     git config --local harness.checked "$sha" || die "Cannot record first Check."
   fi
   if [ "$required_checks" = yes ]; then
-    (enable_protection main) || say "Protection unverified. Inspect GitHub rules and run harness doctor."
+    if [ "$wizard" = yes ]; then
+      (enable_protection main) || say "Protection unverified. Inspect GitHub rules and run harness doctor."
+    else
+      enable_protection main
+    fi
   else
     say "GitHub protection unchanged. Check the rules for main before accepting changes."
   fi

@@ -28,7 +28,7 @@ check_release_help() {
     [[ "$help" == *"$option"* ]] || fail "setup --help omits $option"
   done
   [[ "$help" == *"--auto-merge no"* ]] || fail "setup --help must show the supported release setting --auto-merge no"
-  [[ "$help" == *"Standards and Issue"* ]] || fail "setup --help must name the reviewers that --reviewer controls"
+  [[ "$help" == *"node .github/harness.cjs config reviewers"* ]] || fail "setup --help must give a runnable reviewer command"
   [[ "$help" != *"Fixed language presets use individual prompts"* ]] || fail "setup --help describes obsolete preset prompts"
   local example
   example=$(cat <<'EXAMPLE'
@@ -234,16 +234,24 @@ empty_clone() {
   echo "empty clone $1" >> "$GH_LOG"
 }
 
-# Create older installations for legacy configuration and recovery tests. Prints setup's output; returns its exit code.
+legacy_project() {
+  local clone=$1
+  shift
+  new_project "$clone" --legacy-prompts "$@"
+}
+
 new_project() { # name, then any extra flags
   local name=$1
   shift
   empty_clone "$name"
-  (cd "$work/$name" && bash "$setup" --legacy-prompts --new --release v9.8.7 --name "Demo" --description "A demo app." \
+  (cd "$work/$name" && bash "$setup" --new --release v9.8.7 --name "Demo" --description "A demo app." \
     --language other --auto-merge no --one-way-doors none --required-checks yes --yes "$@" 2>&1 </dev/null)
 }
 
 check_release_help
+out=$(SCAN_EXIT=1 new_project blockedscan) && fail "scanner failure allowed a package push"
+grep -q 'Initial commit checks failed' <<< "$out" && [ -z "$(git -C "$work/blockedscan" ls-remote origin)" ] ||
+  fail "package scanner failure did not stop before push"
 empty_clone choices
 (
   set -e
@@ -256,9 +264,11 @@ empty_clone choices
   done
   git symbolic-ref HEAD refs/heads/trunk
   bash "$setup" --new --release v9.8.7 --name Demo --description Demo --agents codex \
-    --skills grill,maintain --pre-commit no --dependabot no --required-checks no \
+    --skills grill,maintain --pre-commit no --dependabot no --required-checks yes \
     --auto-merge no --language other --one-way-doors none --capabilities=2 3>"$work/report" </dev/null
   grep -Fxq 'pre_commit=disabled' "$work/report"
+  grep -Fxq 'required_checks=verified' "$work/report"
+  grep -Fxq 'required_checks_observed=on' "$work/report"
   grep -Fxq 'auto_merge=disabled' "$work/report"
   test "$(git branch --show-current)" = dev
   test -f .agents/skills/grill/SKILL.md
@@ -267,15 +277,27 @@ empty_clone choices
     if (cfg.commitHook || cfg.dependabot || !cfg.skills.grill || !cfg.skills.maintain) process.exit(1)'
 ) > "$work/choice-log" 2>&1
 [ "$?" = 0 ] || { cat "$work/choice-log" "$work/refusal"; fail "scripted choices"; }
+grep -Fq 'node .github/harness.cjs config' "$work/choice-log" &&
+  grep -Fq 'bash .harness/scripts/check passes' "$work/choice-log" || fail "incorrect package instructions"
+empty_clone equivalent
+(
+  set -e
+  cd "$work/equivalent"
+  printf '1\n2\n4\n11\nyes\n' | bash "$setup" --new --release v9.8.7
+  set -o pipefail
+  git ls-tree -r HEAD | grep -v $'\tAGENTS.md$' > "$work/wizard-tree"
+  git -C "$work/choices" ls-tree -r HEAD | grep -v $'\tAGENTS.md$' | diff -u "$work/wizard-tree" -
+) > "$work/equivalent-log" 2>&1
+[ "$?" = 0 ] || { tail -20 "$work/equivalent-log"; fail "equivalent package"; }
 empty_clone flagged
 (
   set -e
   cd "$work/flagged"
-  bash "$setup" --new --release v9.8.7 --name Demo --description "A demo app." \
+  bash "$setup" --new --release v9.8.7 --name scripts/Demo --description "Run scripts/build to compile." \
     --agents both --required-checks no --yes </dev/null
   test -f .harness/package.cjs
-  grep -Fxq '# Demo' AGENTS.md
-  grep -Fxq 'A demo app.' AGENTS.md
+  grep -Fxq '# scripts/Demo' AGENTS.md
+  grep -Fxq 'Run scripts/build to compile.' AGENTS.md
   node -e 'const cfg=require("./.github/harness-config.json")
     if (cfg.protectMain || cfg.autoMerge || !cfg.commitHook || !cfg.dependabot) process.exit(1)'
   node .github/harness.cjs update --check
@@ -288,7 +310,6 @@ cp.spawnSync = (cmd,args,opts) => cmd === 'gh'
   : spawn(cmd,args,opts)
 NODE
   node -r "$work/doctor-gh.cjs" .github/harness.cjs doctor
-  git ls-files > "$work/flag-files"
 ) > "$work/flag-log" 2>&1
 [ "$?" = 0 ] || { cat "$work/flag-log"; fail "flag install"; }
 empty_clone onboarding
@@ -308,7 +329,6 @@ empty_clone onboarding
   [ "$(git symbolic-ref refs/remotes/origin/HEAD)" = refs/remotes/origin/main ]
   [ -z "$(git status --porcelain)" ]
   test -f .github/harness-config.json
-  git ls-files | diff -u "$work/flag-files" -
   bash "$here/.github/retro.test.sh"
   for root in .agents .claude; do
     test -f "$root/skills/retro/SKILL.md"
@@ -494,7 +514,7 @@ git -C "$work/changed-ignored" check-ignore -q AGENTS.md &&
     echo mine > notes.txt
   }
   export -f tar
-  GH_STUB_CHANGE=late new_project late --required-checks no --dependabot no >"$work/late-output"
+  GH_STUB_CHANGE=late legacy_project late --required-checks no --dependabot no >"$work/late-output"
   cd "$work/late"
   for file in notes.txt .github/private.txt; do
     grep -qx mine "$file"
@@ -507,7 +527,7 @@ git -C "$work/changed-ignored" check-ignore -q AGENTS.md &&
 
 # A file in the plan can change after local configuration, before the first push.
 : > "$GH_LOG"
-out=$(GH_STUB_EDIT=scripts/check new_project planedit --required-checks no --dependabot no) &&
+out=$(GH_STUB_EDIT=scripts/check legacy_project planedit --required-checks no --dependabot no) &&
   fail "accepted a late edit to a planned file"
 grep -Fxq '# local edit' "$work/planedit/scripts/check" && grep -Fq 'Nothing was pushed' <<< "$out" &&
   [ -z "$(git -C "$work/planedit" ls-remote origin)" ] && ! grep -q dispatches "$GH_LOG" ||
@@ -552,7 +572,7 @@ done
 # Failed reconfiguration must leave an ordinary retry possible without forcing hooks on.
 (
   set -e
-  new_project hookretry --agents both --pre-commit no --required-checks no --dependabot no >"$work/hook-log"
+  legacy_project hookretry --agents both --pre-commit no --required-checks no --dependabot no >"$work/hook-log"
   cd "$work/hookretry"
   if GH_STUB_LABEL_ERROR=temporary bash scripts/setup --yes --pre-commit yes >"$work/hook-log" 2>&1; then exit 1; fi
   grep -Fq 'Cannot create' "$work/hook-log"
@@ -580,7 +600,7 @@ done
 # A partial read of either the insertion or the resulting hook must fail without replacing it.
 (
   set -e
-  new_project hookwrite --required-checks no --dependabot no >"$work/write-log"
+  legacy_project hookwrite --required-checks no --dependabot no >"$work/write-log"
   cd "$work/hookwrite"
   policy='{"languages":[],"commit":true,"features":{"format":false,"lint":false,"types":false,"tests":false}}'
   cat() {
@@ -635,7 +655,7 @@ done
 (
   set -e
   trap 'echo "Selection recovery regression at line $LINENO" >&2' ERR
-  new_project paired --agents both --pre-commit no --required-checks no --dependabot no >"$work/pair-log"
+  legacy_project paired --agents both --pre-commit no --required-checks no --dependabot no >"$work/pair-log"
   cd "$work/paired"
   choices=.github/harness-choices
   reviewer=.github/reviewer-settings
@@ -702,7 +722,7 @@ STUB
   chmod +x "$work/preset/uv"
   export PATH="$work/preset:$PATH" UV_PROJECT_ENVIRONMENT="$work/unrelated"
   offline_tools "$work/preset" uv
-  new_project pypreset --language python --required-checks no --dependabot no >"$work/preset-log"
+  legacy_project pypreset --language python --required-checks no --dependabot no >"$work/preset-log"
   cd "$work/pypreset"
   bash scripts/setup --verify >"$work/preset-log"
   test ! -e "$GH_LOG.redirected"
@@ -714,7 +734,7 @@ STUB
 # A rerun must not overwrite choices edited after confirmation.
 (
   set -e
-  new_project savededit --agents both --pre-commit no --required-checks no --dependabot no >"$work/saved-log"
+  legacy_project savededit --agents both --pre-commit no --required-checks no --dependabot no >"$work/saved-log"
   cd "$work/savededit"
   for file in .github/harness-choices .github/reviewer-settings; do
     if GH_STUB_EDIT="$file" bash scripts/setup --yes --reviewer codex=sample:high >"$work/saved-log" 2>&1; then
@@ -1184,7 +1204,7 @@ out=$(GH_STUB_LABEL_ERROR=private-diagnostic new_project labelerror) && fail "ig
 if [[ "$out" = *private-diagnostic* ]] || ! grep -q 'label.*write access' <<< "$out"; then
   fail "label failure leaked diagnostics or lacked permission guidance"
 fi
-out=$(new_project optout --required-checks no --dependabot no --pre-commit no) || fail "declined pre-commit setup failed"
+out=$(legacy_project optout --required-checks no --dependabot no --pre-commit no) || fail "declined pre-commit setup failed"
 opt="$work/optout"
 (cd "$opt" && bash scripts/check >/dev/null 2>&1) || fail "local checks rejected the saved pre-commit opt-out"
 grep -qx 'pre_commit=no' "$opt/.github/harness-choices" &&
@@ -1196,7 +1216,7 @@ grep -qx 'pre_commit=no' "$opt/.github/harness-choices" &&
   [ "$(git -C "$opt" config --get core.hooksPath)" != .githooks ] ||
   fail "rerun activated a declined hook"
 
-out=$(new_project caps --required-checks no --dependabot no --pre-commit yes --capabilities 3>"$work/result") ||
+out=$(legacy_project caps --required-checks no --dependabot no --pre-commit yes --capabilities 3>"$work/result") ||
   fail "capability run failed"
 for row in 'schema=1' 'installation=verified' 'first_check=verified' 'pre_commit=verified' 'command_guardrails=pending' 'protected_files=pending' 'required_checks=disabled' 'dependabot=disabled' 'auto_merge=unsupported' 'result=success'; do
   [ "$(grep -cFx "$row" "$work/result")" = 1 ] || fail "missing or repeated $row"
@@ -1207,7 +1227,7 @@ risk_pending() {
   [ "$(grep -c '^risk_assessment=' "$1")" = 1 ] && grep -qx 'risk_assessment=pending' "$1"
 }
 grep -q '^risk_assessment=' "$work/result" && fail "schema 1 changed"
-out=$(new_project riskcaps --capabilities=2 3>"$work/risk") || fail "risk reporting failed"
+out=$(legacy_project riskcaps --capabilities=2 3>"$work/risk") || fail "risk reporting failed"
 grep -qx schema=2 "$work/risk" && grep -qx auto_merge=unsupported "$work/risk" &&
   risk_pending "$work/risk" && [ "$(tail -1 "$work/risk")" = result=success ] ||
   fail "missing, repeated or incorrect risk status"
@@ -1230,7 +1250,7 @@ for flag in --command-guardrails --protected-files; do
     grep -qx 'result=failed' "$work/denied" && [ ! -e "$work/deny$flag/AGENTS.md" ] || fail "missing safe refusal for $flag"
 done
 
-out=$(new_project active --pre-commit yes --dependabot no --required-checks no) || fail "hook setup failed"
+out=$(legacy_project active --pre-commit yes --dependabot no --required-checks no) || fail "hook setup failed"
 out=$(cd "$work/active" && bash scripts/setup --yes --pre-commit no --capabilities 3>"$work/conflict" 2>&1) && fail "accepted false opt-out"
 grep -qx 'pre_commit=unsupported' "$work/conflict" &&
   grep -qx 'pre_commit=yes' "$work/active/.github/harness-choices" &&
@@ -1250,7 +1270,7 @@ grep -qx 'pre_commit=yes' "$second/.github/harness-choices" &&
   [ -x "$second/.githooks/pre-commit" ] && git -C "$second" diff --quiet HEAD ||
   fail "accepting saved choices in a second clone must activate pre-commit without changing tracked files"
 
-out=$(new_project audit --pre-commit no --dependabot no --required-checks no) || fail "audit fixture failed"
+out=$(legacy_project audit --pre-commit no --dependabot no --required-checks no) || fail "audit fixture failed"
 out=$(cd "$work/audit" && bash scripts/setup --verify --capabilities --required-checks yes --dependabot yes 3>"$work/audit-result" 2>&1) &&
   fail "verification accepted overrides to saved protection choices"
 grep -qx 'result=failed' "$work/audit-result" || fail "verification reported success for conflicting options"
@@ -1274,7 +1294,7 @@ cmp -s "$work/changed" "$work/current" || fail "read-only verification changed t
 (
   set -e -o pipefail
   trap 'echo "Reviewer setup regression at line $LINENO" >&2' ERR
-  new_project reviewers --agents both --required-checks no --dependabot no >"$work/reviewer-output"
+  legacy_project reviewers --agents both --required-checks no --dependabot no >"$work/reviewer-output"
   cd "$work/reviewers"
   git show HEAD:.github/harness-choices | grep -x reviewers=1 >/dev/null
   printf 'codex=session\nclaude=session\n' > "$work/expected-reviewers"
@@ -1300,7 +1320,7 @@ cmp -s "$work/changed" "$work/current" || fail "read-only verification changed t
 [ "$?" = 0 ] || fail "reviewer choices across release installation and reruns"
 
 # Reject invalid reviewer choices before writing files or publishing a changed plan.
-out=$(new_project badreviewer --agents claude --reviewer codex=session) &&
+out=$(legacy_project badreviewer --agents claude --reviewer codex=session) &&
   fail "accepted a reviewer for an unselected agent"
 grep -qi 'reviewer' <<< "$out" && [ ! -e "$work/badreviewer/AGENTS.md" ] ||
   fail "invalid reviewer reached project files or lacked a diagnosis"
@@ -1329,7 +1349,7 @@ HOOK
 (
   set -e -o pipefail
   trap 'echo "Saved reviewer regression at line $LINENO" >&2' ERR
-  new_project fixed --agents claude --reviewer claude=sample:high --required-checks no >"$work/reviewer-output"
+  legacy_project fixed --agents claude --reviewer claude=sample:high --required-checks no >"$work/reviewer-output"
   cd "$work/fixed"
   git show HEAD:.github/reviewer-settings | grep -x claude=sample:high >/dev/null
   echo claude=session > .github/reviewer-settings
@@ -1377,7 +1397,7 @@ grep -q 'one release tag' <<< "$out" && [ ! -e "$work/duplicate/AGENTS.md" ] ||
 out=$(cd "$work" && bash "$setup" --existing --pre-commit no --yes 2>&1) && fail "release option reached adoption"
 grep -q 'release installations' <<< "$out" || fail "adoption did not reject release-only options"
 
-out=$(new_project retained --required-checks no --dependabot yes) || fail "remote fixture failed"
+out=$(legacy_project retained --required-checks no --dependabot yes) || fail "remote fixture failed"
 out=$(cd "$work/retained" && bash scripts/setup --yes --dependabot no --capabilities 3>"$work/remote" 2>&1) ||
   fail "declining further remote changes failed"
 grep -qx 'dependabot=disabled' "$work/remote" && grep -qx 'dependabot_observed=on' "$work/remote" &&
@@ -1402,7 +1422,7 @@ out=$(cd "$work/redirected" && GH_REPO=elsewhere/example bash "$setup" --new --r
 # --- From scratch ----------------------------------------------------------------
 
 : > "$GH_LOG"
-out=$(new_project demo) || fail "setup --new exited non-zero: $out"
+out=$(legacy_project demo) || fail "setup --new exited non-zero: $out"
 echo "$out" | grep -q '/hooks' && echo "$out" | grep -q 'git status and gh pr merge --help' || fail "missing trust and verification instructions"
 grep -q 'scanner-noise' <<< "$out" && fail "success leaked scanner output"
 for step in 'Get-Location' 'Join-Path $HOME' 'git worktree list --porcelain' 'Set-Location -LiteralPath' '$env:CODEX_HOME =' 'Blocked by the project guardrail: merging a pull request'; do
@@ -1455,7 +1475,7 @@ done
 
 [ ! -e "$GH_LOG.policy" ] || fail "setup changed Actions policy in a private repo"
 touch "$GH_REMOTES"/{publicdemo,refusedpolicy,later}.public
-out=$(new_project publicdemo) || fail "public setup failed: $out"
+out=$(legacy_project publicdemo) || fail "public setup failed: $out"
 grep -qF '"include":[".github/workflows/harness.yml"],"exclude":[]' "$GH_LOG.policy" &&
   grep -qF '"allowed_events":["pull_request_target"]' "$GH_LOG.policy" &&
   grep -q Harness "$GH_LOG.rules" || fail "public repo needs scoped Harness policy and both checks"
@@ -1478,7 +1498,7 @@ grep -q 'POST .*/actions/policies' "$GH_LOG" && fail "overrode conflicting polic
 out=$(GH_STUB_POST=refused new_project norules) && fail "ruleset refusal returned success"
 out=$(GH_STUB_ACTIVE=false new_project inactive) && fail "accepted inactive ruleset after creation"
 : > "$GH_LOG"
-out=$(new_project later --required-checks no) || fail "opt-out: $out"
+out=$(legacy_project later --required-checks no) || fail "opt-out: $out"
 grep -qE 'actions/policies|rulesets' "$GH_LOG" && fail "changed protections without consent"
 out=$(cd "$work/later" && bash scripts/setup --required-checks yes --yes 2>&1) || fail "later adoption: $out"
 grep -q 'POST .*/actions/policies' "$GH_LOG" || fail "later adoption skipped public policy"
@@ -1507,11 +1527,11 @@ grep -qx 'Claude only' "$repo/.claude/skills/local-claude/SKILL.md" &&
   [ ! -e "$repo/.claude/skills/local-codex" ] && [ ! -e "$repo/.agents/skills/local-claude" ] ||
   fail "sync modified project-specific skills"
 
-out=$(SCAN_EXIT=1 new_project scanerror) && fail "scanner failure allowed the initial push"
+out=$(SCAN_EXIT=1 legacy_project scanerror) && fail "scanner failure allowed the initial push"
 grep -q 'pre-commit' <<< "$out" && ! grep -q 'scanner-noise' <<< "$out" &&
   [ -z "$(git -C "$work/scanerror" ls-remote origin)" ] || fail "scanner failure was noisy or not actionable"
 # The same answers give the same files.
-out=$(new_project demo-again) || fail "second setup --new exited non-zero: $out"
+out=$(legacy_project demo-again) || fail "second setup --new exited non-zero: $out"
 [ "$(git -C "$work/demo-again" rev-parse "HEAD^{tree}")" = "$(git -C "$repo" rev-parse "HEAD^{tree}")" ] \
   || fail "two projects set up with the same answers differ: $(git -C "$work" diff --no-index --stat demo demo-again 2>&1 | tail -3)"
 
@@ -1524,7 +1544,7 @@ grep -qx "api -X PUT repos/{owner}/{repo}/vulnerability-alerts" "$work/gh.depend
 out=$(cd "$repo" && bash scripts/setup --verify 2>&1) || fail "setup --verify failed with Dependabot on: $out"
 echo "$out" | grep -q "Dependabot alerts and security updates: on" || fail "setup --verify did not report Dependabot on: $out"
 : > "$GH_LOG"
-out=$(new_project nodependabot --dependabot no) || fail "setup --dependabot no exited non-zero: $out"
+out=$(legacy_project nodependabot --dependabot no) || fail "setup --dependabot no exited non-zero: $out"
 grep -q -- "-X PUT" "$GH_LOG" && fail "setup --dependabot no turned Dependabot on"
 echo "$out" | grep -q "Dependabot alerts and security updates: off" || fail "setup --dependabot no did not report Dependabot off: $out"
 # A rerun keeps what the repo has now.
@@ -1536,7 +1556,7 @@ if [[ "$out" = *private-diagnostic* ]] || ! grep -q 'could not read the Dependab
   fail "Dependabot disclosed a private response or lost recovery guidance"
 fi
 # A refused write keeps setup usable.
-out=$(GH_STUB_DEPENDABOT=refused new_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
+out=$(GH_STUB_DEPENDABOT=refused legacy_project nodependabotrights) || fail "setup failed when GitHub refused Dependabot: $out"
 echo "$out" | grep -q "refused to change vulnerability-alerts.*admin" || fail "setup did not show GitHub's refusal of Dependabot: $out"
 echo "$out" | grep -q "^Done" || fail "setup did not finish after GitHub refused Dependabot: $out"
 # The first PUT can succeed even if the second fails.
@@ -1593,7 +1613,7 @@ echo "$out" | grep -q 'Use Codex' || fail "setup did not warn about outdated Cla
 
 # Codex-only projects keep the same protected skill copies on a rerun.
 : > "$GH_LOG"
-out=$(PATH="$work/no-agent:$work/codex:$bare_path" new_project selected --agents codex --skills retro --required-checks no) ||
+out=$(PATH="$work/no-agent:$work/codex:$bare_path" legacy_project selected --agents codex --skills retro --required-checks no) ||
   fail "explicit Codex setup failed: $out"
 selected="$work/selected"
 out=$(cd "$selected" && PATH="$work/no-agent:$work/codex:$bare_path" bash scripts/setup --yes 2>&1) ||
@@ -1613,7 +1633,7 @@ grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
   set -e
   for selection in none grill,maintain; do
     clone="skills-$selection"
-    new_project "$clone" --agents both --skills "$selection" --required-checks no --dependabot no >"$work/skills-output"
+    legacy_project "$clone" --agents both --skills "$selection" --required-checks no --dependabot no >"$work/skills-output"
     cd "$work/$clone"
     expected=(fast-path implement release retro standards-review update writing-for-agents)
     [ "$selection" = none ] || expected+=(grill maintain)
@@ -1672,12 +1692,12 @@ grep -q '/hooks' <<< "$out" && ! grep -q 'Claude Code: review' <<< "$out" ||
 
 # A refused ruleset (a private repo on a free plan) fails setup without a write.
 : > "$GH_LOG"
-out=$(GH_STUB_RULESET=refused new_project freeplan) && fail "reported success after refused ruleset: $out"
+out=$(GH_STUB_RULESET=refused legacy_project freeplan) && fail "reported success after refused ruleset: $out"
 echo "$out" | grep -qi "paid plan" || fail "setup did not explain the refused ruleset: $out"
 grep -q "^api -X POST" "$GH_LOG" && fail "setup asked for a ruleset after GitHub refused to list them"
 
 # With no --description, AGENTS.md keeps its placeholder: setup warns, and --verify fails until it is replaced.
-out=$(new_project nodesc --description "") || fail "setup --new with no description exited non-zero: $out"
+out=$(legacy_project nodesc --description "") || fail "setup --new with no description exited non-zero: $out"
 echo "$out" | grep -q "AGENTS.md line 3" || fail "setup did not warn that AGENTS.md still has its placeholder description: $out"
 out=$(cd "$work/nodesc" && bash scripts/setup --verify 2>&1) && fail "setup --verify passed with the placeholder description in AGENTS.md"
 echo "$out" | grep -q "AGENTS.md line 3" || fail "setup --verify did not name the placeholder in AGENTS.md: $out"
@@ -1931,14 +1951,14 @@ has_tool_set() {
   fi
 }
 
-out=$(new_project pyproj --language python) || fail "setup --language python exited non-zero: $out"
+out=$(legacy_project pyproj --language python) || fail "setup --language python exited non-zero: $out"
 has_tool_set "$work/pyproj" python "pyproject.toml ruff.toml pyrightconfig.json" \
   "uv run --frozen ruff format --check ." "uv sync --locked" "ruff format" ".venv/"
 (cd "$work/pyproj" && bash scripts/setup --yes >/dev/null 2>&1 </dev/null) || fail "python: rerunning setup failed"
 [ "$(grep -c "^# setup: python" "$work/pyproj/scripts/check")" -eq 1 ] || fail "python: rerunning setup wired the tools a second time"
 [ -z "$(git -C "$work/pyproj" status --porcelain)" ] || fail "python: rerunning setup with --yes changed files: $(git -C "$work/pyproj" status --porcelain)"
 
-out=$(new_project tsproj --language typescript) || fail "setup --language typescript exited non-zero: $out"
+out=$(legacy_project tsproj --language typescript) || fail "setup --language typescript exited non-zero: $out"
 (
   set -e
   # Stage the formatter example separately so the installation stays clean.

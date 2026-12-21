@@ -43,7 +43,7 @@ Installed project
 Scripted setup
   Any choice flag below or --yes skips the wizard and final confirmation.
   Setup asks remaining questions unless you use --yes to accept defaults.
-  New installs build the same .harness package, push main and start dev.
+  New installs build the same .harness package and still push.
   Scripted defaults for a new release follow.
 
   --name TEXT                  Project name (clone directory name)
@@ -57,10 +57,10 @@ Scripted setup
   --dependabot yes|no          Enable alerts and security updates (yes)
                                For both GitHub options, no keeps current settings.
   --one-way-doors none         Add custom entries in docs/one-way-doors.md after setup.
-  --language other            Checks use automatic detection. Fixed presets and
+  --language other             Checks use automatic detection. Fixed presets and
                                --tooling-policy are unsupported for new packages.
   --reviewer                   Unsupported for new packages. Use the wizard or
-                               harness config reviewers for Standards and Issue settings.
+                               node .github/harness.cjs config reviewers for all four roles.
   --auto-merge no              Scripted installs stay manual. The wizard offers reviewed dev merges.
                                The optional workflow is for legacy adoption only.
   --command-guardrails yes     Required for releases
@@ -329,9 +329,9 @@ description_placeholder="{One sentence: what this project is.}"
 current_description() { ! $before_repo && [ -f AGENTS.md ] && sed -n 3p AGENTS.md | grep -vxF "$description_placeholder"; }
 
 write_agents_md() {
-  NAME=$name DESCRIPTION=$description replace_file AGENTS.md awk '
+  NAME=$name DESCRIPTION=$description INSERT=${1:-no} replace_file AGENTS.md awk '
     NR == 1 { print "# " ENVIRON["NAME"]; next }
-    NR == 3 && ENVIRON["DESCRIPTION"] != "" { print ENVIRON["DESCRIPTION"]; next }
+    NR == 3 && ENVIRON["DESCRIPTION"] != "" { print ENVIRON["DESCRIPTION"]; if (ENVIRON["INSERT"] != "yes") next }
     { print }' AGENTS.md || die "Cannot update AGENTS.md."
 }
 
@@ -1210,7 +1210,7 @@ apply_choices() {
   local previous_language
   previous_language=$(current_language)
   set_language
-  write_agents_md
+  [ -n "$project_config" ] || write_agents_md
   [ -n "$release" ] || activate_hooks
   [ "$wizard" = yes ] || agent_trust
   if [ -n "$release" ] && { [ -z "$previous_language" ] || [ "$previous_language" = catalogue ]; } && [ -n "$(current_language)" ]; then
@@ -1253,10 +1253,11 @@ verify() {
   else
     fetch_template "$(cat .github/harness-version 2>/dev/null || say "$template_ref")"
   fi
-  local template_file check=scripts/check
+  local template_file check=scripts/check enable_alerts="bash scripts/setup --dependabot yes"
   if [ -n "$project_config" ]; then
     node .harness/package.cjs verify || die "Restore the installed release."
     check=.harness/scripts/check
+    enable_alerts="node .github/harness.cjs config"
   else
   for file in $(template_files); do
     if [ -n "$release" ]; then
@@ -1317,7 +1318,7 @@ $lost"
   - The $label label is missing. Create it: gh label create $label --force"
   done
   check_output=$(bash "$check" "$@" 2>&1) || problems="$problems
-  - bash scripts/check fails. Its failures are below; run it to see the output they refer to.
+  - bash $check fails. Its failures are below; run it to see the output they refer to.
 $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   # Every agent reads AGENTS.md first; the placeholder tells it nothing about the project.
   # Setup itself ends here, so during setup this is a warning, and setup --verify fails on it.
@@ -1328,8 +1329,8 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   fi
   if ! state=$(dependabot_state); then say "Dependabot alerts and security updates: could not read the Dependabot settings. Check admin access and retry --verify."
   elif [ "$state" = on ]; then dependabot_status=verified; detail "Dependabot alerts and security updates: on."
-  elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: bash scripts/setup --dependabot yes"
-  else detail "Dependabot alerts and security updates: off. To turn them on: bash scripts/setup --dependabot yes"; fi
+  elif [ "$state" = alerts ]; then say "Dependabot alerts: on. Security updates: off. To enable updates: $enable_alerts"
+  else detail "Dependabot alerts and security updates: off. To turn them on: $enable_alerts"; fi
   case "$state" in on|alerts|off) dependabot_observed=$state ;; esac
   [ -z "$problems" ] || die "the harness check found problems:$problems"
   installation_status=verified
@@ -1342,7 +1343,7 @@ $(printf '%s\n' "$check_output" | sed -n 's/^FAIL: /      /p')"
   fi
   [ "$required_checks" != no ] || rules_status=disabled
   [ "$dependabot" != no ] || dependabot_status=disabled
-  detail "Verified: the harness is installed intact, and bash scripts/check passes."
+  detail "Verified: the harness is installed intact, and bash $check passes."
 }
 
 # --- Modes -----------------------------------------------------------------------------
@@ -1506,6 +1507,9 @@ load_installer() {
   load_release
   [ -f "$0" ] && cmp -s "$0" "$template_dir/scripts/setup" ||
     die "The installer differs from $release or cannot be read. Save that tag's scripts/setup outside the clone and run it with Git Bash or Bash."
+  if [ "$legacy" = no ]; then
+    . "$template_dir/.github/onboarding.sh" || die "Choose a release with the project menu."
+  fi
 }
 
 # The terminal writes prompts to stderr. Only an approved plan reaches stdout.
@@ -1562,7 +1566,11 @@ install_release() {
     save_selection
   fi
   apply_choices
-  if [ -n "$project_config" ]; then prepare_project; fi
+  if [ -n "$project_config" ]; then
+    prepare_project
+    # Render paths in the template before inserting literal project text.
+    write_agents_md yes
+  fi
   plan_installation
   # Store only the intended bytes in the clone's object database. Use release
   # modes even on Windows, where the filesystem cannot supply executable bits.
@@ -1701,7 +1709,7 @@ start_new_project() {
     [ -z "$requested_policy" ] || die "New packages detect tools automatically. Remove --tooling-policy."
     [ "${language:-other}" = other ] || die "New packages detect languages automatically. Remove --language or use other."
     [ "${one_way_doors:-none}" = none ] || die "Remove --one-way-doors and add entries in docs/one-way-doors.md after setup."
-    [ "${#reviewer_changes[@]}" = 0 ] || die "Remove --reviewer and use the wizard or harness config reviewers after setup."
+    [ "${#reviewer_changes[@]}" = 0 ] || die "New packages cannot use --reviewer. See setup --help for reviewer settings."
     language=other one_way_doors=none
   fi
   if ! $assume_yes && [ "$scripted" = no ]; then
@@ -1709,7 +1717,6 @@ start_new_project() {
     if [ "$legacy" = yes ]; then
       run_wizard "$repo" "" "$branch"
     else
-      . "$template_dir/.github/onboarding.sh" || die "Choose a release with the project menu."
       choose_project
     fi
     check_hook_path
@@ -1725,7 +1732,6 @@ start_new_project() {
     if [ "$legacy" = yes ]; then
       [ -z "$requested_policy" ] || validate_policy
     else
-      . "$template_dir/.github/onboarding.sh" || die "Choose a release with the project menu."
       scripted_project
     fi
   fi
@@ -1874,9 +1880,11 @@ worktree_tree() {
 }
 
 agent_trust() {
+  local check=scripts/check
+  [ -z "$project_config" ] || check=.harness/scripts/check
   say "Manual configuration for every worktree and account:"
   say "  - Use Git Bash on Windows. Put Git and Node on the agent PATH."
-  [ -z "$git_bash" ] || say "  - In PowerShell run & '$git_bash' scripts/check. Put its bin directory ahead of WSL for agent sessions."
+  [ -z "$git_bash" ] || say "  - In PowerShell run & '$git_bash' $check. Put its bin directory ahead of WSL for agent sessions."
   [ "$agents" = codex ] || say "  - Claude Code: review workspace trust and the PreToolUse hook in /hooks. Keep permission prompts enabled."
   [ "$agents" != claude ] || return 0
   cat <<'EOF'
