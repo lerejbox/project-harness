@@ -345,6 +345,15 @@ for (const field of ['PR body','job link']) test('Final GitHub read stops on cha
   repo.watch(pr,3)
 })
 
+test('Final GitHub read reports a late body edit separately from stale Harness timing', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  const edit = {body:pr.body + '\nEdit', lastEditedAt:null}
+  assert.match(repo.watch(pr,3,'pass',{STUB_EDIT:JSON.stringify(edit)}),
+    /PR body changed during the final check\. This change has stopped\./)
+})
+
 test('Only interrupted reads can resume for the same PR and evidence', () => {
   for (const changed of ['', 'body', 'job']) {
     const repo = fixture()

@@ -153,6 +153,6 @@ if [[ ! -f "$here/harness-version" ]]; then
     --test-reporter=tap installed/.harness/lib/review-pass.test > installed/results ||
     { cat installed/results; exit 1; }
   cat installed/results
-  grep -qx '# pass 14' installed/results || { echo "Expected all 14 installed verification cases."; exit 1; }
+  grep -qx '# pass 15' installed/results || { echo "Expected all 15 installed verification cases."; exit 1; }
 fi
 REVIEW_BASH="$BASH" node --test "$here/review-pass.test"

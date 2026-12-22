@@ -75,7 +75,7 @@ Run `node .github/review-pass publish ID` immediately before pushing. Use its `r
 
 Save the complete [PR body](../../.agents/skills/implement/PR.md#evidence) in a UTF-8 file outside the checkout. Run `node .github/review-pass body ID < FILE` before publishing each new head. If evidence is missing, correct the file and save again. Only a successful save counts. Publish that file with `--body-file FILE`.
 
-Run `bash scripts/wait-for-checks PR_NUMBER ID`. If the saved body is missing, save it as above and repeat the wait with the same ID. Preflight has not started. Once it starts, a change to the PR body or replacement of an observed job link during the final check stops the change.
+Run `bash scripts/wait-for-checks PR_NUMBER ID`. If the saved body is missing, preflight has not started. Follow the verifier's instructions. During the final check, a change to the PR body or replacement of an observed job link stops the change.
 
 Failed reads get up to two automatic retries within the deadline without spending recovery. The watcher stops retrying after a failed or cancelled check. A successful response is final for that query. Without ID the command only observes checks.
 
