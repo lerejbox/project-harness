@@ -16,7 +16,7 @@ Use this template for writing the PR body:
 - **Review level** — Give the level, impact and rollback reasoning, local checks and results. Include the combined reviewer’s verdict and reason when applicable. Explain any escalation.
 - **Bug review** — List each completed Bug result separately. For a complete Bug section in a combined report, give the reviewer and finding count even if another section was skipped. For a completed separate review, copy the last line of `scripts/bug-review`. Put wholly or partly refused Bug results under Reviews skipped.
 - **Reviewed range** — Give the full original base and head from [standards-review step 6](../standards-review/SKILL.md#6-aggregate) and name each reviewer. Keep their reports on that range.
-- **Tested repairs and CI corrections** — Keep the ranges from `publish` separate. Summarize review findings fixed before the first push and failed checks addressed afterwards. State which tests passed and that these commits received no second AI review.
+- **Repairs and corrections** — For `tested`, summarize the findings fixed together. For `corrected`, follow [After review, step 3](../../../docs/agents/review-pass.md#after-review). For `ci`, name the failed checks and fixes. Give each range from `publish`. State which tests passed and that these commits received no second AI review.
 - **Reviews skipped:** include each complete [standards-review step 4](../standards-review/SKILL.md#4-run-the-independent-reviews) skip record for the reviewed range and any retained findings. Use step 6’s separate list for unverified findings.
 - **Review evidence** — Name the final head and include the exact visible `evidence` block from `publish` when opening the PR.
 - **Not checked:** <what, and where it needs checking>

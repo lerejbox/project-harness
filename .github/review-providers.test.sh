@@ -125,6 +125,10 @@ if [[ $1 == --version ]]; then echo '2.1.345'; exit; fi
 printf '%s\n' "$@" > "$LOG.claude"
 cat > "$LOG.claude-stdin"
 text='No findings.'
+if [[ -n ${MIXED:-} ]]; then
+  printf '[{"type":"assistant","parent_tool_use_id":null,"message":{"model":"%s","content":[{"type":"text","text":"No findings."}]}},{"type":"result","subtype":"success","is_error":false,"modelUsage":{"claude-opus-4-7":{},"secret-value":{}},"effort":"high","result":"No findings."}]\n' "$MIXED"
+  exit
+fi
 effort=$(printf '"effort":"%s",' "${EFFORT-high}")
 if [[ -n ${BAD_RESULT:-} ]]; then text=secret-value; effort=; fi
 printf '{"type":"result","subtype":"success","is_error":false,"modelUsage":{"%s":{}},%s"stop_reason":"%s","result":"%s","structured_output":{"status":"complete","reason":"%s","reviewed_files":["app",".github/harness-config.json"],"findings":[]}}\n' \
@@ -141,6 +145,14 @@ bug() { BUG_REVIEW_PASS="$id" bash "$script" --agent "$1" "$base"; }
 reject bug codex
 grep -F 'wrong Bug assignment' "$work/error"
 bug claude | grep -F 'Claude Code 2.1.345 (claude-opus-4-7, high), no findings.'
+
+reserve "$work/plain" codex Comprehensive
+MIXED=claude-opus-4-7 launch Security > "$work/plain-answer" 2>"$work/plain-note"
+grep -Fx 'No findings.' "$work/plain-answer"
+grep -F 'source=text attribution=match' "$work/plain-note"
+MIXED=secret-value reject launch Refute.1
+grep -F 'attribution=conflict' "$work/error"
+if grep -q secret-value "$work/error"; then echo "leaked Claude model"; exit 1; fi
 
 for reason in max_tokens end_turn; do
   reserve "$work/$reason" codex Comprehensive
