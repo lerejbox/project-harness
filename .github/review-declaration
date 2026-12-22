@@ -36,7 +36,9 @@ function claudeFailure(output, events) {
   if (!model) return
   const used = Object.keys(output.modelUsage ?? {})
   const alias = ['opus', 'sonnet', 'haiku', 'fable'].includes(model)
-  const matches = id => id === model || (alias && id.startsWith('claude-' + model + '-'))
+  const prefix = 'claude-' + model + '-'
+  const matches = id => id === model || (alias && id.startsWith(prefix) &&
+    (used.length === 1 || /^[a-zA-Z0-9][\w.-]*$/.test(id.slice(prefix.length))))
   if (used.length > 1) {
     const present = used.some(matches)
     const source = axis === 'Bug' && Object.hasOwn(output, 'structured_output') ? 'StructuredOutput' : 'text'
@@ -60,7 +62,14 @@ function claudeFailure(output, events) {
 }
 
 function answerModel(events, output, source) {
-  const root = events.filter(event => event?.parent_tool_use_id === null)
+  const root = []
+  for (const event of events) {
+    if (event?.type !== 'assistant' && event?.type !== 'user') continue
+    const parent = event.parent_tool_use_id
+    if (typeof parent === 'string' && parent.trim()) continue
+    if (parent !== null || event.session_id !== output.session_id) return
+    root.push(event)
+  }
   const last = root.findLastIndex(event => event.type === 'assistant')
   const message = root[last]?.message
   if (!Array.isArray(message?.content)) return

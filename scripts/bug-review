@@ -98,11 +98,22 @@ run_limited() {
   [ ! -f "$work/expired" ] || stop "$1 timed out after $limit seconds. Report the blocked pass."
   if [ "$status" -ne 0 ]; then
     local action="Check account access and supported settings."
-    if grep -Eiq 'not logged in|authenticat|login|unauthorized|expired' "$errors" "$raw"; then
+    local diagnostic=$raw
+    if [[ $1 == claude && $2 == -p && -n $model ]]; then
+      # Verbose events can contain arbitrary file text. Classify only the final error and stderr.
+      diagnostic=$work/answer
+      node -e '
+        const reply = JSON.parse(require("node:fs").readFileSync(0,"utf8"))
+        const last = Array.isArray(reply) ? reply.at(-1) : reply
+        if (last?.type === "result" && last.is_error === true)
+          console.log(JSON.stringify([last.result, last.errors]))
+      ' < "$raw" > "$diagnostic" 2>/dev/null || diagnostic=/dev/null
+    fi
+    if grep -Eiq 'not logged in|authenticat|login|unauthorized|expired' "$errors" "$diagnostic"; then
       action="Please sign in to $1."
-    elif grep -Eiq 'quota|rate limit|usage limit' "$errors" "$raw"; then
+    elif grep -Eiq 'quota|rate limit|usage limit' "$errors" "$diagnostic"; then
       action="Check your quota and reset time."
-    elif [ "$status" -gt 128 ] || grep -Eiq 'cancelled|canceled' "$errors" "$raw"; then
+    elif [ "$status" -gt 128 ] || grep -Eiq 'cancelled|canceled' "$errors" "$diagnostic"; then
       action="Review cancelled. Report the blocked pass."
     fi
     stop "$1 exited $status. $action"

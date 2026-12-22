@@ -98,13 +98,16 @@ if (process.argv[2] === 'claude') {
     result:JSON.stringify(review), structured_output:review,
     modelUsage:{'claude-sonnet-5-5':{}}, stop_reason:'tool_use'}
   if (STUB.startsWith('mixed')) {
-    const model = 'claude-opus-5-5'
+    const model = STUB === 'mixed-prefix' ? 'claude-opus-' : 'claude-opus-5-5'
     output.modelUsage = {'secret-value':{outputTokens:900}, [model]:{outputTokens:30}}
     output.effort = 'medium'
     const call = {type:'tool_use', name:'StructuredOutput', id:'a', input:review}
     const assistant = {type:'assistant', parent_tool_use_id:null, message:{model, content:[call]}}
     const result = {type:'user', parent_tool_use_id:null, message:{content:[{type:'tool_result', tool_use_id:'a'}]}}
     output.model = model
+    output.session_id = assistant.session_id = result.session_id = 'main'
+    if (STUB === 'mixed-session') assistant.session_id = 'other'
+    if (STUB === 'mixed-tool-session') result.session_id = 'other'
     if (STUB === 'mixed-absent') {
       delete output.modelUsage[model]
       output.modelUsage.other = {}
@@ -116,6 +119,7 @@ if (process.argv[2] === 'claude') {
     if (STUB === 'mixed-unlinked') result.message.content[0].tool_use_id = 'b'
     if (STUB === 'mixed-wrong') call.input = {...review, reason:'secret-value'}
     output = [assistant, result, output]
+    if (STUB === 'mixed-parent') output.splice(2, 0, {type:'assistant', message:{model:'secret-value', content:[]}})
     if (STUB === 'mixed-missing') output = output.at(-1)
     if (STUB === 'mixed-ambiguous') output.unshift({...assistant, message:{...assistant.message, model:'secret-value'}})
     if (STUB === 'mixed-superseded') output.splice(2, 0, {...assistant, message:{model, content:[]}})
@@ -160,6 +164,7 @@ case "$STUB" in
   edit) echo 'y = 2' >> app.py ;;
   commit) git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m review || exit 1 ;;
   error) echo '{"type":"result","is_error":true,"result":"Review unavailable"}'; echo 'API error' >&2; exit 1 ;;
+  verbose-error) echo '[{"type":"assistant","message":{"content":"login secret-value"}},{"type":"result","is_error":true,"result":"quota exceeded"}]'; exit 1 ;;
   slow) "$REAL_SLEEP" 3 ;;
 esac
 node - claude < "$REPLY"
@@ -299,6 +304,11 @@ done
 REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero mixed-conflict 'attribution=conflict'
 REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero mixed-reported 'attribution=conflict'
 REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero mixed-absent 'requested=absent'
+for reason in session tool-session parent; do
+  REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero "mixed-$reason" 'attribution=unknown'
+done
+REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero mixed-prefix 'requested=absent'
+REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero verbose-error 'Check your quota'
 expect claude nonzero false-complete 'stop_reason=refusal'
 TEST_VERSION=2.1.332 expect claude nonzero none '2.1.333'
 expect claude 0 quoted '1 finding.'
