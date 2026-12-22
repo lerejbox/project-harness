@@ -47,20 +47,20 @@ For a permitted separate Bug refusal after launch, add a `Bug` skip with the wra
 
 ## After review
 
-`collect` returns the findings. Follow [Implement step 3](../../.agents/skills/implement/SKILL.md#finish) immediately. The harness reserves one review per issue across worktrees in this clone. No separate repair commands are required.
+Use the finding keys from `collect` for the [grouped repair](../../.agents/skills/implement/SKILL.md#finish). A failed repair stops unless the following test proves one original finding remains.
+
+1. Only to preserve this option, use focused tests on the reviewed head or commit them alone directly on it. Before repair pipe `{"finding":"Issue.1","test":"app.test.js","command":["node","app.test.js"],"failure":"duplicate hint"}` to `node .github/review-pass regression ID`. For multiple findings send an array of these objects. Each trusted command must include the test path and exit 1 for that finding alone. Check the exact diagnostic line and use deterministic output. Commit the grouped repair once, preserving the test.
+2. If just one registered test still fails with identical output, diagnose it. Pipe `{"finding":"Issue.1","reason":"cause","change":"specific fix","checks":["bash","scripts/check"]}` to `node .github/review-pass correct-review ID` with the affected regression command. It reproduces the recorded failure and spends the only correction before edits.
+3. Make one issue commit directly on the grouped repair, confined to the finding file and reviewed scope. Run affected tests. `publish` reruns all registered tests unchanged and the recorded checks. Report the diagnosis, change and separate `corrected` range. Apply the [Finish stops](../../.agents/skills/implement/SKILL.md#finish).
 
 ## Bounded corrections
 
-Keep the same pass and PR. Describe corrections in a PR comment and link to GitHub Checks for CI results. Keep the PR body intact unless the submitted commit changes. Stop on uncertainty or work outside the approved issue.
+**Execution errors** share one recovery per Finish pass, separate from the targeted correction and CI limits. Diagnose first. Preserve evidence and deadlines across sessions, providers and worktrees. Verify the original range still applies under [the range check](../../.agents/skills/standards-review/SKILL.md#6-aggregate) and [Finish step 5](../../.agents/skills/implement/SKILL.md#finish). A clean merge alone is insufficient. Keep valid results and repeat only affected steps. Report the reason and remedy in the PR or a comment. Stop on recurrence, missing or disputed evidence, changed assessment or uncertainty. A failing repair never qualifies.
 
+- **Recording or test setup.** Before repair, pipe `{"cause":"recording","reason":"diagnosis and remedy"}` to `node .github/review-pass recover ID`. Correct only transcription or path conversion before a result was written. Verify the intact reply, launch and identity against the pass. For pre-launch refusals prove the author from `assignments` is the same session. For a fixture or environment error use cause `setup`. Preserve assertions and prove red before green.
+- **Interrupted assignment.** Confirm the process ended without usable findings or verdict. Preserve the clean head, brief and settings. Check session history for unsubmitted replies. Apply the [launch decisions](../../.agents/skills/standards-review/SKILL.md#4-run-the-independent-reviews). For confirmed cancellation or technical interruption before reply, prefix the original native claim or configured command with `REVIEW_RECOVERY=interrupted`. Dispatch only the missing role after a successful claim. For separate Bug require a structured incomplete file-read failure without findings. Prefix its wrapper with `REVIEW_RECOVERY=read-failure` for more diff context. Resume unlaunched roles normally.
+- **Publication or network read.** Follow [Publish and verify](#publish-and-verify).
 - **Older dev snapshot.** GitHub may show the base from before another PR merged. Verify that commit is an ancestor of live dev and both give the same unique reviewed merge base with a clean merge. For an older verifier that stopped solely on this mismatch after all checks passed, keep its record and the PR in draft. Within the original deadline, verify the unchanged PR, original head, body, evidence, jobs and workflow runs once against live dev. Give that evidence to the owner for manual merge only. Never clear the stop automatically, retry CI or repeat a review. Stop on any other discrepancy.
-- **Recording error.** When a complete reply is intact and no result was written, correct a proven transcription or path conversion error once and submit the unchanged assessment. Verify the launch, pass and range against the original records. For a pre-launch refusal use the exact author returned by `assignments` only after proving it identifies the same session. Stop on an identity dispute or changed content.
-- **Interrupted assignment.** At Finish, verify the original process ended, diagnose and address the cause, and preserve every completed result. Only recover an assignment with no usable verdict or findings. Never retry a refusal, missing coverage of unknown cause or a completed role. Keep the original pass, clean head, range, brief and reviewer settings. Record the cause and remedy in the PR.
-  - For a confirmed cancellation or technical interruption before any reply, prefix the original native claim or configured assignment command with `REVIEW_RECOVERY=interrupted`. After a successful native claim dispatch only that missing assignment once. Check the actual session history first. The local records cannot see an unsubmitted native reply.
-  - For separate Bug require a structured incomplete declaration documenting a file read failure with no findings. Prefix its original wrapper command with `REVIEW_RECOVERY=read-failure`. The same diff includes more surrounding lines for context. Keep the original declaration.
-  - A recovery consumes the only retry for that assignment. Stop on another failure or incomplete answer. Resume unlaunched roles normally. Continue from the interrupted step of [Finish](../../.agents/skills/implement/SKILL.md#finish).
-- **Network read interrupted.** When the verifier permits resumption, repeat the same wait command once within the original deadline. Keep the PR, commits and evidence unchanged. Stop on a second interruption.
-- **Test setup failed.** Correct a diagnosed fixture or environment problem once. Confirm the intended regression fails before the fix and passes afterwards. Preserve the assertions.
 
 ## CI corrections
 
@@ -71,6 +71,12 @@ Keep the same pass and PR. Describe corrections in a PR comment and link to GitH
 
 ## Publish and verify
 
-Run `node .github/review-pass publish ID` immediately before pushing. Use its `reviewed`, optional `tested` (review repair), optional `ci` (CI corrections) and exact `final` head for the [PR](../../.agents/skills/implement/PR.md). The command checks the live base, clean tree and saved review evidence and pins the final commit. Record local tests separately.
+Run `node .github/review-pass publish ID` immediately before pushing. Use its `reviewed`, optional `tested` (grouped repair), `corrected` (targeted correction), optional `ci` (CI corrections) and exact `final` head for the [PR](../../.agents/skills/implement/PR.md). The command checks the live base, clean tree and saved review evidence and pins the final commit. Record local tests separately.
 
-Use `bash scripts/wait-for-checks PR_NUMBER ID` once per submission. The command verifies the original PR evidence and the live GitHub results together. Omitting ID only observes checks and cannot clear the submission.
+Save the complete [PR body](../../.agents/skills/implement/PR.md#evidence) in a UTF-8 file outside the checkout. Run `node .github/review-pass body ID < FILE` before publishing each new head. If evidence is missing, correct the file and save again. Only a successful save counts. Publish that file with `--body-file FILE`.
+
+Run `bash scripts/wait-for-checks PR_NUMBER ID`. If the saved body is missing, preflight has not started. Follow the verifier's instructions. During the final check, a change to the PR body or replacement of an observed job link stops the change.
+
+Failed reads get up to two automatic retries within the deadline without spending recovery. The watcher stops retrying after a failed or cancelled check. A successful response is final for that query. Without ID the command only observes checks.
+
+Only on explicit permission from the verifier, repeat that command once within the original deadline. For damaged separators first prove the shell changed only em dashes to question marks and nobody else edited the PR. Restore exactly once with `gh pr edit PR_NUMBER --body-file FILE`. Require a new Harness run after the edit. For an interrupted network read change nothing. Stop on any other discrepancy.

@@ -83,10 +83,36 @@ mkdir bin
 cat > bin/gh <<'STUB'
 #!/usr/bin/env bash
 case "$*" in
-  "pr view 7 --json headRefOid --jq .headRefOid") if [ -n "${STUB_WATCH_DNS:-}" ]; then echo "Could not resolve host: github.com" >&2; exit 1; fi; echo "$STUB_HEAD" ;;
-  "pr view 7 --json "*) [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"; echo "$STUB_PR" ;;
-  "pr checks 7 --json "*) printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
-  "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*) printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
+  "pr view 7 --json headRefOid --jq .headRefOid")
+    if [[ -n ${STUB_WATCH_ONCE:-} && ! -f .git/missed ]]; then touch .git/missed; exit 1; fi
+    if [ -n "${STUB_WATCH_DNS:-}" ]; then echo "Could not resolve host: github.com" >&2; exit 1; fi
+    echo "$STUB_HEAD" ;;
+  "pr view 7 --json "*)
+    [ -z "${STUB_DELAY:-}" ] || sleep "$STUB_DELAY"
+    if [[ ! -f .git/watched ]]; then echo "$STUB_PR"; exit 0; fi
+    echo read >> .git/final-reads
+    case "${STUB_FINAL:-}" in
+      silent) exit 1 ;;
+      once) if [[ ! -f .git/failed ]]; then touch .git/failed; exit 1; fi ;;
+      timeout) if [[ ! -f .git/failed ]]; then touch .git/failed; exec sleep 20; fi ;;
+    esac
+    echo "$STUB_AFTER" ;;
+  "pr checks 7 --json "*)
+    if [[ -n ${STUB_FAILURE_THEN_ERROR:-} ]]; then
+      echo read >> .git/check-reads
+      case $(wc -l < .git/check-reads) in
+        1) printf 'fail\tCheck\turl\tCheck\n'; exit 0 ;;
+        2) exit 1 ;;
+      esac
+    fi
+    if [[ -n ${STUB_AFTER:-} ]]; then touch .git/watched; fi; printf '%s\tCheck\thttps://example.com/check\tCheck\npass\tHarness\thttps://example.com/harness\tHarness\n' "$STUB_BUCKET" ;;
+  "api repos/{owner}/{repo}/actions/runs?head_sha=${STUB_HEAD:-absent}"*)
+    if [[ -n ${STUB_PARTIAL:-} && ! -f .git/partial ]]; then
+      touch .git/partial
+      printf '2\t2026-12-01\tstartup_failure\tPartial\turl\n'
+      exit 1
+    fi
+    printf '1\t2026-12-01\tsuccess\tCheck\turl\t.github/workflows/check.yml\tpull_request\n' ;;
   "api repos/{owner}/{repo}/pulls/7/commits?"*) echo "$STUB_HISTORY" ;;
   "api repos/{owner}/{repo}/issues/7/timeline?"*) echo '[[]]' ;;
   "api repos/{owner}/{repo}/commits/"*"/statuses?"*) echo '[[]]' ;;
@@ -104,4 +130,29 @@ STUB
 chmod +x bin/gh
 export PATH="$work/bin:$PATH"
 offline_tools "$work/bin" gh
+if [[ ! -f "$here/harness-version" ]]; then
+  mkdir installed
+  git -C "$here/.." ls-files -s > installed/entries
+  (
+    cd installed
+    node -e '
+      const source = process.argv[1]
+      const fs = require("node:fs")
+      const path = require("node:path")
+      for (const line of fs.readFileSync("entries","utf8").trimEnd().split("\n")) {
+        const file = line.split("\t")[1]
+        fs.mkdirSync(path.dirname(file),{recursive:true})
+        fs.copyFileSync(path.join(source,"..",file),file)
+      }
+      const settings = require(source + "/harness-settings.cjs").defaults()
+      require(source + "/distribution.cjs").build("entries", JSON.stringify(settings), "v1.0.0", "fixture", "local")
+    ' "$here"
+  )
+  cp "$here/review-pass.test" installed/.harness/lib/
+  REVIEW_BASH="$BASH" node --test --test-name-pattern='Missing PR body|Damaged evidence|Final GitHub read|failed watcher' \
+    --test-reporter=tap installed/.harness/lib/review-pass.test > installed/results ||
+    { cat installed/results; exit 1; }
+  cat installed/results
+  grep -qx '# pass 15' installed/results || { echo "Expected all 15 installed verification cases."; exit 1; }
+fi
 REVIEW_BASH="$BASH" node --test "$here/review-pass.test"

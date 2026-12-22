@@ -44,8 +44,12 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
   const id = run(bash, [wrapper, '--begin-round', head, base, 'origin/'+target, standalone ? '-' : '84',
     provider, level, author, ...(standalone ? ['standalone'] : [])])
   const range = base + '..' + head
-  const call = (command, data, status, ...args) =>
-    run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
+  let published
+  function call(command, data, status, ...args) {
+    const output = run(process.execPath, [gate, command, id, ...args], typeof data === 'string' ? data : JSON.stringify(data), status)
+    if (command === 'publish' && !status) published = JSON.parse(output).final
+    return output
+  }
   const claimed = new Set()
   function report(axis, result) {
     if (!result.beforeLaunch && axis !== 'Bug' && !claimed.has(axis)) {
@@ -54,13 +58,25 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
     }
     return {id, range, axis, reviewer: axis + '-reader', ...result}
   }
-  const watch = (pr, status = 0, bucket = 'pass', env = {}) => run(bash,
-    [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
-    {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket,
-      STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:46Z'}),
-      STUB_INITIAL: JSON.stringify(workflow(pr, 101)),
-      STUB_RUN: JSON.stringify(workflow(pr, 102)),
-      STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
+  const bodies = new Set()
+  function prepare(pr) {
+    if (published !== pr.headRefOid) call('publish')
+    call('body',pr.body)
+    bodies.add(pr.headRefOid)
+  }
+  function watch(pr, ...args) {
+    if (!bodies.has(pr.headRefOid)) prepare(pr)
+    return wait(pr, ...args)
+  }
+  function wait(pr, status = 0, bucket = 'pass', env = {}) {
+    return run(bash,
+      [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
+      {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket,
+        STUB_EDIT: JSON.stringify({body: pr.body, lastEditedAt: '2026-12-19T07:22:46Z'}),
+        STUB_INITIAL: JSON.stringify(workflow(pr, 101)),
+        STUB_RUN: JSON.stringify(workflow(pr, 102)),
+        STUB_CHECK: JSON.stringify(workflow(pr, 100)), ...env})
+  }
   const correct = (pr, status, failed, history = [pr.headRefOid], files) => run(process.execPath,[gate,'correct-ci',id,'7'],
     JSON.stringify({reason:'Resolve the confirmed check failure',failed,files}),status,{STUB_PR:JSON.stringify(pr),STUB_HISTORY:JSON.stringify([history.map(sha => ({sha}))])})
   const retry = (axis, status, cause = 'interrupted') => run(process.execPath,
@@ -70,7 +86,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
     run(process.execPath, ['-e', 'require(process.argv[1]).recordBug(process.argv[2],"codex","reader",JSON.parse(process.argv[3]))',
       gate, id, JSON.stringify({status, reason:'Fixture read failed', findings})])
   }
-  return {retry, bug, call, report, range, git, edit, commit, head, id, base, watch, correct, cwd}
+  return {prepare, retry, bug, call, report, range, git, edit, commit, head, id, base, watch, wait, correct, cwd}
 }
 
 const clean = {status: 'complete', summary: 'No findings.', findings: []}
@@ -301,6 +317,43 @@ test('One verification accepts the original PR with its published evidence', () 
   repo.watch(live(repo), 3)
 })
 
+for (const mode of ['once','timeout','silent','changed','malformed']) test('Final GitHub read: ' + mode, () => {
+  const repo = fixture()
+  repo.call('recover',{cause:'setup',reason:'Corrected test setup'})
+  collect(repo,[])
+  const pr = live(repo)
+  const after = mode === 'changed' ? {...pr,headRefOid:repo.base} : pr
+  const env = {STUB_FINAL:mode, STUB_AFTER:mode === 'malformed' ? '{' : JSON.stringify(after)}
+  const passes = mode === 'once' || mode === 'timeout'
+  const output = repo.watch(pr,passes ? 0 : 3,'pass',env)
+  if (passes) assert.match(output,/ready for owner/)
+  if (mode === 'changed') assert.match(output,/PR scope changed/)
+  const reads = fs.readFileSync(path.join(repo.cwd,'.git/final-reads'),'utf8').trim().split('\n')
+  assert.equal(reads.length,passes ? 2 : mode === 'silent' ? 3 : 1)
+  repo.watch(pr,3)
+})
+
+for (const field of ['PR body','job link']) test('Final GitHub read stops on changed ' + field, () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  const after = structuredClone(pr)
+  if (field === 'PR body') after.body += '\nEdit'
+  else after.statusCheckRollup[0].detailsUrl += '1'
+  const output = repo.watch(pr,3,'pass',{STUB_AFTER:JSON.stringify(after)})
+  assert.ok(output.includes(field + ' changed during the final check. This change has stopped.'), output)
+  repo.watch(pr,3)
+})
+
+test('Final GitHub read reports a late body edit separately from stale Harness timing', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  const edit = {body:pr.body + '\nEdit', lastEditedAt:null}
+  assert.match(repo.watch(pr,3,'pass',{STUB_EDIT:JSON.stringify(edit)}),
+    /PR body changed during the final check\. This change has stopped\./)
+})
+
 test('Only interrupted reads can resume for the same PR and evidence', () => {
   for (const changed of ['', 'body', 'job']) {
     const repo = fixture()
@@ -311,6 +364,30 @@ test('Only interrupted reads can resume for the same PR and evidence', () => {
     if (changed === 'body') pr.body += 'revised'
     assert.match(repo.watch(pr, changed ? 3 : 0), changed ? /changed/ : /ready for owner/)
     repo.watch(pr,3)
+  }
+})
+
+test('A failed watcher query after an observed failure cannot retry into green', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const output = repo.watch(live(repo),3,'pass',{STUB_FAILURE_THEN_ERROR:'1'})
+  assert.match(output,/could not read the checks/)
+  assert.equal(fs.readFileSync(path.join(repo.cwd,'.git/check-reads'),'utf8').trim().split('\n').length,2)
+})
+
+test('A failed watcher page is discarded before retrying the full query', () => {
+  const repo = fixture()
+  collect(repo,[])
+  assert.match(repo.watch(live(repo),0,'pass',{STUB_PARTIAL:'1'}),/ready for owner/)
+})
+
+test('A failed watcher head read can retry but a changed head stops verification', () => {
+  for (const changed of [false,true]) {
+    const repo = fixture()
+    collect(repo,[])
+    const pr = live(repo)
+    const env = changed ? {STUB_HEAD:repo.base} : {STUB_WATCH_ONCE:'1'}
+    assert.match(repo.watch(pr,changed ? 3 : 0,'pass',env),changed ? /head changed/ : /ready for owner/)
   }
 })
 
@@ -463,7 +540,9 @@ test('A successful Harness edit without the reviewed range and test evidence can
   const final = repo.commit('show one hint')
   repo.call('publish')
   const edited = {...live(repo, 'edited'), body: 'Check passed'}
-  assert.match(repo.watch(edited, 3), /missing PR evidence/)
+  assert.match(repo.call('body',edited.body,3), /missing PR evidence/)
+  repo.prepare(live(repo))
+  assert.match(repo.watch(edited, 3), /PR body changed/)
 })
 
 test('Successful CI can hand off the exact receipt of one tested repair', () => {
@@ -486,9 +565,12 @@ test('A current combined report cannot include a section from another review', (
 test('Evidence inside a hidden comment cannot clear handoff', () => {
   const repo = fixture()
   collect(repo, [])
+  repo.call('publish')
   const pr = live(repo, 'edited')
   pr.body = '<!--\n' + pr.body + '\n-->'
-  assert.match(repo.watch(pr, 3), /missing PR evidence/)
+  assert.match(repo.call('body',pr.body,3), /missing PR evidence/)
+  repo.prepare(live(repo))
+  assert.match(repo.watch(pr, 3), /PR body changed/)
 })
 
 test('Ambiguous Harness timing stops handoff', () => {
@@ -568,10 +650,10 @@ test('CI fixes after a review repair keep the same review and stop on the third 
   repo.call('publish')
   const failed = []
   for (let n=1; n<=3; n++) {
-    const pr = live(repo)
+    const pr = {...live(repo),body:JSON.parse(repo.call('publish')).evidence}
     failed.push(pr.headRefOid)
     pr.statusCheckRollup[0].conclusion = 'FAILURE'
-    repo.watch(pr,3,'fail')
+    assert.match(repo.watch(pr,3,'fail'), /FAILED: Check/)
     repo.edit('app','CI fix '+n)
     const head = repo.commit('fix CI')
     repo.call('publish',null,3)
@@ -661,7 +743,7 @@ test('A watcher timeout never becomes a confirmed failure even if a failure appe
   repo.correct(pr,3,[repo.head])
 })
 
-test('Recover only the interrupted assignment once on the pinned pass', () => {
+test('Bounded recovery is shared across assignments on the pinned pass', () => {
   const r = fixture('Comprehensive')
   r.retry('Issue',3)
   const issue = r.report('Issue',clean)
@@ -672,13 +754,17 @@ test('Recover only the interrupted assignment once on the pinned pass', () => {
   r.call('bug',null,0,r.head,r.base,'codex')
   r.bug('incomplete')
   r.retry('Bug',3)
-  r.retry('Bug',0,'read-failure')
   r.retry('Bug',3,'read-failure')
+  const b = fixture('Comprehensive')
+  b.call('bug',null,0,b.head,b.base,'codex')
+  b.bug('incomplete')
+  b.retry('Bug',0,'read-failure')
+  b.retry('Bug',3,'read-failure')
+  b.bug('complete')
   const reports = [issue,r.report('Standards',clean),r.report('Security',skipped)]
   r.call('collect',{proof,reports},3)
-  r.bug('complete')
-  r.call('collect',{proof,reports})
-  r.retry('Standards',3)
+  b.call('collect',{proof,reports:['Issue','Standards','Security'].map(axis => b.report(axis,clean))})
+  b.retry('Standards',3)
 })
 
 test('Recovery preserves completed work and refuses ambiguous or changed evidence', () => {
@@ -726,4 +812,216 @@ test('Interrupted publication can finish on the identical reserved commit', () =
   fs.unlinkSync(path.join(common,dir,'publication'))
   assert.equal(repo.call('publish'),first)
   rejectSecondLaunch(repo,final,'after-interruption')
+})
+
+function regression(repo, source = 'module.exports = "still twice"') {
+  repo.edit('app.test.js', 'if (require("./app") !== "once") { console.error("duplicate hint"); process.exit(1) }')
+  repo.commit('reproduce')
+  repo.call('regression', {finding:'Combined.Issue.1', test:'app.test.js', command:['node','app.test.js'], failure:'duplicate hint'})
+  repo.edit('app',source)
+  return repo.commit('grouped repair')
+}
+
+const diagnosis = {reason:'Second render still runs', change:'Remove the second render', checks:['bash','scripts/check']}
+
+function rejectReservation(repo,cwd,head,issue,provider,reason) {
+  const result = spawnSync(process.execPath,[gate,'begin',head,repo.base,'origin/main',issue,
+    provider,'Lightweight',author],{cwd,encoding:'utf8'})
+  assert.equal(result.status,3)
+  assert.match(result.stderr,reason)
+}
+
+test('Bounded correction proves the same failure and pins one tested successor', () => {
+  const repo = startRepair()
+  const grouped = regression(repo)
+  repo.call('correct-review', diagnosis)
+  repo.call('correct-review', diagnosis, 3)
+  repo.call('publish',null,3)
+  repo.edit('app','module.exports = "once"')
+  const final = repo.commit('one render')
+  const result = JSON.parse(repo.call('publish'))
+  assert.equal(result.tested, repo.head + '..' + grouped)
+  assert.equal(result.corrected, grouped + '..' + final)
+  assert.ok(result.evidence.includes(result.corrected))
+  assert.match(repo.watch({...live(repo),body:result.evidence}),/ready for owner/)
+  repo.git('switch','-qc','alternate',grouped)
+  repo.git('switch','-qc','new-branch')
+  repo.git('-c','user.name=t','-c','user.email=t@example.com','commit','--allow-empty','-qm','resume')
+  rejectReservation(repo,repo.cwd,repo.git('rev-parse','HEAD'),'86','claude',/range belongs/)
+  repo.git('switch','-q','alternate')
+  rejectReservation(repo,repo.cwd,grouped,'85','claude',/range belongs/)
+})
+
+test('Missing PR body leaves the same pass usable after saving', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.call('publish')
+  const pr = live(repo)
+  const command = __dirname.endsWith('lib') ? '.harness/lib/review-pass' : '.github/review-pass'
+  const error = repo.wait(pr,3)
+  assert.ok(error.includes('node ' + command + ' body ID < FILE'), error)
+  repo.prepare(pr)
+  assert.match(repo.wait(pr), /ready for owner/)
+})
+
+test('Damaged evidence requires publication for the current commit', () => {
+  const repo = fixture()
+  collect(repo,[])
+  assert.match(repo.call('body',live(repo).body,3), /publish.*commit/)
+  repo.call('publish')
+  repo.edit('app','extra')
+  const head = repo.commit('extra')
+  const body = evidenceBlock(repo).replace('Tested repairs','CI corrections')
+  assert.ok(body.includes(head))
+  assert.match(repo.call('body',body,3), /publish.*commit/)
+})
+
+test('Damaged evidence cannot splice comments or extend a review line', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.call('publish')
+  const {body} = live(repo)
+  for (const changed of [body.replace('Reviewed','Rev<!-- gap -->iewed'), body + ' instead']) {
+    assert.match(repo.call('body',changed,3), /missing PR evidence/)
+  }
+  repo.prepare(live(repo))
+})
+
+test('Damaged evidence can be corrected before saving without using restoration', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.call('publish')
+  const pr = live(repo)
+  assert.match(repo.call('body',pr.body.replaceAll('\u2014','?'),3), /missing PR evidence/)
+  repo.prepare(pr)
+  assert.match(repo.watch({...pr,body:pr.body.replaceAll('\u2014','?')},3), /restore/i)
+  assert.match(repo.watch(pr,0,'pass',{STUB_AFTER:JSON.stringify(live(repo,'edited'))}), /ready for owner/)
+})
+
+test('Bounded publication restores four damaged separators before spending final verification', () => {
+  const repo = fixture('Lightweight','claude')
+  collect(repo,[])
+  const pr = live(repo,'edited')
+  pr.body += '\nBefore \u2014 after\nChecks \u2014 done'
+  repo.call('publish')
+  repo.prepare(pr)
+  const old = {...live(repo),body:pr.body}
+  const broken = pr.body.replaceAll('\u2014','?')
+  assert.equal(broken.split('?').length,5)
+  assert.match(repo.watch({...old,body:broken},3), /restore/i)
+  assert.match(repo.watch(old,0,'pass',{STUB_AFTER:JSON.stringify(pr)}),/ready for owner/)
+  repo.watch(pr,3)
+})
+
+test('Bounded correction rejects unrelated failures, changed tests and failed successors', () => {
+  const mixed = startRepair()
+  regression(mixed,'console.error("new defect"); module.exports = "twice"')
+  mixed.call('correct-review',diagnosis,3)
+  const unrelated = startRepair()
+  regression(unrelated,'throw Error("unrelated")')
+  assert.match(unrelated.call('correct-review', diagnosis, 3), /unrelated/)
+  for (const mode of ['test','failure','scope']) {
+    const repo = startRepair()
+    regression(repo)
+    repo.call('correct-review', {...diagnosis, reason:''}, 3)
+    repo.call('correct-review', diagnosis)
+    repo.edit('app',mode === 'failure' ? 'module.exports = "twice"' : 'module.exports = "once"')
+    if (mode === 'test') repo.edit('app.test.js','')
+    if (mode === 'scope') repo.edit('unrelated','extra')
+    repo.commit('attempt')
+    repo.call('publish',null,3)
+    repo.call('recover',{cause:'setup',reason:'retry'},3)
+    repo.call('correct-review',diagnosis,3)
+    repo.edit('app','module.exports = "once";')
+    repo.commit('extra')
+    repo.call('publish',null,3)
+  }
+})
+
+test('Bounded restoration stops on recurrence or a prior recovery across providers and worktrees', () => {
+  for (const prior of [false,true]) {
+    const repo = fixture('Lightweight',prior ? 'claude' : 'codex')
+    if (prior) repo.call('recover',{cause:'recording',reason:'Converted local test path'})
+    collect(repo,[])
+    repo.call('publish')
+    const pr = live(repo)
+    repo.prepare(pr)
+    const damaged = {...pr,body:pr.body.replaceAll('\u2014','?')}
+    repo.watch(damaged,3)
+    repo.watch(damaged,3)
+    repo.watch(pr,3)
+    for (const issue of ['84','85']) {
+      const cwd = repo.cwd + '-linked-' + issue
+      repo.git('worktree','add','-qb','other-'+issue,cwd)
+      rejectReservation(repo,cwd,repo.head,issue,prior ? 'codex' : 'claude',
+        issue === '84' ? /already reserved/ : /range belongs/)
+    }
+  }
+})
+
+test('Bounded recovery cannot accept a clean dev advance before collection', () => {
+  const repo = fixture(undefined,undefined,undefined,false,'app','dev')
+  repo.call('combined',repo.report('Combined',combined))
+  const reports = [repo.report('Security',skipped)]
+  repo.git('switch','-q','dev')
+  repo.edit('other','independent')
+  repo.commit('another PR')
+  repo.git('switch','-q','change')
+  assert.match(repo.call('collect',{proof,reports},3), /base changed/)
+})
+
+test('Bounded restoration retains the original Check identity', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.call('publish')
+  const pr = live(repo)
+  repo.prepare(pr)
+  repo.watch({...pr,body:pr.body.replaceAll('\u2014','?')},3)
+  pr.statusCheckRollup[0].detailsUrl += '1'
+  assert.match(repo.watch(pr,3), /identities changed/)
+})
+
+test('Bounded attempts cannot be replaced by amending the grouped or targeted repair', () => {
+  for (const targeted of [false,true]) {
+    const repo = startRepair()
+    const grouped = regression(repo)
+    if (targeted) {
+      repo.call('correct-review',diagnosis)
+      repo.edit('app.test.js','')
+      repo.commit('alter test')
+    }
+    repo.call('publish',null,3)
+    if (targeted) repo.git('restore','--source='+grouped,'app.test.js')
+    repo.edit('app','module.exports = "once"')
+    repo.git('-c','user.name=t','-c','user.email=t@example.com','commit','-qam','replacement (#84)','--amend')
+    repo.call('publish',null,3)
+  }
+})
+
+test('Bounded correction can select the second of two original findings only when the first passes', () => {
+  const repo = fixture()
+  collect(repo,[finding,{...finding,description:'Missing ending'}])
+  const tests = ['duplicate hint','missing ending'].map((failure,i) => {
+    const test = i + '.test.js'
+    repo.edit(test, 'if (!require("./app").includes("' + ['once','!'][i] + '")) { console.error("' + failure + '"); process.exit(1) }')
+    return {finding:'Combined.Issue.' + (i+1),test,command:['node',test],failure}
+  })
+  repo.commit('reproduce both')
+  repo.call('regression',tests)
+  repo.edit('app','module.exports = "once"')
+  repo.commit('grouped')
+  repo.call('correct-review',{...diagnosis,finding:tests[0].finding},3)
+  repo.call('correct-review',{...diagnosis,finding:tests[1].finding,reason:'Dropped punctuation',change:'Restore ending',checks:['node','0.test.js']})
+  repo.edit('app','module.exports = "once!"')
+  repo.commit('restore ending')
+  assert.ok(JSON.parse(repo.call('publish')).corrected)
+})
+
+test('Bounded publication refuses the Harness run for damaged text even with no edit timestamp', () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  repo.prepare(pr)
+  repo.watch({...pr,body:pr.body.replaceAll('\u2014','?')},3)
+  assert.match(repo.watch(pr,3,'pass',{STUB_EDIT:JSON.stringify({body:pr.body,lastEditedAt:null})}),/unverified Harness/)
 })

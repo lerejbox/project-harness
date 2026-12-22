@@ -17,17 +17,29 @@ read_error() {
   if [ "${BASH_SOURCE[0]}" != "$0" ] && [ -z "${observed_failure:-}" ]; then exit 5; fi
 }
 
+# Only retry failed queries inside Finish's timed process group. Keep the
+# standalone observer, final status read and long-running watch unchanged.
+github_read() {
+  local output status attempt
+  for attempt in 1 2 3; do
+    output=$(gh "$@" 2> "$work/check-error")
+    status=$?
+    if [ "$status" -eq 0 ]; then printf '%s\n' "$output"; return 0; fi
+    if [[ $1 == pr && $2 == checks ]]; then
+      grep -qi "no checks reported" "$work/check-error" && return 0
+      [ -z "$output" ] || break
+    fi
+    [[ ${BASH_SOURCE[0]} != "$0" && $status == 1 && -z ${observed_failure:-} ]] || break
+  done
+  return "$status"
+}
+
 # Each line contains bucket, name, link and workflow.
 read_checks() {
   local error
   error=$work/check-error
-  if checks=$(gh pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv' 2> "$error"); then
+  if checks=$(github_read pr checks "$pr" --json bucket,name,link,workflow --jq '.[] | [.bucket,.name,.link,.workflow] | @tsv'); then
     if printf '%s\n' "$checks" | grep -Eq '^(fail|cancel)[[:space:]]'; then observed_failure=1; fi
-    rm -f "$error"
-    return 0
-  fi
-  if grep -qi "no checks reported" "$error"; then
-    checks=""
     rm -f "$error"
     return 0
   fi
@@ -65,9 +77,11 @@ done
 
 # A workflow that fails at startup (invalid, or blocked by an Actions policy) reports no check, so gh pr checks
 # cannot show it: read the head commit's workflow runs, and take each workflow's newest run.
-head=$(gh pr view "$pr" --json headRefOid --jq .headRefOid 2> "$work/check-error") &&
-  runs=$(gh api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
-    --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv' 2> "$work/check-error") ||
+head=$(github_read pr view "$pr" --json headRefOid --jq .headRefOid) ||
+  { read_error; echo "wait-for-checks: gh could not read the head of pull request $pr."; exit 1; }
+if [ -n "${1:-}" ] && [ "$head" != "$1" ]; then echo "wait-for-checks: head changed."; exit 1; fi
+runs=$(github_read api "repos/{owner}/{repo}/actions/runs?head_sha=$head&per_page=100" --paginate \
+    --jq '.workflow_runs[] | [.workflow_id,.created_at,.conclusion,.name,.html_url,.path,.event] | @tsv') ||
   { read_error; echo "wait-for-checks: gh could not read the workflow runs of pull request $pr (its error is above)."; exit 1; }
 unstarted=$(printf '%s\n' "$runs" | grep . | sort -t "$(printf '\t')" -k1,1 -k2,2r |
   awk -F '\t' '!seen[$1]++ && $3 == "startup_failure" { print $4 "\t" $5 }')
