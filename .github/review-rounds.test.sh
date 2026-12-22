@@ -149,10 +149,10 @@ if [[ ! -f "$here/harness-version" ]]; then
     ' "$here"
   )
   cp "$here/review-pass.test" installed/.harness/lib/
-  REVIEW_BASH="$BASH" node --test --test-name-pattern='Damaged evidence|Final GitHub read|failed watcher' \
+  REVIEW_BASH="$BASH" node --test --test-name-pattern='Missing PR body|Damaged evidence|Final GitHub read|failed watcher' \
     --test-reporter=tap installed/.harness/lib/review-pass.test > installed/results ||
     { cat installed/results; exit 1; }
   cat installed/results
-  grep -qx '# pass 11' installed/results || { echo "Expected all 11 installed verification cases."; exit 1; }
+  grep -qx '# pass 15' installed/results || { echo "Expected all 15 installed verification cases."; exit 1; }
 fi
 REVIEW_BASH="$BASH" node --test "$here/review-pass.test"

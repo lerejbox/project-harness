@@ -694,15 +694,20 @@ function verifyRun(id, name, expected) {
   return run
 }
 
+function verifyLiveBody(expected, body) {
+  requireThat(expected === checksum('body', body),
+    'The PR body changed during the final check. This change has stopped.')
+}
+
 function verifyHarness(result, correctedRuns, replaced) {
   const runs = result.harness.map(id => verifyRun(id, 'Harness', result))
   const edit = github(`gh api graphql -F owner='{owner}' -F name='{repo}' -F number="$1" \
     -f query='query($owner:String!, $name:String!, $number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){lastEditedAt body}}}' \
     --jq '.data.repository.pullRequest'`, result.pr, result.deadline)
-  requireThat(checksum('body', edit.body) === result.body &&
-    ((!replaced && edit.lastEditedAt === null) || runs.some(run =>
+  verifyLiveBody(result.body, edit.body)
+  requireThat((!replaced && edit.lastEditedAt === null) || runs.some(run =>
       !replaced?.includes(String(run.id)) &&
-      (run.run_attempt === 1 || correctedRuns.includes(String(run.id))) && Date.parse(run.created_at) > Date.parse(edit.lastEditedAt))),
+      (run.run_attempt === 1 || correctedRuns.includes(String(run.id))) && Date.parse(run.created_at) > Date.parse(edit.lastEditedAt)),
     'unverified Harness run for the PR body.')
 }
 
@@ -805,7 +810,11 @@ function checkPR(id, pr, work, expires) {
     saved.jobs = original.jobs
     saved.replaced = original.replaced
     write(file + '-restoring',attempt)
-  } else write(file + '-preflight',attempt)
+  } else {
+    requireThat(fs.existsSync(path.join(pass.dir,'body-' + final)),
+      'Missing saved PR body. Run node .github/review-pass body ID < FILE then repeat the wait with the same pass.')
+    write(file + '-preflight',attempt)
+  }
   requireThat(Date.now() < deadline, 'CI deadline expired.')
   try {
     requireThat(publication(id, true).final === final, 'head changed before CI.')
@@ -853,8 +862,9 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, befor
   const links = passed(live.statusCheckRollup, 'Harness')
   const harness = links.map(runId)
   const jobs = observed(live)
-  requireThat(body === checksum('body', live.body) && initial.every(link => jobs.includes(link)),
-    'PR body or check identities changed.')
+  verifyLiveBody(body, live.body)
+  requireThat(initial.every(link => jobs.includes(link)),
+    'A job link changed during the final check. This change has stopped.')
   verifyVisible(pass,final,live.body)
   saved.jobs = jobs
   saved.base = live.baseRefOid
