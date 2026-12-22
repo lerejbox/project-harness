@@ -805,7 +805,11 @@ function checkPR(id, pr, work, expires) {
     saved.jobs = original.jobs
     saved.replaced = original.replaced
     write(file + '-restoring',attempt)
-  } else write(file + '-preflight',attempt)
+  } else {
+    requireThat(fs.existsSync(path.join(pass.dir,'body-' + final)),
+      'Missing saved PR body. Run node .github/review-pass body ID < FILE then repeat the wait with the same pass.')
+    write(file + '-preflight',attempt)
+  }
   requireThat(Date.now() < deadline, 'CI deadline expired.')
   try {
     requireThat(publication(id, true).final === final, 'head changed before CI.')
@@ -853,8 +857,10 @@ function verifyChecks(pass, {id, pr, final, deadline}, phase, work, saved, befor
   const links = passed(live.statusCheckRollup, 'Harness')
   const harness = links.map(runId)
   const jobs = observed(live)
-  requireThat(body === checksum('body', live.body) && initial.every(link => jobs.includes(link)),
-    'PR body or check identities changed.')
+  requireThat(body === checksum('body', live.body),
+    'The PR body changed during the final check. This change has stopped.')
+  requireThat(initial.every(link => jobs.includes(link)),
+    'A job link changed during the final check. This change has stopped.')
   verifyVisible(pass,final,live.body)
   saved.jobs = jobs
   saved.base = live.baseRefOid

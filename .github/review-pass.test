@@ -64,8 +64,11 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
     call('body',pr.body)
     bodies.add(pr.headRefOid)
   }
-  function watch(pr, status = 0, bucket = 'pass', env = {}) {
+  function watch(pr, ...args) {
     if (!bodies.has(pr.headRefOid)) prepare(pr)
+    return wait(pr, ...args)
+  }
+  function wait(pr, status = 0, bucket = 'pass', env = {}) {
     return run(bash,
       [path.join(__dirname, '../scripts/wait-for-checks'), '7', id], '', status,
       {STUB_HEAD: pr.headRefOid, STUB_PR: JSON.stringify(pr), STUB_BUCKET: bucket,
@@ -83,7 +86,7 @@ function fixture(level = 'Lightweight', provider = 'codex', source = 'module.exp
     run(process.execPath, ['-e', 'require(process.argv[1]).recordBug(process.argv[2],"codex","reader",JSON.parse(process.argv[3]))',
       gate, id, JSON.stringify({status, reason:'Fixture read failed', findings})])
   }
-  return {prepare, retry, bug, call, report, range, git, edit, commit, head, id, base, watch, correct, cwd}
+  return {prepare, retry, bug, call, report, range, git, edit, commit, head, id, base, watch, wait, correct, cwd}
 }
 
 const clean = {status: 'complete', summary: 'No findings.', findings: []}
@@ -327,6 +330,18 @@ for (const mode of ['once','timeout','silent','changed','malformed']) test('Fina
   if (mode === 'changed') assert.match(output,/PR scope changed/)
   const reads = fs.readFileSync(path.join(repo.cwd,'.git/final-reads'),'utf8').trim().split('\n')
   assert.equal(reads.length,passes ? 2 : mode === 'silent' ? 3 : 1)
+  repo.watch(pr,3)
+})
+
+for (const field of ['PR body','job link']) test('Final GitHub read stops on changed ' + field, () => {
+  const repo = fixture()
+  collect(repo,[])
+  const pr = live(repo)
+  const after = structuredClone(pr)
+  if (field === 'PR body') after.body += '\nEdit'
+  else after.statusCheckRollup[0].detailsUrl += '1'
+  const output = repo.watch(pr,3,'pass',{STUB_AFTER:JSON.stringify(after)})
+  assert.ok(output.includes(field + ' changed during the final check. This change has stopped.'), output)
   repo.watch(pr,3)
 })
 
@@ -826,6 +841,18 @@ test('Bounded correction proves the same failure and pins one tested successor',
   rejectReservation(repo,repo.cwd,repo.git('rev-parse','HEAD'),'86','claude',/range belongs/)
   repo.git('switch','-q','alternate')
   rejectReservation(repo,repo.cwd,grouped,'85','claude',/range belongs/)
+})
+
+test('Missing PR body leaves the same pass usable after saving', () => {
+  const repo = fixture()
+  collect(repo,[])
+  repo.call('publish')
+  const pr = live(repo)
+  const command = __dirname.endsWith('lib') ? '.harness/lib/review-pass' : '.github/review-pass'
+  const error = repo.wait(pr,3)
+  assert.ok(error.includes('node ' + command + ' body ID < FILE'), error)
+  repo.prepare(pr)
+  assert.match(repo.wait(pr), /ready for owner/)
 })
 
 test('Damaged evidence requires publication for the current commit', () => {
