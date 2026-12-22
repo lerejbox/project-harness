@@ -123,7 +123,7 @@ claude_review() {
     set -- --json-schema "$schema"
   fi
   if [ -n "$model" ]; then
-    set -- "$@" --model "$model" --setting-sources ""
+    set -- "$@" --model "$model" --setting-sources "" --verbose
     if [[ -n $effort && $effort != - ]]; then set -- "$@" --effort "$effort"; fi
   fi
   # The pinned diff arrives on stdin. Allow file lookup without shell or edit tools.

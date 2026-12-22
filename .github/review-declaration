@@ -20,7 +20,7 @@ function reject(message) {
 }
 
 // Return only fixed diagnostics. Even model names and stop reasons are provider input.
-function claudeFailure(output) {
+function claudeFailure(output, events) {
   if (output?.type !== 'result') return 'expected type=result.'
   if (output.subtype !== 'success') return 'failed result. Expected subtype=success.'
   if (output.is_error !== false) return 'failed result. Expected is_error=false.'
@@ -35,17 +35,50 @@ function claudeFailure(output) {
   }
   if (!model) return
   const used = Object.keys(output.modelUsage ?? {})
-  if (used.length !== 1) return 'expected one model in modelUsage, found ' + used.length + '.'
   const alias = ['opus', 'sonnet', 'haiku', 'fable'].includes(model)
-  if (used[0] !== model && !(alias && used[0].startsWith('claude-' + model + '-')))
-    return 'model mismatch. Expected ' + model + ' in modelUsage.'
-  if (output.model != null && output.model !== used[0]) return 'model mismatch between model and modelUsage.'
+  const matches = id => id === model || (alias && id.startsWith('claude-' + model + '-'))
+  if (used.length > 1) {
+    const present = used.some(matches)
+    const source = axis === 'Bug' && Object.hasOwn(output, 'structured_output') ? 'StructuredOutput' : 'text'
+    const author = answerModel(events, output, source)
+    const evidence = 'models=' + used.length + ' requested=' + (present ? 'present' : 'absent') + ' source=' + source
+    if (!present) return evidence + ' attribution=conflict reason=missing-model'
+    if (!author) return evidence + ' attribution=unknown reason=unverified-answer'
+    if (!used.includes(author) || !matches(author) || (output.model != null && output.model !== author))
+      return evidence + ' attribution=conflict reason=model-mismatch'
+    reviewer += ' ' + evidence + ' attribution=match reason=verified'
+  } else {
+    if (!used.length || !matches(used[0])) return 'model mismatch. Expected ' + model + ' in modelUsage.'
+    if (output.model != null && output.model !== used[0]) return 'model mismatch between model and modelUsage.'
+  }
   const requested = effort === '-' ? '' : effort
   const reported = Object.hasOwn(output, 'effort')
   if (reported && (output.effort ?? '') !== requested) return 'effort mismatch. Expected ' + (requested || 'default') + '.'
   const note = requested && !reported ? ' requested, not confirmed' : ''
   reviewer += ' (' + model + ', ' + (requested || 'default') + note + ')'
-  if (axis !== 'Bug' && note) console.error('Reviewer: ' + reviewer)
+  if (axis !== 'Bug' && (note || used.length > 1)) console.error('Reviewer: ' + reviewer)
+}
+
+function answerModel(events, output, source) {
+  const root = events.filter(event => event?.parent_tool_use_id === null)
+  const last = root.findLastIndex(event => event.type === 'assistant')
+  const message = root[last]?.message
+  if (!Array.isArray(message?.content)) return
+  const calls = message.content.filter(block => block?.type === 'tool_use')
+  if (source === 'text') {
+    const text = message.content.filter(block => block?.type === 'text')
+    if (!calls.length && text.length === 1 && typeof output.result === 'string' && text[0].text === output.result)
+      return message.model
+    return
+  }
+  const call = calls[0]
+  if (calls.length !== 1 || call.name !== source || typeof call.id !== 'string' || !call.id ||
+      !require('node:util').isDeepStrictEqual(call.input, output.structured_output)) return
+  if (root.slice(0, last).some(event => event.type === 'assistant' && Array.isArray(event.message?.content) &&
+      event.message.content.some(block => block?.type === 'tool_use' && block.id === call.id))) return
+  const results = root.slice(last + 1).flatMap(event => event.type === 'user' ? event.message?.content : [])
+    .filter(block => block?.type === 'tool_result' && block.tool_use_id === call.id)
+  if (results.length === 1 && (results[0].is_error === undefined || results[0].is_error === false)) return message.model
 }
 
 // Both clients receive this schema. Check their replies independently of exit status.
@@ -72,7 +105,10 @@ function report() {
     return reject('format error. Expected a JSON declaration with unique keys.')
   }
   if (agent === 'claude') {
-    const failure = claudeFailure(review)
+    const events = Array.isArray(review) ? review.slice(0, -1) : []
+    if (Array.isArray(review)) review = review.at(-1)
+    if (events.some(event => event?.type === 'result')) return reject('multiple Claude results.')
+    const failure = claudeFailure(review, events)
     if (failure) return reject(failure)
     if (axis !== 'Bug') {
       if (typeof review.result !== 'string' || !review.result.trim()) return reject('missing result text.')

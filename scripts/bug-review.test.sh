@@ -97,6 +97,29 @@ if (process.argv[2] === 'claude') {
   output = {type:'result', subtype:'success', is_error:false,
     result:JSON.stringify(review), structured_output:review,
     modelUsage:{'claude-sonnet-5-5':{}}, stop_reason:'tool_use'}
+  if (STUB.startsWith('mixed')) {
+    const model = 'claude-opus-5-5'
+    output.modelUsage = {'secret-value':{outputTokens:900}, [model]:{outputTokens:30}}
+    output.effort = 'medium'
+    const call = {type:'tool_use', name:'StructuredOutput', id:'a', input:review}
+    const assistant = {type:'assistant', parent_tool_use_id:null, message:{model, content:[call]}}
+    const result = {type:'user', parent_tool_use_id:null, message:{content:[{type:'tool_result', tool_use_id:'a'}]}}
+    output.model = model
+    if (STUB === 'mixed-absent') {
+      delete output.modelUsage[model]
+      output.modelUsage.other = {}
+    }
+    if (STUB === 'mixed-conflict') assistant.message.model = 'secret-value'
+    if (STUB === 'mixed-reported') output.model = 'secret-value'
+    if (STUB === 'mixed-nested') assistant.parent_tool_use_id = result.parent_tool_use_id = 'subagent'
+    if (STUB === 'mixed-failed') result.message.content[0].is_error = true
+    if (STUB === 'mixed-unlinked') result.message.content[0].tool_use_id = 'b'
+    if (STUB === 'mixed-wrong') call.input = {...review, reason:'secret-value'}
+    output = [assistant, result, output]
+    if (STUB === 'mixed-missing') output = output.at(-1)
+    if (STUB === 'mixed-ambiguous') output.unshift({...assistant, message:{...assistant.message, model:'secret-value'}})
+    if (STUB === 'mixed-superseded') output.splice(2, 0, {...assistant, message:{model, content:[]}})
+  }
   if (STUB === 'guardrail' || STUB === 'false-complete') output.stop_reason = 'refusal'
   if (STUB === 'haiku') {
     output.modelUsage = {'claude-haiku-4-5':{}}
@@ -267,6 +290,15 @@ expect claude 0 findings 'app.py:1 — important — x is never "read".'
 expect claude 0 findings 'bug-review: Claude Code 2.1.345, 2 findings.'
 REVIEW_SESSION_MODEL=haiku expect claude 0 haiku 'Claude Code 2.1.345 (haiku, default), 1 finding.'
 REVIEW_SESSION_MODEL=haiku expect claude nonzero findings 'model mismatch'
+REVIEW_SESSION_MODEL=claude-opus-5-5 REVIEW_SESSION_EFFORT=medium expect claude 0 mixed 'models=2 requested=present source=StructuredOutput attribution=match reason=verified'
+grep -Fxq -- --verbose < <(tr '\0' '\n' < "$STUB_LOG.claude") || problem 'missing Claude event history'
+REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude 0 mixed 'attribution=match'
+for reason in nested failed unlinked wrong missing ambiguous superseded; do
+  REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero "mixed-$reason" 'attribution=unknown'
+done
+REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero mixed-conflict 'attribution=conflict'
+REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero mixed-reported 'attribution=conflict'
+REVIEW_SESSION_MODEL=opus REVIEW_SESSION_EFFORT=medium expect claude nonzero mixed-absent 'requested=absent'
 expect claude nonzero false-complete 'stop_reason=refusal'
 TEST_VERSION=2.1.332 expect claude nonzero none '2.1.333'
 expect claude 0 quoted '1 finding.'
