@@ -22,6 +22,27 @@ function requestMerge(evidence,current,enabled,run) {
   return 'requested'
 }
 
+function verifiedChecks(repo,pr,head,run) {
+  const checks = JSON.parse(run('gh',['pr','checks',String(pr),'--repo',repo,'--json','name,state,link']))
+  if (!Array.isArray(checks) || checks.some(c=>c.state !== 'SUCCESS')) throw Error('Checks incomplete')
+  const pages = JSON.parse(run('gh',['api','repos/'+repo+'/commits/'+head+'/check-runs?per_page=100',
+    '--paginate','--slurp']))
+  const results = pages.flatMap(page=>page.check_runs)
+  if (results.length!==checks.length || pages.some(p=>p.total_count!==results.length)) {
+    throw Error('Check results changed')
+  }
+  const key = (name,link)=>JSON.stringify([name,link])
+  const remaining = new Map(results.map(r=>[key(r.name,r.details_url),r]))
+  return checks.map(check=>{
+    const id = key(check.name,check.link)
+    const result = remaining.get(id)
+    if (result?.head_sha!==head || result.status!=='completed' || result.conclusion!=='success' ||
+        typeof result.app?.slug!=='string' || !result.app.slug.trim()) throw Error('Unverified result for '+check.name)
+    remaining.delete(id)
+    return {...check,app:result.app.slug}
+  })
+}
+
 function requireGreen({repo,pr,head,tip,mergeBase},run) {
   // An earlier dev commit is usable only if the PR diff is identical.
   function checkedBase(sha) {
@@ -30,8 +51,7 @@ function requireGreen({repo,pr,head,tip,mergeBase},run) {
     const common = other => run('git',['--no-replace-objects','merge-base','--all',other,sha]).trim()
     return common(tip)===sha && common(head)===mergeBase
   }
-  const checks = JSON.parse(run('gh',['pr','checks',String(pr),'--repo',repo,'--json','name,state,link']))
-  if (!Array.isArray(checks) || checks.some(c=>c.state !== 'SUCCESS')) throw Error('Checks incomplete')
+  const checks = verifiedChecks(repo,pr,head,run)
   const pages = JSON.parse(run('gh',['api','repos/'+repo+'/actions/runs?head_sha='+head+'&per_page=100',
     '--paginate','--slurp']))
   const runs = pages.flatMap(page=>page.workflow_runs)
@@ -45,6 +65,7 @@ function requireGreen({repo,pr,head,tip,mergeBase},run) {
   }
   if ([...byWorkflow.values()].some(r=>r.conclusion==='startup_failure')) throw Error('Workflow failed to start')
   for (const check of checks.filter(c=>!['Check','Harness'].includes(c.name))) {
+    if (check.app!=='github-actions') continue
     const owner = [...byWorkflow.values()].find(r=>check.link?.startsWith(
       'https://github.com/'+repo+'/actions/runs/'+r.id+'/job/'))
     if (!owner || !forPR(owner) || owner.head_sha!==head ||
@@ -60,7 +81,8 @@ function requireGreen({repo,pr,head,tip,mergeBase},run) {
     const matches = checks.filter(c=>c.name===name)
     if (!Number.isSafeInteger(latest?.id) || latest.head_sha!==head || latest.status!=='completed' ||
         latest.conclusion!=='success' || !forPR(latest) ||
-        matches.length!==1 || !matches[0].link.startsWith('https://github.com/'+repo+'/actions/runs/'+latest.id+'/job/')) {
+        matches.length!==1 || matches[0].app!=='github-actions' ||
+        !matches[0].link.startsWith('https://github.com/'+repo+'/actions/runs/'+latest.id+'/job/')) {
       throw Error('Missing current '+name+' result')
     }
   }

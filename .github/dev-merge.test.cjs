@@ -18,6 +18,8 @@ function fixture(change={}) {
   const runs = ['Check','Harness'].map((name,i)=>({name,id:i+21,path:'.github/workflows/'+name.toLowerCase()+'.yml',
     event:i?'pull_request_target':'pull_request',pull_requests:[pull],head_sha:head,status:'completed',conclusion:'success'}))
   const checks = runs.map(r=>({name:r.name,state:'SUCCESS',link:'https://github.com/'+repo+'/actions/runs/'+r.id+'/job/88'}))
+  const results = runs.map((r,i)=>({name:r.name,details_url:checks[i].link,app:{slug:'github-actions'},
+    head_sha:head,status:'completed',conclusion:'success'}))
   const calls = []
   const run = (cmd,args,input) => {
     if (cmd==='git' && args[0]==='rev-parse') return tip
@@ -39,11 +41,69 @@ function fixture(change={}) {
     if (args[1].endsWith('/events')) return s.generation===current.generation?'[[]]':'[[{"id":4,"event":"reopened"}]]'
     if (args[1].endsWith('/merge')) {calls.push(args);return '{"merged":true}'}
     if (args[1].includes('/actions/runs?')) return JSON.stringify([{workflow_runs:runs}])
+    if (args[1]==='repos/'+repo+'/commits/'+head+'/check-runs?per_page=100') {
+      assert.deepEqual(args.slice(2),['--paginate','--slurp'])
+      return JSON.stringify([results.slice(0,2),results.slice(2)].map(check_runs=>({total_count:results.length,check_runs})))
+    }
     if (args[1].endsWith('/pulls/3')) return JSON.stringify(pull)
     throw Error('unexpected '+args)
   }
-  return {s,ticket,report,pull,runs,checks,calls,run}
+  return {s,ticket,report,pull,runs,checks,results,calls,run}
 }
+
+function withGitGuardian() {
+  const f=fixture()
+  const name='GitGuardian Security Checks', link='https://dashboard.gitguardian.com'
+  f.checks.push({name,state:'SUCCESS',link})
+  f.results.push({name,details_url:link,app:{slug:'gitguardian'},head_sha:head,
+    pull_requests:[],status:'completed',conclusion:'success'})
+  return f
+}
+
+test('GitGuardian can pass on the reviewed commit without listing a PR',()=>{
+  const f=withGitGuardian()
+  merge(f,{repo,tip,enabled:true},f.run)
+  assert.equal(f.calls.length,1)
+  assert.ok(f.calls[0].includes('sha='+head))
+})
+
+test('a green PR summary cannot override missing or unsuccessful GitGuardian evidence',()=>{
+  for (const change of [{conclusion:'failure'},{conclusion:'cancelled'},{status:'in_progress',conclusion:null},
+    {head_sha:tip},{app:null},{app:{slug:'github-actions'}},{details_url:'https://other.example'},null]) {
+    const f=withGitGuardian()
+    if (change) Object.assign(f.results[2],change)
+    else f.results.pop()
+    assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run),/Check results changed|Unverified result|Additional check/)
+    assert.equal(f.calls.length,0)
+  }
+})
+
+test('an unreadable check page stops the merge',()=>{
+  const f=withGitGuardian()
+  const run=(cmd,args,input)=>{
+    if (args[1]?.includes('/check-runs?')) throw Error('Checks API unavailable')
+    return f.run(cmd,args,input)
+  }
+  assert.throws(()=>merge(f,{repo,tip,enabled:true},run),/Checks API unavailable/)
+  assert.equal(f.calls.length,0)
+})
+
+test('GitGuardian cannot stand in for either required job even with its name and link',()=>{
+  for (const i of [0,1]) {
+    const f=withGitGuardian()
+    f.results[i].app=f.results[2].app
+    assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run),/Missing current/)
+    assert.equal(f.calls.length,0)
+  }
+})
+
+test('a duplicate PR result cannot hide an unsuccessful commit check',()=>{
+  const f=withGitGuardian()
+  f.checks.push(f.checks[2])
+  f.results.push({...f.results[2],name:'Other',conclusion:'failure'})
+  assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run),/Unverified result/)
+  assert.equal(f.calls.length,0)
+})
 
 test('only an enabled final handoff dispatches the current independent decision',()=>{
   for (const change of [{},{base:'main'},{base:'test'},{draft:true},{scope:'mixed'},{scope:'harness'},
@@ -114,6 +174,7 @@ test('a newer run for a different PR cannot displace this PR result',()=>{
 test('additional successful checks require evidence for the same PR and base',()=>{
   const f=fixture()
   f.checks.push({name:'custom',state:'SUCCESS',link:'https://github.com/org/app/actions/runs/47/job/990'})
+  f.results.push({...f.results[0],name:'custom',details_url:f.checks[2].link})
   f.runs.push({...f.runs[0],path:'.github/workflows/custom.yml',id:47,
     pull_requests:[{...f.pull,base:{...f.pull.base,sha:'c'.repeat(40)}}]})
   assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run))
@@ -122,6 +183,7 @@ test('additional successful checks require evidence for the same PR and base',()
 test('accept an additional current check from the same PR',()=>{
   const f=fixture()
   f.checks.push({name:'custom',state:'SUCCESS',link:'https://github.com/org/app/actions/runs/47/job/990'})
+  f.results.push({...f.results[0],name:'custom',details_url:f.checks[2].link})
   f.runs.push({...f.runs[0],path:'.github/workflows/custom.yml',id:47})
   merge(f,{repo,tip,enabled:true},f.run)
   assert.equal(f.calls.length,1)
