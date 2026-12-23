@@ -191,6 +191,48 @@ function withCustomAction(base) {
     pull_requests:[{...f.pull,base:{...f.pull.base,sha:base}}]})
   return f
 }
+function repeatedJob(name,conclusion='success') {
+  const f=name==='custom'?withCustomAction(tip):withGitGuardian()
+  const job=f.results.find(r=>r.name===name)
+  const latest=f.runs.find(r=>r.path==='.github/workflows/'+name.toLowerCase()+'.yml')
+  const earlier={...latest,id:10,conclusion}
+  f.runs.push(earlier)
+  f.results.push({...job,details_url:'https://github.com/org/app/actions/runs/10/job/77',conclusion})
+  return {f,job,latest,earlier}
+}
+
+for (const name of ['Harness','Check','custom']) {
+  test(name+' accepts one current PR row despite earlier runs of the same job',()=>{
+    for (const conclusion of ['success','failure','cancelled']) {
+      const {f}=repeatedJob(name,conclusion)
+      merge(f,{repo,tip,enabled:true},f.run)
+      assert.equal(f.calls.length,1)
+      assert.ok(f.calls[0].includes('sha='+head))
+    }
+  })
+
+  test(name+' refuses a failed or pending newest run even with an older green row',()=>{
+    for (const conclusion of ['failure',null]) {
+      const {f,latest,job}=repeatedJob(name)
+      const state={status:conclusion?'completed':'in_progress',conclusion}
+      Object.assign(latest,state)
+      Object.assign(job,state)
+      f.checks.find(c=>c.name===name).link=f.results.at(-1).details_url
+      assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run))
+      assert.equal(f.calls.length,0)
+    }
+  })
+}
+
+test('a matching job name cannot retire a result from another workflow, event or commit',()=>{
+  for (const change of [{path:'other.yml'},{event:'push'},{head_sha:tip}]) {
+    const {f,earlier}=repeatedJob('Harness','failure')
+    Object.assign(earlier,change)
+    assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run))
+    assert.equal(f.calls.length,0)
+  }
+})
+
 test('additional successful checks require evidence for the same PR and base',()=>{
   const f=withCustomAction('c'.repeat(40))
   assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run))

@@ -29,23 +29,39 @@ function verifiedChecks(repo,pr,head,run) {
     '--paginate','--slurp']))
   const results = pages.flatMap(page=>page.check_runs)
   if (pages.some(p=>p.total_count!==results.length)) throw Error('Check results changed')
-  // gh pr checks collapses outside apps sharing a name. Verify every result before matching rows.
+  const workflowPages = JSON.parse(run('gh',['api','repos/'+repo+'/actions/runs?head_sha='+head+'&per_page=100',
+    '--paginate','--slurp']))
+  const runs = workflowPages.flatMap(page=>page.workflow_runs)
+  const owner = result=>runs.find(r=>result.details_url?.startsWith(
+    'https://github.com/'+repo+'/actions/runs/'+r.id+'/job/'))
+
+  // gh groups repeated jobs and same-name outside checks. Only a newer Actions run can retire a job.
   // https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/checks/aggregate.go#L89-L113
-  const verified = results.map(result=>{
+  const remaining = results.slice()
+  const current = checks.map(check=>{
+    const index = remaining.findIndex(r=>r.name===check.name && r.details_url===check.link)
+    if (index<0) throw Error('Unverified result for '+check.name)
+    return remaining.splice(index,1)[0]
+  })
+  for (const result of remaining) {
+    if (result.app?.slug!=='github-actions') {
+      if (!checks.some(c=>c.name===result.name)) throw Error('Check results changed')
+      current.push(result)
+      continue
+    }
+    const old = owner(result)
+    if (result.head_sha!==head || old?.head_sha!==head || !current.some(job=>{
+      if (job.app?.slug!=='github-actions' || job.name!==result.name) return false
+      const newer = owner(job)
+      return newer?.head_sha===head && newer.id>old.id && newer.path===old.path && newer.event===old.event
+    })) throw Error('Check results changed')
+  }
+  const verified = current.map(result=>{
     if (result.head_sha!==head || result.status!=='completed' || result.conclusion!=='success' ||
         typeof result.app?.slug!=='string' || !result.app.slug.trim()) throw Error('Unverified result for '+result.name)
     return {name:result.name,link:result.details_url,app:result.app.slug}
   })
-  const remaining = verified.slice()
-  for (const check of checks) {
-    const index = remaining.findIndex(r=>r.name===check.name && r.link===check.link)
-    if (index<0) throw Error('Unverified result for '+check.name)
-    remaining.splice(index,1)
-  }
-  if (remaining.some(r=>r.app==='github-actions' || !checks.some(c=>c.name===r.name))) {
-    throw Error('Check results changed')
-  }
-  return verified
+  return {checks:verified,runs}
 }
 
 function requireGreen({repo,pr,head,tip,mergeBase},run) {
@@ -56,10 +72,7 @@ function requireGreen({repo,pr,head,tip,mergeBase},run) {
     const common = other => run('git',['--no-replace-objects','merge-base','--all',other,sha]).trim()
     return common(tip)===sha && common(head)===mergeBase
   }
-  const checks = verifiedChecks(repo,pr,head,run)
-  const pages = JSON.parse(run('gh',['api','repos/'+repo+'/actions/runs?head_sha='+head+'&per_page=100',
-    '--paginate','--slurp']))
-  const runs = pages.flatMap(page=>page.workflow_runs)
+  const {checks,runs} = verifiedChecks(repo,pr,head,run)
   const forPR = run => run.pull_requests?.some(p=>p.number===pr && p.head.sha===head &&
     p.base.ref==='dev' && checkedBase(p.base.sha))
   const byWorkflow = new Map()
