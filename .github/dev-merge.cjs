@@ -28,19 +28,24 @@ function verifiedChecks(repo,pr,head,run) {
   const pages = JSON.parse(run('gh',['api','repos/'+repo+'/commits/'+head+'/check-runs?per_page=100',
     '--paginate','--slurp']))
   const results = pages.flatMap(page=>page.check_runs)
-  if (results.length!==checks.length || pages.some(p=>p.total_count!==results.length)) {
+  if (pages.some(p=>p.total_count!==results.length)) throw Error('Check results changed')
+  // gh pr checks collapses outside apps sharing a name. Verify every result before matching rows.
+  // https://github.com/cli/cli/blob/trunk/pkg/cmd/pr/checks/aggregate.go#L89-L113
+  const verified = results.map(result=>{
+    if (result.head_sha!==head || result.status!=='completed' || result.conclusion!=='success' ||
+        typeof result.app?.slug!=='string' || !result.app.slug.trim()) throw Error('Unverified result for '+result.name)
+    return {name:result.name,link:result.details_url,app:result.app.slug}
+  })
+  const remaining = verified.slice()
+  for (const check of checks) {
+    const index = remaining.findIndex(r=>r.name===check.name && r.link===check.link)
+    if (index<0) throw Error('Unverified result for '+check.name)
+    remaining.splice(index,1)
+  }
+  if (remaining.some(r=>r.app==='github-actions' || !checks.some(c=>c.name===r.name))) {
     throw Error('Check results changed')
   }
-  const key = (name,link)=>JSON.stringify([name,link])
-  const remaining = new Map(results.map(r=>[key(r.name,r.details_url),r]))
-  return checks.map(check=>{
-    const id = key(check.name,check.link)
-    const result = remaining.get(id)
-    if (result?.head_sha!==head || result.status!=='completed' || result.conclusion!=='success' ||
-        typeof result.app?.slug!=='string' || !result.app.slug.trim()) throw Error('Unverified result for '+check.name)
-    remaining.delete(id)
-    return {...check,app:result.app.slug}
-  })
+  return verified
 }
 
 function requireGreen({repo,pr,head,tip,mergeBase},run) {

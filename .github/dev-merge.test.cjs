@@ -67,6 +67,18 @@ test('GitGuardian can pass on the reviewed commit without listing a PR',()=>{
   assert.ok(f.calls[0].includes('sha='+head))
 })
 
+test('one PR row for two outside apps requires both results to pass',()=>{
+  const f=withGitGuardian()
+  const other={...f.results[2],app:{slug:'another-app'},details_url:'https://other.example'}
+  f.results.push(other)
+  other.conclusion='failure'
+  assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run))
+  assert.equal(f.calls.length,0)
+  other.conclusion='success'
+  merge(f,{repo,tip,enabled:true},f.run)
+  assert.equal(f.calls.length,1)
+})
+
 test('a green PR summary cannot override missing or unsuccessful GitGuardian evidence',()=>{
   for (const change of [{conclusion:'failure'},{conclusion:'cancelled'},{status:'in_progress',conclusion:null},
     {head_sha:tip},{app:null},{app:{slug:'github-actions'}},{details_url:'https://other.example'},null]) {
@@ -171,20 +183,21 @@ test('a newer run for a different PR cannot displace this PR result',()=>{
   merge(f,{repo,tip,enabled:true},f.run)
   assert.equal(f.calls.length,1)
 })
-test('additional successful checks require evidence for the same PR and base',()=>{
+function withCustomAction(base) {
   const f=fixture()
   f.checks.push({name:'custom',state:'SUCCESS',link:'https://github.com/org/app/actions/runs/47/job/990'})
   f.results.push({...f.results[0],name:'custom',details_url:f.checks[2].link})
   f.runs.push({...f.runs[0],path:'.github/workflows/custom.yml',id:47,
-    pull_requests:[{...f.pull,base:{...f.pull.base,sha:'c'.repeat(40)}}]})
+    pull_requests:[{...f.pull,base:{...f.pull.base,sha:base}}]})
+  return f
+}
+test('additional successful checks require evidence for the same PR and base',()=>{
+  const f=withCustomAction('c'.repeat(40))
   assert.throws(()=>merge(f,{repo,tip,enabled:true},f.run))
   assert.equal(f.calls.length,0)
 })
 test('accept an additional current check from the same PR',()=>{
-  const f=fixture()
-  f.checks.push({name:'custom',state:'SUCCESS',link:'https://github.com/org/app/actions/runs/47/job/990'})
-  f.results.push({...f.results[0],name:'custom',details_url:f.checks[2].link})
-  f.runs.push({...f.runs[0],path:'.github/workflows/custom.yml',id:47})
+  const f=withCustomAction(tip)
   merge(f,{repo,tip,enabled:true},f.run)
   assert.equal(f.calls.length,1)
 })
